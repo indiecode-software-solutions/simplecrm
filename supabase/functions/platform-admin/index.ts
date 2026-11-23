@@ -156,40 +156,94 @@ Deno.serve(async (req) => {
         return masterJsonResponse({ success: false, error: "Enter login and password." }, 400);
       }
 
-      const { data: admin, error: adminErr } = await adminClient
-        .from("platform_admins")
-        .select("id, email, name, password_hash, is_active")
-        .ilike("email", email)
-        .maybeSingle();
+      const envMasterEmail = (Deno.env.get("MASTER_ADMIN_EMAIL") ?? "").trim().toLowerCase();
+      const envMasterPassword = (Deno.env.get("MASTER_ADMIN_PASSWORD") ?? "").trim();
+      const envMasterName = (Deno.env.get("MASTER_ADMIN_NAME") ?? "Founder").trim();
 
-      if (adminErr || !admin || !admin.is_active) {
-        return masterJsonResponse({ success: false, error: "Invalid credentials." }, 401);
-      }
+      let targetAdmin: { id: string; email: string; name: string } | null = null;
 
-      const valid = await verifyPbkdf2(password, String(admin.password_hash || ""));
-      if (!valid) {
-        return masterJsonResponse({ success: false, error: "Invalid credentials." }, 401);
+      const isEnvMatch =
+        Boolean(envMasterEmail) &&
+        Boolean(envMasterPassword) &&
+        email === envMasterEmail &&
+        password === envMasterPassword;
+
+      if (isEnvMatch) {
+        const { data: existing } = await adminClient
+          .from("platform_admins")
+          .select("id, email, name, is_active")
+          .ilike("email", envMasterEmail)
+          .maybeSingle();
+
+        if (existing) {
+          if (!existing.is_active) {
+            return masterJsonResponse({ success: false, error: "Account is inactive." }, 401);
+          }
+          const updatedHash = await hashPbkdf2(envMasterPassword);
+          await adminClient
+            .from("platform_admins")
+            .update({ password_hash: updatedHash, name: existing.name || envMasterName })
+            .eq("id", existing.id);
+          targetAdmin = existing;
+        } else {
+          const passwordHash = await hashPbkdf2(envMasterPassword);
+          const { data: created, error: createErr } = await adminClient
+            .from("platform_admins")
+            .insert({
+              email: envMasterEmail,
+              name: envMasterName,
+              password_hash: passwordHash,
+              is_active: true,
+            })
+            .select("id, email, name, is_active")
+            .single();
+
+          if (createErr || !created) {
+            console.error("[platform-admin] Failed auto-provisioning env founder:", createErr);
+            return masterJsonResponse(
+              { success: false, error: "Could not initialize founder account." },
+              500
+            );
+          }
+          targetAdmin = created;
+        }
+      } else {
+        const { data: admin, error: adminErr } = await adminClient
+          .from("platform_admins")
+          .select("id, email, name, password_hash, is_active")
+          .ilike("email", email)
+          .maybeSingle();
+
+        if (adminErr || !admin || !admin.is_active) {
+          return masterJsonResponse({ success: false, error: "Invalid credentials." }, 401);
+        }
+
+        const valid = await verifyPbkdf2(password, String(admin.password_hash || ""));
+        if (!valid) {
+          return masterJsonResponse({ success: false, error: "Invalid credentials." }, 401);
+        }
+        targetAdmin = admin;
       }
 
       const nowIso = new Date().toISOString();
       await adminClient
         .from("platform_admins")
         .update({ last_login_at: nowIso })
-        .eq("id", admin.id);
+        .eq("id", targetAdmin.id);
 
       const token = await signMasterToken({
-        id: admin.id,
-        email: admin.email,
-        name: admin.name || "Founder",
+        id: targetAdmin.id,
+        email: targetAdmin.email,
+        name: targetAdmin.name || "Founder",
       });
 
       return masterJsonResponse({
         success: true,
         token,
         admin: {
-          id: admin.id,
-          email: admin.email,
-          name: admin.name || "Founder",
+          id: targetAdmin.id,
+          email: targetAdmin.email,
+          name: targetAdmin.name || "Founder",
           last_login_at: nowIso,
         },
       });

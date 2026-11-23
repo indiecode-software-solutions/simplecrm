@@ -12,11 +12,11 @@ function getOpenRouterApiKey() {
   try {
     return (
       readTenantString(OPENROUTER_STORAGE_KEY) ||
-      import.meta.env.VITE_OPENROUTER_API_KEY ||
+      (typeof process !== 'undefined' ? process.env?.OPENROUTER_API_KEY : '') ||
       ''
     );
   } catch {
-    return import.meta.env.VITE_OPENROUTER_API_KEY || '';
+    return '';
   }
 }
 

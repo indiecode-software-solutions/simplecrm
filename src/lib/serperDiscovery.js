@@ -31,12 +31,6 @@ export function getSerperApiKey(configApiKey = '') {
   if (configApiKey && String(configApiKey).trim()) {
     return String(configApiKey).trim();
   }
-  if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SERPER_API_KEY) {
-    return String(import.meta.env.VITE_SERPER_API_KEY).trim();
-  }
-  if (typeof process !== 'undefined' && process.env?.VITE_SERPER_API_KEY) {
-    return String(process.env.VITE_SERPER_API_KEY).trim();
-  }
   if (typeof process !== 'undefined' && process.env?.SERPER_API_KEY) {
     return String(process.env.SERPER_API_KEY).trim();
   }
@@ -58,7 +52,7 @@ export async function fetchSerperGooglePlaces({
   const apiKey = getSerperApiKey(apiKeyOverride);
 
   if (!apiKey) {
-    throw new Error('Serper API key is missing. Please add VITE_SERPER_API_KEY to your .env file.');
+    throw new Error('Serper API key is missing. Please configure your Serper key in discovery settings.');
   }
 
   // Clean location if it contains abstract AI placeholders

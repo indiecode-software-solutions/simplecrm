@@ -212,9 +212,9 @@ export default function MetaIntegrationView({ currentUser }) {
     if (parsed && typeof parsed === 'object') return parsed;
     return {
       app_id: import.meta.env.VITE_META_APP_ID || '',
-      app_secret: import.meta.env.VITE_META_APP_SECRET || '',
+      app_secret: '',
       access_token: '',
-      verify_token: import.meta.env.VITE_META_VERIFY_TOKEN || '',
+      verify_token: '',
       ad_account_id: '',
       lead_form_ids: '',
       page_id: '',
@@ -706,9 +706,9 @@ export default function MetaIntegrationView({ currentUser }) {
           setRowId(data.id);
           const newConf = {
             app_id: data.app_id || import.meta.env.VITE_META_APP_ID || '',
-            app_secret: data.app_secret || import.meta.env.VITE_META_APP_SECRET || '',
+            app_secret: data.app_secret || '',
             access_token: data.access_token || '',
-            verify_token: data.verify_token || import.meta.env.VITE_META_VERIFY_TOKEN || '',
+            verify_token: data.verify_token || '',
             ad_account_id: data.ad_account_id || '',
             lead_form_ids: (data.lead_form_ids || []).join(', '),
             page_id: data.page_id || '',

@@ -9,7 +9,7 @@
  * 4. Dual-engine architecture: OpenRouter LLMs with instant offline heuristic fallback
  */
 
-import { readTenantString } from './tenant';
+import { readTenantString } from './tenant.js';
 
 const OPENROUTER_STORAGE_KEY = 'crm_openrouter_api_key';
 
@@ -26,13 +26,8 @@ export function getOpenRouterApiKey() {
     if (stored) return stored;
   } catch {}
   try {
-    if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_OPENROUTER_API_KEY) {
-      return import.meta.env.VITE_OPENROUTER_API_KEY;
-    }
-  } catch {}
-  try {
-    if (typeof process !== 'undefined' && process.env?.VITE_OPENROUTER_API_KEY) {
-      return process.env.VITE_OPENROUTER_API_KEY;
+    if (typeof process !== 'undefined' && process.env?.OPENROUTER_API_KEY) {
+      return process.env.OPENROUTER_API_KEY;
     }
   } catch {}
   return '';
