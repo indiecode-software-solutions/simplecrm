@@ -40,8 +40,17 @@ import {
   Wallet,
   CreditCard,
   Compass,
-  Headset
+  Headset,
+  Workflow,
+  ClipboardCheck,
+  ClipboardList,
+  Ticket,
+  Store,
+  QrCode,
+  GraduationCap,
+  Megaphone
 } from 'lucide-react';
+import OperationsRootView, { OPERATIONS_SUBTABS } from './operations/OperationsRootView';
 import ProspectingView from './ProspectingView';
 import { checkAndRunDiscoveryAutopilot } from '../lib/coldDiscoveryScraper';
 import { supabase } from '../lib/supabase';
@@ -114,6 +123,7 @@ export default function DashboardView({
   const toolsList = [
     { name: 'LaterOn', label: 'LaterOn', icon: CalendarClock }
   ];
+
   const showMobileThreeDots = true; // LaterOn + AI Assistant (+ Admin if permitted)
 
   // URL Routing Helpers
@@ -129,7 +139,8 @@ export default function DashboardView({
     tasks: 'Todos',
     lateron: 'LaterOn',
     billing: 'Billing',
-    admin: 'Admin'
+    admin: 'Admin',
+    operations: 'Operations'
   };
 
   const getRouteForTab = (tab, adminSub = 'users') => {
@@ -142,6 +153,10 @@ export default function DashboardView({
     if (tab === 'Admin') {
       if (adminSub === 'discovery' || adminSub === 'cold_engine') return '/admin/discovery';
       return adminSub === 'users' ? '/admin' : `/admin/${adminSub}`;
+    }
+    if (tab === 'Operations') {
+      const sub = adminSub;
+      return sub && sub !== 'overview' && sub !== 'users' ? `/operations/${sub}` : '/operations';
     }
     if (tab === 'Messages') {
       return '/messages';
@@ -166,12 +181,21 @@ export default function DashboardView({
     if (path === '' || path === '/' || path === '/dashboard' || path === '/index.html') {
       const saved = readTenantCache('simplecrm_last_active_tab', null);
       if (saved && saved.tab) {
-        return { tab: saved.tab, adminSub: saved.adminSub || 'users' };
+        return { tab: saved.tab, adminSub: saved.adminSub || 'users', operationsSub: saved.operationsSub || 'overview' };
       }
-      return { tab: 'Dashboard', adminSub: 'users' };
+      return { tab: 'Dashboard', adminSub: 'users', operationsSub: 'overview' };
     }
     if (path === '/dashboard/analytics' || path === '/analytics') {
-      return { tab: 'Analytics', adminSub: 'users' };
+      return { tab: 'Analytics', adminSub: 'users', operationsSub: 'overview' };
+    }
+    if (path === '/operations' || path.startsWith('/operations/')) {
+      const parts = path.split('/').filter(Boolean);
+      let sub = parts[1] || 'overview';
+      if (sub === 'vm') sub = 'merchandising';
+      if (sub === 'tickets') sub = 'issues';
+      if (sub === 'communications') sub = 'broadcasts';
+      if (sub === 'aiinsights' || sub === 'ai_insights') sub = 'ai-insights';
+      return { tab: 'Operations', operationsSub: sub, adminSub: sub };
     }
     if (path.startsWith('/admin')) {
       const parts = path.split('/').filter(Boolean);
@@ -209,6 +233,7 @@ export default function DashboardView({
     if (requested === 'Admin' && !hasAdminAccess) return canViewLeads ? 'Leads' : 'Dashboard';
     if (requested === 'Dashboard' && !canViewDashboard) return canViewLeads ? 'Leads' : 'Admin';
     if (requested === 'Analytics' && !canViewAnalytics) return canViewLeads ? 'Leads' : 'Admin';
+    if (requested === 'Operations') return canViewDashboard ? 'Dashboard' : canViewLeads ? 'Leads' : 'Admin';
     return requested || (canViewDashboard ? 'Dashboard' : canViewLeads ? 'Leads' : 'Admin');
   })();
 
@@ -221,6 +246,9 @@ export default function DashboardView({
       : (initialLoc.adminSub && initialLoc.adminSub !== 'billing'
         ? initialLoc.adminSub
         : (canManageUsers ? 'users' : 'integrations'))
+  );
+  const [operationsSubTab, setOperationsSubTab] = useState(
+    initialLoc.operationsSub || 'overview'
   );
 
   const [isPipelineConfiguring, setIsPipelineConfiguring] = useState(false);
@@ -314,22 +342,28 @@ export default function DashboardView({
       if (effectiveSub !== 'stages') {
         setIsPipelineConfiguring(false);
       }
+    } else if (targetTab === 'Operations') {
+      const opSub = (subTab && subTab !== 'users') ? subTab : (operationsSubTab || 'overview');
+      setOperationsSubTab(opSub);
+      effectiveSub = opSub;
+      setIsPipelineConfiguring(false);
     } else {
       setIsPipelineConfiguring(false);
     }
     const path = getRouteForTab(targetTab, effectiveSub);
     if (window.location.pathname !== path) {
-      window.history.pushState({ tab: targetTab, adminSub: effectiveSub }, '', path);
+      window.history.pushState({ tab: targetTab, adminSub: effectiveSub, operationsSub: effectiveSub }, '', path);
     }
-    writeTenantCache('simplecrm_last_active_tab', { tab: targetTab, adminSub: effectiveSub });
+    writeTenantCache('simplecrm_last_active_tab', { tab: targetTab, adminSub: effectiveSub, operationsSub: effectiveSub });
   };
 
   useEffect(() => {
-    const initialPath = getRouteForTab(validInitialTab, adminSubTab);
+    const initialEffectiveSub = validInitialTab === 'Operations' ? (initialLoc.operationsSub || 'overview') : adminSubTab;
+    const initialPath = getRouteForTab(validInitialTab, initialEffectiveSub);
     if (window.location.pathname === '/' || window.location.pathname === '' || window.location.pathname === '/index.html') {
-      window.history.replaceState({ tab: validInitialTab, adminSub: adminSubTab }, '', initialPath);
+      window.history.replaceState({ tab: validInitialTab, adminSub: adminSubTab, operationsSub: operationsSubTab }, '', initialPath);
     }
-    writeTenantCache('simplecrm_last_active_tab', { tab: validInitialTab, adminSub: adminSubTab });
+    writeTenantCache('simplecrm_last_active_tab', { tab: validInitialTab, adminSub: adminSubTab, operationsSub: operationsSubTab });
 
     const handlePopState = () => {
       const current = parseLocation();
@@ -347,8 +381,11 @@ export default function DashboardView({
       if (current.tab === 'LaterOn') {
         setHasVisitedLaterOn(true);
       }
+      if (current.tab === 'Operations') {
+        setOperationsSubTab(current.operationsSub || 'overview');
+      }
       setAdminSubTab(current.adminSub);
-      writeTenantCache('simplecrm_last_active_tab', { tab: current.tab, adminSub: current.adminSub });
+      writeTenantCache('simplecrm_last_active_tab', { tab: current.tab, adminSub: current.adminSub, operationsSub: current.operationsSub });
     };
 
     const handleScheduleEvent = (e) => {
@@ -420,6 +457,12 @@ export default function DashboardView({
       // 6. If inside an Admin sub-tab other than default 'users'
       if (activeTab === 'Admin' && adminSubTab !== 'users') {
         navigateTo('Admin', 'users');
+        e.detail?.handled?.();
+        return;
+      }
+      // If inside an Operations sub-tab other than default 'overview'
+      if (activeTab === 'Operations' && operationsSubTab !== 'overview') {
+        navigateTo('Operations', 'overview');
         e.detail?.handled?.();
         return;
       }
@@ -1137,6 +1180,20 @@ export default function DashboardView({
                     : adminSubTab.charAt(0).toUpperCase() + adminSubTab.slice(1)}
                 </span>
               </>
+            ) : activeTab === 'Operations' ? (
+              <>
+                <span
+                  className="breadcrumb-parent"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => navigateTo('Operations', 'overview')}
+                >
+                  Operations
+                </span>
+                <span className="breadcrumb-separator">/</span>
+                <span className="breadcrumb-current">
+                  {OPERATIONS_SUBTABS.find((s) => s.id === operationsSubTab)?.label || 'Overview'}
+                </span>
+              </>
             ) : (
               <span className="breadcrumb-current">
                 {activeTab === 'Todos' ? "To-Do's" : activeTab === 'LaterOn' ? 'LaterOn' : activeTab === 'Prospecting' ? 'Discovery' : activeTab}
@@ -1302,7 +1359,7 @@ export default function DashboardView({
       <div className="dashboard-workspace">
         {/* Left Sidebar */}
         <aside
-          className={`dashboard-sidebar-left ${activeTab === 'Admin' ? 'collapsed' : ''}`}
+          className={`dashboard-sidebar-left ${activeTab === 'Admin' || activeTab === 'Operations' ? 'collapsed' : ''}`}
           aria-label="Main Navigation"
         >
           <div>
@@ -1318,23 +1375,24 @@ export default function DashboardView({
                 ]
                   .filter(Boolean)
                   .map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <li key={item.name}>
-                      <button
-                        type="button"
-                        className={`nav-item-btn ${activeTab === item.name ? 'active' : ''}`}
-                        onClick={() => navigateTo(item.name)}
-                        disabled={isConversionMode}
-                        style={isConversionMode ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
-                        title={isConversionMode ? 'Activate your workspace plan to unlock' : (item.label || item.name)}
-                      >
-                        <Icon size={20} strokeWidth={1.75} />
-                        <span>{item.label || item.name}</span>
-                      </button>
-                    </li>
-                  );
-                })}
+                    const Icon = item.icon;
+                    const isActive = activeTab === item.name;
+                    return (
+                      <li key={item.name}>
+                        <button
+                          type="button"
+                          className={`nav-item-btn ${isActive ? 'active' : ''}`}
+                          onClick={() => navigateTo(item.name, item.name === 'Operations' ? (operationsSubTab || 'overview') : 'users')}
+                          disabled={isConversionMode}
+                          style={isConversionMode ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                          title={isConversionMode ? 'Activate your workspace plan to unlock' : (item.label || item.name)}
+                        >
+                          <Icon size={20} strokeWidth={1.75} />
+                          <span>{item.label || item.name}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
               </ul>
             </div>
           </div>
@@ -1950,7 +2008,15 @@ export default function DashboardView({
             />
           )}
 
-          {activeTab !== 'Dashboard' && activeTab !== 'Analytics' && activeTab !== 'Leads' && activeTab !== 'Messages' && activeTab !== 'Todos' && activeTab !== 'LaterOn' && activeTab !== 'Admin' && activeTab !== 'Billing' && activeTab !== 'Prospecting' && (
+          {/* Operations Module - Two-Pane Workspace */}
+          {activeTab === 'Operations' && (
+            <OperationsRootView
+              subTab={operationsSubTab}
+              onNavigate={(targetSub) => navigateTo('Operations', targetSub)}
+            />
+          )}
+
+          {activeTab !== 'Dashboard' && activeTab !== 'Analytics' && activeTab !== 'Leads' && activeTab !== 'Messages' && activeTab !== 'Todos' && activeTab !== 'LaterOn' && activeTab !== 'Admin' && activeTab !== 'Billing' && activeTab !== 'Prospecting' && activeTab !== 'Operations' && (
             <div className="tab-placeholder-view">
               <h2 className="placeholder-title">{activeTab}</h2>
               <p className="placeholder-desc">This section is currently under development.</p>
@@ -2297,6 +2363,7 @@ export default function DashboardView({
               </div>
               <span>Help & Support</span>
             </button>
+
             {(canManageBilling || hasAdminAccess) && <div className="mobile-more-divider" />}
             {canManageBilling && (
               <button
@@ -2417,7 +2484,7 @@ export default function DashboardView({
           <button
             type="button"
             aria-label="More Tools & Admin"
-            className={`mobile-nav-cell ${isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Prospecting' || toolsList.some((t) => t.name === activeTab) ? 'active' : ''}`}
+            className={`mobile-nav-cell ${isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Prospecting' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'active' : ''}`}
             onClick={() => {
               haptic.selection();
               setIsMobileActivityOpen(false);
@@ -2425,7 +2492,7 @@ export default function DashboardView({
             }}
           >
             <div className="mobile-nav-icon-wrap">
-              <MoreHorizontal size={22} strokeWidth={1.75} fill={isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Prospecting' || toolsList.some((t) => t.name === activeTab) ? 'currentColor' : 'none'} />
+              <MoreHorizontal size={22} strokeWidth={1.75} fill={isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Prospecting' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'currentColor' : 'none'} />
             </div>
           </button>
         ) : toolsList.length === 1 ? (

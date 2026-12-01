@@ -1,0 +1,243 @@
+import { readTenantCache, writeTenantCache } from './tenant.js';
+
+/**
+ * Computes exact proportional lead counts using the Largest Remainder (Hamilton) method
+ * so that weighted splits (e.g. 50/50, 70/30, 2:1:1) sum to `totalLeads` deterministically.
+ *
+ * @param {number} totalLeads
+ * @param {Array<{ id?: string, name: string, weight: number }>} recipients
+ * @returns {Array<{ name: string, weight: number, count: number, percentage: number }>}
+ */
+export function computeWeightedCounts(totalLeads, recipients) {
+  const valid = (recipients || [])
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      weight: Math.max(0, Number(r.weight) || 0)
+    }))
+    .filter((r) => r.name && r.weight > 0);
+
+  if (valid.length === 0) return [];
+
+  const totalWeight = valid.reduce((sum, r) => sum + r.weight, 0);
+  if (totalWeight <= 0) return [];
+
+  const exact = valid.map((r, index) => {
+    const quota = (totalLeads * r.weight) / totalWeight;
+    const floorCount = Math.floor(quota);
+    return {
+      ...r,
+      index,
+      count: floorCount,
+      remainder: quota - floorCount,
+      percentage: (r.weight / totalWeight) * 100
+    };
+  });
+
+  let remaining = totalLeads - exact.reduce((sum, r) => sum + r.count, 0);
+  if (remaining > 0) {
+    const byRemainder = [...exact].sort((a, b) => {
+      if (b.remainder !== a.remainder) return b.remainder - a.remainder;
+      if (b.weight !== a.weight) return b.weight - a.weight;
+      return a.index - b.index;
+    });
+    for (let i = 0; i < remaining; i += 1) {
+      byRemainder[i % byRemainder.length].count += 1;
+    }
+  }
+
+  return exact.map(({ name, weight, count, percentage }) => ({
+    name,
+    weight,
+    count,
+    percentage
+  }));
+}
+
+/**
+ * Distributes `leads` across `recipients` according to their weights.
+ * Leads are sorted by `stage` and interleaved so each recipient gets a balanced
+ * mix across pipeline columns. Only `assigned_to` is affected; `stage` is never changed.
+ *
+ * @param {Array<{ id: string, stage?: string }>} leads
+ * @param {Array<{ id?: string, name: string, weight: number }>} recipients
+ * @returns {Map<string, string[]>} Map of assignee name -> array of lead IDs
+ */
+export function computeWeightedLeadBatches(leads, recipients) {
+  const counts = computeWeightedCounts(leads.length, recipients);
+  const batches = new Map();
+  if (counts.length === 0 || leads.length === 0) return batches;
+
+  counts.forEach((c) => {
+    if (c.count > 0) batches.set(c.name, []);
+  });
+
+  // Sort leads by stage so round-robin interleaving spreads each column fairly
+  const sortedLeads = [...leads].sort((a, b) =>
+    String(a.stage || '').localeCompare(String(b.stage || ''))
+  );
+
+  // Build interleaved assignment slots matching exact counts
+  const remaining = counts.map((c) => ({ name: c.name, left: c.count }));
+  let cursor = 0;
+
+  for (const lead of sortedLeads) {
+    let attempts = 0;
+    while (attempts < remaining.length && remaining[cursor].left <= 0) {
+      cursor = (cursor + 1) % remaining.length;
+      attempts += 1;
+    }
+    const target = remaining[cursor];
+    if (target && target.left > 0) {
+      batches.get(target.name).push(lead.id);
+      target.left -= 1;
+    }
+    cursor = (cursor + 1) % remaining.length;
+  }
+
+  return batches;
+}
+
+/**
+ * Updates cached leads in localStorage so UI views stay consistent without touching `stage`.
+ */
+function syncLeadCacheAssignments(idToUpdate) {
+  if (!idToUpdate || idToUpdate.size === 0) return;
+  for (const cacheKey of ['crm_cached_leads', 'crm_cached_cold_leads']) {
+    const cached = readTenantCache(cacheKey, null);
+    if (!Array.isArray(cached) || cached.length === 0) continue;
+    let changed = false;
+    const updated = cached.map((lead) => {
+      if (!lead?.id || !idToUpdate.has(lead.id)) return lead;
+      changed = true;
+      const patch = idToUpdate.get(lead.id);
+      return {
+        ...lead,
+        assigned_to: patch.assigned_to,
+        assignedTo: patch.assigned_to,
+        ...(patch.custom_fields ? { custom_fields: patch.custom_fields } : {})
+      };
+    });
+    if (changed) {
+      writeTenantCache(cacheKey, updated);
+    }
+  }
+}
+
+/**
+ * Reassigns a deleted user's leads in Supabase while strictly preserving their `stage` / column.
+ * Also stores `custom_fields.reassigned_meta` so lead cards can display a reassignment footer.
+ *
+ * @param {object} params
+ * @param {object} params.supabase
+ * @param {string} params.companyId
+ * @param {Array<{ id: string, stage?: string, custom_fields?: object }>} params.leads
+ * @param {'unassigned'|'single'|'weighted'} params.mode
+ * @param {string} [params.previousAssigneeName]
+ * @param {string} [params.singleAssignee]
+ * @param {Array<{ id?: string, name: string, weight: number }>} [params.weightedRecipients]
+ */
+export async function reassignUserLeads({
+  supabase,
+  companyId,
+  leads,
+  mode,
+  previousAssigneeName,
+  singleAssignee,
+  weightedRecipients
+}) {
+  if (!leads || leads.length === 0) return { updatedCount: 0 };
+  if (!companyId) throw new Error('No active workspace selected.');
+
+  /** @type {Map<string, string[]>} */
+  const batches = new Map();
+
+  if (mode === 'unassigned') {
+    batches.set(
+      'unassigned',
+      leads.map((l) => l.id)
+    );
+  } else if (mode === 'single') {
+    const targetName = (singleAssignee || '').trim();
+    if (!targetName) {
+      throw new Error('Please select a team member to receive the leads.');
+    }
+    batches.set(
+      targetName,
+      leads.map((l) => l.id)
+    );
+  } else if (mode === 'weighted') {
+    const computed = computeWeightedLeadBatches(leads, weightedRecipients);
+    if (computed.size === 0) {
+      throw new Error('Please select at least one team member with a positive weight.');
+    }
+    for (const [assignee, ids] of computed.entries()) {
+      if (ids.length > 0) batches.set(assignee, ids);
+    }
+  } else {
+    throw new Error(`Unsupported reassignment mode: ${mode}`);
+  }
+
+  const leadsById = new Map(leads.map((l) => [l.id, l]));
+  const reassignedAt = new Date().toISOString();
+  const fromName = (previousAssigneeName || '').trim();
+  const idToUpdate = new Map();
+
+  // Only update `assigned_to` (and `custom_fields.reassigned_meta` if fromName is known);
+  // never modify `stage` or `pipeline_id`.
+  for (const [assignee, ids] of batches.entries()) {
+    if (!ids.length) continue;
+
+    if (fromName) {
+      // Update in parallel chunks of 20 so each lead preserves its existing custom_fields
+      for (let i = 0; i < ids.length; i += 20) {
+        const chunk = ids.slice(i, i + 20);
+        const results = await Promise.all(
+          chunk.map(async (id) => {
+            const lead = leadsById.get(id);
+            const nextCustomFields = {
+              ...(lead?.custom_fields && typeof lead.custom_fields === 'object' ? lead.custom_fields : {}),
+              reassigned_meta: {
+                from_name: fromName,
+                to_name: assignee,
+                reassigned_at: reassignedAt,
+                reason: 'user_deleted'
+              }
+            };
+            const { error } = await supabase
+              .from('leads')
+              .update({ assigned_to: assignee, custom_fields: nextCustomFields })
+              .eq('id', id)
+              .eq('company_id', companyId);
+            return { id, error, nextCustomFields };
+          })
+        );
+        const failed = results.find((r) => r.error);
+        if (failed) {
+          throw new Error(failed.error.message || 'Failed to reassign leads.');
+        }
+        results.forEach(({ id, nextCustomFields }) => {
+          idToUpdate.set(id, { assigned_to: assignee, custom_fields: nextCustomFields });
+        });
+      }
+    } else {
+      // Chunk by 200 IDs to stay well within URL/query limits
+      for (let i = 0; i < ids.length; i += 200) {
+        const chunk = ids.slice(i, i + 200);
+        const { error } = await supabase
+          .from('leads')
+          .update({ assigned_to: assignee })
+          .in('id', chunk)
+          .eq('company_id', companyId);
+
+        if (error) {
+          throw new Error(error.message || 'Failed to reassign leads.');
+        }
+        chunk.forEach((id) => idToUpdate.set(id, { assigned_to: assignee }));
+      }
+    }
+  }
+
+  syncLeadCacheAssignments(idToUpdate);
+  return { updatedCount: idToUpdate.size };
+}

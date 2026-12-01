@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Sparkles } from 'lucide-react';
+import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Sparkles } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
 import { hasPermission, getLeadScope, getFollowUpScope, canDeleteFollowUp, isLeadAssignedToUser, isUserAssignedToPipeline } from '../lib/permissions';
@@ -2729,6 +2729,64 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               {whatsapp && renderAutoStrip(lead.id, whatsapp, 'whatsapp')}
               {email && renderAutoStrip(lead.id, email, 'email')}
               {meta && renderAutoStrip(lead.id, meta, 'meta')}
+            </div>
+          );
+        })()}
+
+        {(() => {
+          const reassignedMeta = lead.custom_fields?.reassigned_meta;
+          if (!reassignedMeta?.from_name) return null;
+          const hasFollowUpBelow = Boolean(getLeadFollowUp(lead.id, lead.name, includeCompletedFollowUp));
+          return (
+            <div
+              className={`lead-card-reassigned-footer ${hasFollowUpBelow ? 'has-followup-below' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedLead(lead);
+                setIsDetailOpen(true);
+              }}
+              title={`Reassigned from ${reassignedMeta.from_name}${reassignedMeta.reassigned_at ? ` on ${formatDate(reassignedMeta.reassigned_at)}` : ''}`}
+            >
+              <div className="lead-card-reassigned-content">
+                <ArrowRightLeft size={11} strokeWidth={2.2} className="lead-card-reassigned-icon" />
+                <span className="lead-card-reassigned-title">
+                  From {reassignedMeta.from_name}
+                </span>
+              </div>
+              <div className="lead-card-reassigned-right">
+                {reassignedMeta.reassigned_at && (
+                  <span className="lead-card-reassigned-date">
+                    {formatDate(reassignedMeta.reassigned_at)}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="lead-card-reassigned-dismiss"
+                  title="Dismiss reassignment notice"
+                  aria-label="Dismiss reassignment notice"
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    const nextCustomFields = { ...(lead.custom_fields || {}) };
+                    delete nextCustomFields.reassigned_meta;
+                    setLeads((prev) =>
+                      prev.map((l) => (l.id === lead.id ? { ...l, custom_fields: nextCustomFields } : l))
+                    );
+                    try {
+                      if (activeCompanyId) {
+                        await supabase
+                          .from('leads')
+                          .update({ custom_fields: nextCustomFields })
+                          .eq('id', lead.id)
+                          .eq('company_id', activeCompanyId);
+                      }
+                    } catch (err) {
+                      console.warn('Could not dismiss reassignment notice:', err);
+                    }
+                  }}
+                >
+                  <X size={10} strokeWidth={2.4} />
+                </button>
+              </div>
             </div>
           );
         })()}

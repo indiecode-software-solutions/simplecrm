@@ -27,8 +27,10 @@ import {
   DEFAULT_ADMIN_PERMISSIONS,
   isUserInSalesLeaderboard,
   canUserManageBilling,
-  isWorkspaceBillingOwner
+  isWorkspaceBillingOwner,
+  isLeadAssignedToUser
 } from '../lib/permissions';
+import { computeWeightedCounts, reassignUserLeads } from '../lib/leadReassignment';
 import {
   hashPassword,
   verifyUserCredentials,
@@ -96,9 +98,14 @@ export default function AdminUsersView({
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Delete User Confirmation state
+  // Delete User Confirmation & Lead Reassignment state
   const [deleteSecret, setDeleteSecret] = useState('');
   const [deleteSecretError, setDeleteSecretError] = useState('');
+  const [userLeadsToReassign, setUserLeadsToReassign] = useState([]);
+  const [isLoadingUserLeads, setIsLoadingUserLeads] = useState(false);
+  const [reassignMode, setReassignMode] = useState('unassigned'); // 'unassigned' | 'single' | 'weighted'
+  const [singleAssignee, setSingleAssignee] = useState('');
+  const [weightedTargets, setWeightedTargets] = useState([]);
 
   // Native back button handling for modals & mobile sheet
   useEffect(() => {
@@ -456,7 +463,7 @@ export default function AdminUsersView({
   };
 
   // Trigger Delete Confirmation Modal
-  const handlePromptDelete = (user) => {
+  const handlePromptDelete = async (user) => {
     if (users.length <= 1) {
       alert('Cannot delete the last remaining user.');
       return;
@@ -465,10 +472,44 @@ export default function AdminUsersView({
       alert('The workspace owner account cannot be deleted.');
       return;
     }
+
+    const remainingUsers = users.filter((u) => u.id !== user.id);
+    const defaultWeight = remainingUsers.length > 0 ? Math.max(1, Math.round(100 / remainingUsers.length)) : 50;
+
     setUserToDelete(user);
     setDeleteSecret('');
     setDeleteSecretError('');
+    setReassignMode('unassigned');
+    setSingleAssignee(remainingUsers[0]?.name || '');
+    setWeightedTargets(
+      remainingUsers.map((u) => ({
+        id: u.id,
+        name: u.name,
+        role: u.role || 'member',
+        enabled: true,
+        weight: defaultWeight
+      }))
+    );
+    setUserLeadsToReassign([]);
+    setIsLoadingUserLeads(true);
     setIsDeleteModalOpen(true);
+
+    try {
+      if (activeCompanyId) {
+        const { data, error } = await supabase
+          .from('leads')
+          .select('id, name, stage, assigned_to, custom_fields')
+          .eq('company_id', activeCompanyId);
+        if (!error && Array.isArray(data)) {
+          const matched = data.filter((lead) => isLeadAssignedToUser(lead, user));
+          setUserLeadsToReassign(matched);
+        }
+      }
+    } catch (err) {
+      console.warn('Could not load leads for user deletion:', err);
+    } finally {
+      setIsLoadingUserLeads(false);
+    }
   };
 
   const handleCloseDeleteModal = () => {
@@ -477,6 +518,23 @@ export default function AdminUsersView({
     setUserToDelete(null);
     setDeleteSecret('');
     setDeleteSecretError('');
+    setUserLeadsToReassign([]);
+    setIsLoadingUserLeads(false);
+  };
+
+  const weightedCountsPreview = useMemo(() => {
+    if (reassignMode !== 'weighted') return [];
+    const activeTargets = weightedTargets.filter((t) => t.enabled && Number(t.weight) > 0);
+    return computeWeightedCounts(userLeadsToReassign.length, activeTargets);
+  }, [reassignMode, weightedTargets, userLeadsToReassign.length]);
+
+  const handleEqualizeWeights = () => {
+    setWeightedTargets((prev) => {
+      const enabledCount = prev.filter((t) => t.enabled).length;
+      if (enabledCount === 0) return prev;
+      const equalShare = Math.max(1, Math.round(100 / enabledCount));
+      return prev.map((t) => (t.enabled ? { ...t, weight: equalShare } : t));
+    });
   };
 
   // Perform Delete after user confirmation
@@ -484,6 +542,20 @@ export default function AdminUsersView({
     if (e && e.preventDefault) e.preventDefault();
     if (!userToDelete) return;
     setDeleteSecretError('');
+
+    if (userLeadsToReassign.length > 0) {
+      if (reassignMode === 'single' && !singleAssignee) {
+        setDeleteSecretError('Please select a team member to receive the leads.');
+        return;
+      }
+      if (reassignMode === 'weighted') {
+        const activeWeighted = weightedTargets.filter((t) => t.enabled && Number(t.weight) > 0);
+        if (activeWeighted.length === 0) {
+          setDeleteSecretError('Select at least one team member with a weight greater than 0.');
+          return;
+        }
+      }
+    }
 
     // Active logged-in administrator credential check
     const activeAdmin = users.find(
@@ -509,27 +581,47 @@ export default function AdminUsersView({
     const targetUser = userToDelete;
 
     setIsSubmitting(true);
-    setUsers((prev) => prev.filter((u) => u.id !== userId));
-    setIsDeleteModalOpen(false);
-    setUserToDelete(null);
-    setDeleteSecret('');
-    setDeleteSecretError('');
 
     try {
       if (!activeCompanyId) throw new Error('No active workspace selected.');
+
+      // 1. Reassign or unassign leads first (strictly preserving their pipeline stage/column)
+      if (userLeadsToReassign.length > 0) {
+        await reassignUserLeads({
+          supabase,
+          companyId: activeCompanyId,
+          leads: userLeadsToReassign,
+          mode: reassignMode,
+          previousAssigneeName: targetUser.name,
+          singleAssignee,
+          weightedRecipients: weightedTargets.filter((t) => t.enabled && Number(t.weight) > 0)
+        });
+      }
+
+      // 2. Delete the user record from crm_users
       const { error } = await supabase
         .from('crm_users')
         .delete()
         .eq('id', userId)
         .eq('company_id', activeCompanyId);
       if (error) {
-        console.warn('Note deleting user in Supabase:', error.message);
-      } else {
-        // Dynamically sync Razorpay Subscription seat quantity if Autopay is active
-        syncSubscriptionSeats(activeCompanyId);
+        throw new Error(error.message || 'Could not delete user in Supabase.');
       }
+
+      // Dynamically sync Razorpay Subscription seat quantity if Autopay is active
+      syncSubscriptionSeats(activeCompanyId);
+
+      setUsers((prev) => prev.filter((u) => u.id !== userId));
+      setIsDeleteModalOpen(false);
+      setUserToDelete(null);
+      setDeleteSecret('');
+      setDeleteSecretError('');
+      setUserLeadsToReassign([]);
     } catch (err) {
       console.warn('Error deleting user:', err);
+      setDeleteSecretError(err?.message || 'Could not complete user deletion.');
+      setIsSubmitting(false);
+      return;
     } finally {
       setIsSubmitting(false);
     }
@@ -1354,6 +1446,142 @@ export default function AdminUsersView({
                 <div className="admin-delete-warning-banner">
                   <span>This action cannot be undone. The user will immediately lose sign-in access to the CRM.</span>
                 </div>
+
+                {/* Lead Reassignment Section */}
+                {isLoadingUserLeads ? (
+                  <div className="admin-reassign-box">
+                    <span className="admin-reassign-loading">Checking assigned leads...</span>
+                  </div>
+                ) : userLeadsToReassign.length === 0 ? (
+                  <div className="admin-reassign-empty">
+                    <span>No leads are currently assigned to {userToDelete.name}.</span>
+                  </div>
+                ) : (
+                  <div className="admin-reassign-box">
+                    <div className="admin-reassign-header">
+                      <span className="admin-reassign-title">
+                        Reassign {userLeadsToReassign.length}{' '}
+                        {userLeadsToReassign.length === 1 ? 'Lead' : 'Leads'}
+                      </span>
+                      <span className="admin-reassign-badge">Columns &amp; stages preserved</span>
+                    </div>
+                    <p className="admin-reassign-desc">
+                      Choose what happens to {userToDelete.name}&apos;s leads. Every lead will stay in its current pipeline column.
+                    </p>
+
+                    <div className="admin-reassign-modes" role="radiogroup" aria-label="Lead reassignment mode">
+                      <button
+                        type="button"
+                        className={`admin-reassign-mode-btn ${reassignMode === 'unassigned' ? 'active' : ''}`}
+                        onClick={() => setReassignMode('unassigned')}
+                        disabled={isSubmitting}
+                      >
+                        Make Unassigned
+                      </button>
+                      <button
+                        type="button"
+                        className={`admin-reassign-mode-btn ${reassignMode === 'single' ? 'active' : ''}`}
+                        onClick={() => setReassignMode('single')}
+                        disabled={isSubmitting}
+                      >
+                        Specific User
+                      </button>
+                      <button
+                        type="button"
+                        className={`admin-reassign-mode-btn ${reassignMode === 'weighted' ? 'active' : ''}`}
+                        onClick={() => setReassignMode('weighted')}
+                        disabled={isSubmitting}
+                      >
+                        Distribute (Weighted)
+                      </button>
+                    </div>
+
+                    {reassignMode === 'single' && (
+                      <div className="admin-reassign-single">
+                        <label className="admin-reassign-sublabel">Assign all {userLeadsToReassign.length} leads to</label>
+                        <CustomSelect
+                          value={singleAssignee}
+                          onChange={(val) => setSingleAssignee(val)}
+                          options={weightedTargets.map((u) => ({
+                            value: u.name,
+                            label: `${u.name} (${u.role === 'admin' ? 'Admin' : 'Member'})`
+                          }))}
+                        />
+                      </div>
+                    )}
+
+                    {reassignMode === 'weighted' && (
+                      <div className="admin-reassign-weighted">
+                        <div className="admin-reassign-weighted-top">
+                          <span className="admin-reassign-sublabel">Select users &amp; weights</span>
+                          <button
+                            type="button"
+                            className="admin-reassign-equalize-btn"
+                            onClick={handleEqualizeWeights}
+                            disabled={isSubmitting}
+                          >
+                            Equalize
+                          </button>
+                        </div>
+
+                        <div className="admin-reassign-roster">
+                          {weightedTargets.map((member) => {
+                            const preview = weightedCountsPreview.find((p) => p.name === member.name);
+                            return (
+                              <div
+                                key={member.id}
+                                className={`admin-reassign-row ${member.enabled ? 'is-enabled' : 'is-disabled'}`}
+                              >
+                                <label className="admin-reassign-user-check">
+                                  <input
+                                    type="checkbox"
+                                    checked={member.enabled}
+                                    onChange={(e) => {
+                                      const checked = e.target.checked;
+                                      setWeightedTargets((prev) =>
+                                        prev.map((t) =>
+                                          t.id === member.id ? { ...t, enabled: checked } : t
+                                        )
+                                      );
+                                    }}
+                                    disabled={isSubmitting}
+                                  />
+                                  <span className="admin-reassign-user-name">{member.name}</span>
+                                </label>
+
+                                <div className="admin-reassign-weight-controls">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="1000"
+                                    step="1"
+                                    value={member.weight}
+                                    disabled={!member.enabled || isSubmitting}
+                                    onChange={(e) => {
+                                      const val = Math.max(0, Number(e.target.value) || 0);
+                                      setWeightedTargets((prev) =>
+                                        prev.map((t) =>
+                                          t.id === member.id ? { ...t, weight: val } : t
+                                        )
+                                      );
+                                    }}
+                                    className="admin-reassign-weight-input"
+                                    aria-label={`Weight for ${member.name}`}
+                                  />
+                                  <span className="admin-reassign-share-pill">
+                                    {member.enabled && preview
+                                      ? `${Math.round(preview.percentage)}% · ${preview.count} ${preview.count === 1 ? 'lead' : 'leads'}`
+                                      : '0% · 0 leads'}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="admin-delete-pin-group">
                   <label htmlFor="delete-secret-input" className="admin-delete-pin-label">

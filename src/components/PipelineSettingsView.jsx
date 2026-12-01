@@ -55,7 +55,9 @@ import {
   Radar,
   Brain,
   Upload,
-  Inbox
+  Inbox,
+  Copy,
+  ClipboardPaste
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, removeTenantCache } from '../lib/tenant';
@@ -336,6 +338,23 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
 
   const [stages, setStages] = useState([]);
   const [initialStages, setInitialStages] = useState([]);
+
+  // Copy & Paste Stages State
+  const [copiedStagesBuffer, setCopiedStagesBuffer] = useState(() => {
+    try {
+      const raw = localStorage.getItem('simplecrm_copied_pipeline_stages');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [hasCopiedStages, setHasCopiedStages] = useState(false);
+
+  // Stage Multi-Selection State (Shift+Click, Select All, Bulk Delete)
+  const [selectedStageIds, setSelectedStageIds] = useState(new Set());
+  const [lastSelectedStageIndex, setLastSelectedStageIndex] = useState(null);
   const [allLeads, setAllLeads] = useState([]);
   const [connectedForms, setConnectedForms] = useState([]);
   const [usersList, setUsersList] = useState([]);
@@ -351,7 +370,6 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
   const [initialDist, setInitialDist] = useState(null);
   const [isSavingDist, setIsSavingDist] = useState(false);
   const [saveStatus, setSaveStatus] = useState(null);
-  const weightDebounceTimer = useRef(null);
   const saveStatusTimer = useRef(null);
 
   // Stage Automations states
@@ -729,6 +747,8 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
   const handleOpenConfigure = (pipe, initialTab = 'stages') => {
     setEditingPipelineId(pipe.id);
     setConfigureSubTab(initialTab);
+    setSelectedStageIds(new Set());
+    setLastSelectedStageIndex(null);
     setRenameValue(pipe.name || '');
     const pipeStages = pipe.stages || [];
     setStages(pipeStages);
@@ -841,9 +861,9 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
     };
 
     if (Array.isArray(pipeDiscovery.target_roles) &&
-        pipeDiscovery.target_roles.length === 4 &&
-        pipeDiscovery.target_roles[0] === 'Founder' &&
-        pipeDiscovery.target_roles[1] === 'Managing Director') {
+      pipeDiscovery.target_roles.length === 4 &&
+      pipeDiscovery.target_roles[0] === 'Founder' &&
+      pipeDiscovery.target_roles[1] === 'Managing Director') {
       pipeDiscovery.target_roles = [];
     }
 
@@ -879,60 +899,22 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
   };
 
   const handleMemberWeightChange = (id, val) => {
-    const rawNum = val === '' ? 0 : Number(val);
-    const targetPct = Math.max(0, Math.min(100, isNaN(rawNum) ? 0 : rawNum));
+    const cleaned = String(val).replace(/[^0-9]/g, '');
+    const nextWeight = cleaned === '' ? '' : Math.max(0, Math.min(100, Number(cleaned)));
 
-    const otherActives = distRules.filter(r => r.enabled !== false && r.id !== id);
-
-    let updated;
-    if (otherActives.length === 0) {
-      updated = distRules.map(r => r.id === id ? { ...r, weight: 100 } : r);
-    } else if (otherActives.length === 1) {
-      const otherId = otherActives[0].id;
-      const otherWeight = Math.max(0, 100 - targetPct);
-      updated = distRules.map(r => {
-        if (r.id === id) return { ...r, weight: targetPct };
-        if (r.id === otherId) return { ...r, weight: otherWeight };
-        return r;
-      });
-    } else {
-      const rem = Math.max(0, 100 - targetPct);
-      const currentOtherSum = otherActives.reduce((sum, r) => sum + (Number(r.weight) || 0), 0);
-
-      let allocated = 0;
-      const newWeightsMap = {};
-      otherActives.forEach((member, i) => {
-        if (i === otherActives.length - 1) {
-          newWeightsMap[member.id] = Math.max(0, rem - allocated);
-        } else {
-          let share;
-          if (currentOtherSum === 0) {
-            share = Math.round(rem / otherActives.length);
-          } else {
-            share = Math.round((rem * (Number(member.weight) || 0)) / currentOtherSum);
-          }
-          newWeightsMap[member.id] = Math.max(0, share);
-          allocated += newWeightsMap[member.id];
-        }
-      });
-
-      updated = distRules.map(r => {
-        if (r.id === id) return { ...r, weight: targetPct };
-        if (newWeightsMap[r.id] !== undefined) return { ...r, weight: newWeightsMap[r.id] };
-        return r;
-      });
-    }
-
+    const updated = distRules.map(r =>
+      r.id === id ? { ...r, weight: nextWeight } : r
+    );
     setDistRules(updated);
-    if (weightDebounceTimer.current) clearTimeout(weightDebounceTimer.current);
-    weightDebounceTimer.current = setTimeout(() => {
-      saveDistributionPayload({ user_rules: updated });
-    }, 500);
   };
 
-  const handleWeightBlur = () => {
-    if (weightDebounceTimer.current) clearTimeout(weightDebounceTimer.current);
-    saveDistributionPayload({ user_rules: distRules });
+  const handleSaveWeights = () => {
+    const normalizedRules = distRules.map(r => ({
+      ...r,
+      weight: r.enabled === false ? 0 : (Number(r.weight) || 0)
+    }));
+    setDistRules(normalizedRules);
+    saveDistributionPayload({ user_rules: normalizedRules });
   };
 
   const saveDistributionPayload = async (overrides = {}) => {
@@ -1686,6 +1668,8 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
   // Back to master list
   const handleBackToList = () => {
     setEditingPipelineId(null);
+    setSelectedStageIds(new Set());
+    setLastSelectedStageIndex(null);
     setStages([]);
     setInitialStages([]);
     setInitialDist(null);
@@ -1863,7 +1847,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
       try {
         const cached = pipelines.map(p => p.id === editingPipelineId ? { ...p, pipeline_fields: updated } : p);
         writeTenantCache(cacheKey, cached, companyId);
-      } catch (e) {}
+      } catch (e) { }
       triggerSavedFeedback();
     } catch (err) {
       console.error('Error saving pipeline fields:', err);
@@ -2251,6 +2235,288 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
     saveStagesList(nextStages);
   };
 
+  const handleCopyAllStages = () => {
+    if (!Array.isArray(stages) || stages.length === 0) {
+      showToast('No stages to copy.');
+      return;
+    }
+
+    const stagesToCopy = stages
+      .filter((st) => st && st.label && st.label.trim())
+      .map((st) => ({
+        label: st.label.trim(),
+        is_entry: Boolean(st.is_entry),
+        is_won: Boolean(st.is_won),
+        is_lost: Boolean(st.is_lost)
+      }));
+
+    if (stagesToCopy.length === 0) {
+      showToast('No valid stages to copy.');
+      return;
+    }
+
+    try {
+      localStorage.setItem('simplecrm_copied_pipeline_stages', JSON.stringify(stagesToCopy));
+      setCopiedStagesBuffer(stagesToCopy);
+
+      const plainText = stagesToCopy.map((s) => s.label).join('\n');
+      if (navigator?.clipboard?.writeText) {
+        navigator.clipboard.writeText(plainText).catch(() => { });
+      }
+
+      setHasCopiedStages(true);
+      setTimeout(() => setHasCopiedStages(false), 2200);
+      showToast(`Copied ${stagesToCopy.length} ${stagesToCopy.length === 1 ? 'stage' : 'stages'}!`);
+    } catch (err) {
+      console.warn('Failed saving copied stages:', err);
+      showToast('Could not copy stages.');
+    }
+  };
+
+  const handlePasteCopiedStages = (incomingStages = null) => {
+    let listToApply = Array.isArray(incomingStages) && incomingStages.length > 0
+      ? incomingStages
+      : copiedStagesBuffer;
+
+    if (!Array.isArray(listToApply) || listToApply.length === 0) {
+      try {
+        const raw = localStorage.getItem('simplecrm_copied_pipeline_stages');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            listToApply = parsed;
+          }
+        }
+      } catch { }
+    }
+
+    if (!Array.isArray(listToApply) || listToApply.length === 0) {
+      showToast('No copied stages found. Copy stages from a pipeline first.');
+      return;
+    }
+
+    const timestamp = Date.now();
+    let hasAssignedEntry = stages.some((s) => s.is_entry);
+    let hasAssignedWon = stages.some((s) => s.is_won);
+    let hasAssignedLost = stages.some((s) => s.is_lost);
+
+    const newStagesToAppend = listToApply
+      .map((item, idx) => {
+        const rawLabel = typeof item === 'string' ? item : item?.label;
+        const label = (rawLabel || '').trim();
+        if (!label) return null;
+
+        const isEntry = !hasAssignedEntry && (stages.length === 0 && idx === 0 || Boolean(item?.is_entry));
+        if (isEntry) hasAssignedEntry = true;
+
+        const isWon = !hasAssignedWon && Boolean(item?.is_won);
+        if (isWon) hasAssignedWon = true;
+
+        const isLost = !hasAssignedLost && Boolean(item?.is_lost);
+        if (isLost) hasAssignedLost = true;
+
+        const randomSuffix = Math.random().toString(36).substring(2, 7);
+        return {
+          id: `stage_${timestamp}_${idx}_${randomSuffix}`,
+          label,
+          order: stages.length + idx,
+          is_entry: isEntry,
+          is_won: isWon,
+          is_lost: isLost
+        };
+      })
+      .filter(Boolean);
+
+    if (newStagesToAppend.length === 0) {
+      showToast('No valid stages to add.');
+      return;
+    }
+
+    const nextStages = [...stages, ...newStagesToAppend];
+    setStages(nextStages);
+    setNewStageName('');
+    saveStagesList(nextStages);
+    showToast(`Added ${newStagesToAppend.length} ${newStagesToAppend.length === 1 ? 'stage' : 'stages'}!`);
+  };
+
+  const handlePasteIntoInput = (e) => {
+    const pasteText = e.clipboardData?.getData('text') || '';
+    if (!pasteText.trim()) {
+      if (copiedStagesBuffer.length > 0) {
+        e.preventDefault();
+        handlePasteCopiedStages();
+      }
+      return;
+    }
+
+    // Check if pasted text is JSON matching copied stages
+    try {
+      const parsed = JSON.parse(pasteText.trim());
+      if (Array.isArray(parsed) && parsed.length > 0 && (parsed[0]?.label || typeof parsed[0] === 'string')) {
+        e.preventDefault();
+        handlePasteCopiedStages(parsed);
+        return;
+      }
+    } catch { }
+
+    // Check if multiline text
+    const lines = pasteText
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^[\d+.\-•*>\s]+/, '').trim())
+      .filter(Boolean);
+
+    if (lines.length > 1) {
+      e.preventDefault();
+      handlePasteCopiedStages(lines.map((l) => ({ label: l })));
+      return;
+    }
+
+    // If single line pasted, check if it matches the buffer plain text or word 'paste'
+    if (copiedStagesBuffer.length > 0) {
+      const bufferPlainText = copiedStagesBuffer.map((s) => s.label).join('\n').trim();
+      if (pasteText.trim() === bufferPlainText || (lines.length === 1 && lines[0].toLowerCase() === 'paste')) {
+        e.preventDefault();
+        handlePasteCopiedStages();
+      }
+    }
+  };
+
+  // Stage Selection Computed States
+  const deletableStages = useMemo(() => stages.filter(s => !s.is_entry), [stages]);
+  const isSelectionMode = selectedStageIds.size > 0;
+  const isAllSelected = deletableStages.length > 0 && deletableStages.every(s => selectedStageIds.has(s.id));
+  const isSomeSelected = selectedStageIds.size > 0;
+
+  // Press Escape to exit selection mode
+  useEffect(() => {
+    if (selectedStageIds.size === 0) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setSelectedStageIds(new Set());
+        setLastSelectedStageIndex(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedStageIds.size]);
+
+  // Shift+Click and Manual Stage Selection Handler
+  const handleStageCheckboxClick = (index, e) => {
+    const stage = stages[index];
+    if (!stage) return;
+
+    if (stage.is_entry) {
+      showToast('Entry stage cannot be selected or deleted.');
+      return;
+    }
+
+    setSelectedStageIds(prev => {
+      const next = new Set(prev);
+
+      if (e?.shiftKey && lastSelectedStageIndex !== null && lastSelectedStageIndex !== index) {
+        const start = Math.min(lastSelectedStageIndex, index);
+        const end = Math.max(lastSelectedStageIndex, index);
+        const shouldSelect = !prev.has(stage.id);
+
+        for (let i = start; i <= end; i++) {
+          const s = stages[i];
+          if (s && !s.is_entry) {
+            if (shouldSelect) {
+              next.add(s.id);
+            } else {
+              next.delete(s.id);
+            }
+          }
+        }
+      } else {
+        if (next.has(stage.id)) {
+          next.delete(stage.id);
+        } else {
+          next.add(stage.id);
+        }
+      }
+
+      return next;
+    });
+
+    setLastSelectedStageIndex(index);
+  };
+
+  const handleToggleSelectAllStages = () => {
+    if (isAllSelected) {
+      setSelectedStageIds(new Set());
+      setLastSelectedStageIndex(null);
+    } else {
+      const allDeletableIds = new Set(deletableStages.map(s => s.id));
+      setSelectedStageIds(allDeletableIds);
+      const firstIdx = stages.findIndex(s => !s.is_entry);
+      setLastSelectedStageIndex(firstIdx >= 0 ? firstIdx : null);
+    }
+  };
+
+  const handleBulkDeleteStages = async () => {
+    if (selectedStageIds.size === 0) return;
+
+    const remainingCount = stages.length - selectedStageIds.size;
+    if (remainingCount < 2) {
+      alert(`A pipeline requires at least 2 stages. You can delete at most ${Math.max(0, stages.length - 2)} stage(s).`);
+      return;
+    }
+
+    const stagesToDelete = stages.filter(s => selectedStageIds.has(s.id));
+    if (stagesToDelete.some(s => s.is_entry)) {
+      alert('The Entry Stage cannot be deleted. Please deselect the Entry Stage.');
+      return;
+    }
+
+    const entryStage = stages.find(s => s.is_entry) || stages.find(s => !selectedStageIds.has(s.id));
+    if (!entryStage) {
+      alert('No destination stage available to move leads.');
+      return;
+    }
+
+    let totalLeadsInSelected = 0;
+    stagesToDelete.forEach(st => {
+      totalLeadsInSelected += (leadCounts[st.id] || 0);
+    });
+
+    const confirmMsg = totalLeadsInSelected > 0
+      ? `Delete ${stagesToDelete.length} selected stage(s)? ${totalLeadsInSelected} lead(s) across them will be safely moved to "${entryStage.label}".`
+      : `Delete ${stagesToDelete.length} selected stage(s)?`;
+
+    if (!window.confirm(confirmMsg)) return;
+
+    if (totalLeadsInSelected > 0 && activeCompanyId) {
+      try {
+        const stageIdsArray = stagesToDelete.map(s => s.id);
+        const { error } = await supabase
+          .from('leads')
+          .update({ stage: entryStage.id })
+          .in('stage', stageIdsArray)
+          .eq('company_id', activeCompanyId);
+
+        if (error) {
+          console.error('Error migrating leads in bulk delete:', error);
+          showToast('Failed to migrate some leads.');
+        } else {
+          setAllLeads(prev => prev.map(l => stageIdsArray.includes(l.stage) ? { ...l, stage: entryStage.id } : l));
+        }
+      } catch (err) {
+        console.error('Error migrating leads on bulk delete:', err);
+      }
+    }
+
+    const nextStages = stages
+      .filter(s => !selectedStageIds.has(s.id))
+      .map((st, idx) => ({ ...st, order: idx }));
+
+    setStages(nextStages);
+    saveStagesList(nextStages);
+    setSelectedStageIds(new Set());
+    setLastSelectedStageIndex(null);
+    showToast(`Deleted ${stagesToDelete.length} stage(s).`);
+  };
+
   const handleDeleteStage = async (index) => {
     const stageToDelete = stages[index];
     if (stageToDelete.is_entry) {
@@ -2290,6 +2556,12 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
     const nextStages = stages.filter((_, i) => i !== index);
     setStages(nextStages);
     saveStagesList(nextStages);
+    setSelectedStageIds(prev => {
+      if (!prev.has(stageToDelete.id)) return prev;
+      const next = new Set(prev);
+      next.delete(stageToDelete.id);
+      return next;
+    });
   };
 
   if (isLoading) {
@@ -2426,1373 +2698,1418 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
             STATE A: MASTER VIEW (NO STAGES DIRECTLY SHOWN ON OPEN)
             ============================================================== */}
         {editingPipelineId === null ? (
-        <div className="pipeline-view-inner">
-          <div className="pipeline-master-header">
-            <div className="pipeline-master-title-group">
-              <h1 className="pipeline-master-title">
-                {pipelineType === 'cold' ? 'Discovery Pipelines' : 'Pipelines'}
-              </h1>
-              <span className="pipeline-master-count">{pipelines.length}</span>
+          <div className="pipeline-view-inner">
+            <div className="pipeline-master-header">
+              <div className="pipeline-master-title-group">
+                <h1 className="pipeline-master-title">
+                  {pipelineType === 'cold' ? 'Discovery Pipelines' : 'Pipelines'}
+                </h1>
+                <span className="pipeline-master-count">{pipelines.length}</span>
+              </div>
+
+              {canEdit && (
+                <button
+                  type="button"
+                  className="btn-minimal-save"
+                  onClick={handleCreatePipeline}
+                >
+                  <Plus size={15} strokeWidth={2} />
+                  <span>{pipelineType === 'cold' ? 'New Discovery Pipeline' : 'New Pipeline'}</span>
+                </button>
+              )}
             </div>
 
-            {canEdit && (
-              <button
-                type="button"
-                className="btn-minimal-save"
-                onClick={handleCreatePipeline}
-              >
-                <Plus size={15} strokeWidth={2} />
-                <span>{pipelineType === 'cold' ? 'New Discovery Pipeline' : 'New Pipeline'}</span>
-              </button>
-            )}
-          </div>
-
-          <div className="pipeline-cards-list">
-            {pipelines.length === 0 ? (
-              <div
-                className="pipeline-card-row"
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '48px 24px',
-                  textAlign: 'center',
-                  cursor: 'default',
-                  background: '#ffffff'
-                }}
-              >
+            <div className="pipeline-cards-list">
+              {pipelines.length === 0 ? (
                 <div
+                  className="pipeline-card-row"
                   style={{
-                    display: 'inline-flex',
+                    display: 'flex',
+                    flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    width: 44,
-                    height: 44,
-                    borderRadius: '50%',
-                    background: '#f8fafc',
-                    color: '#64748b',
-                    marginBottom: 12
+                    padding: '48px 24px',
+                    textAlign: 'center',
+                    cursor: 'default',
+                    background: '#ffffff'
                   }}
                 >
-                  <Compass size={22} strokeWidth={1.75} />
-                </div>
-                <h3 style={{ fontSize: '15px', fontWeight: 600, color: '#0f172a', margin: '0 0 6px 0' }}>
-                  No {pipelineType === 'cold' ? 'Discovery ' : ''}Pipelines Configured
-                </h3>
-                <p style={{ fontSize: '13px', color: '#64748b', maxWidth: 380, margin: '0 0 16px 0', lineHeight: 1.5 }}>
-                  {pipelineType === 'cold'
-                    ? 'Create your first discovery pipeline to configure custom qualification stages, lead distribution, and stage automations.'
-                    : 'Create a pipeline to define stages and track your inbound leads.'}
-                </p>
-                {canEdit && (
-                  <button
-                    type="button"
-                    className="btn-minimal-save"
-                    onClick={handleCreatePipeline}
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: 44,
+                      height: 44,
+                      borderRadius: '50%',
+                      background: '#f8fafc',
+                      color: '#64748b',
+                      marginBottom: 12
+                    }}
                   >
-                    <Plus size={15} strokeWidth={2} />
-                    <span>Create {pipelineType === 'cold' ? 'Discovery Pipeline' : 'Pipeline'}</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              pipelines.map((pipe) => {
-              const pipeStages = Array.isArray(pipe.stages) ? pipe.stages : [];
-              const pipeLeads = allLeads.filter(l => {
-                if (pipelineType === 'cold') return l.pipeline_id === pipe.id;
-                return l.pipeline_id === pipe.id || (!l.pipeline_id && pipe.is_default);
-              });
-              const form = pipelineType === 'sales' ? connectedForms.find(f => f.pipeline_id === pipe.id) : null;
-
-              return (
-                <div
-                  key={pipe.id}
-                  className="pipeline-card-row"
-                  onClick={() => handleOpenConfigure(pipe)}
-                >
-                  <div className="pipeline-card-main">
-                    <h3 className="pipeline-card-title">{pipe.name}</h3>
-                    <div className="pipeline-card-meta">
-                      <span>{pipeStages.length} {pipeStages.length === 1 ? 'stage' : 'stages'}</span>
-                      <span className="pipeline-card-dot">·</span>
-                      <span>{pipeLeads.length} {pipeLeads.length === 1 ? 'lead' : 'leads'}</span>
-                      {form && (
-                        <>
-                          <span className="pipeline-card-dot">·</span>
-                          <span className="pipeline-card-form">
-                            {form.form_name || `Form ${form.form_id}`}
-                          </span>
-                        </>
-                      )}
-                    </div>
+                    <Compass size={22} strokeWidth={1.75} />
                   </div>
-
-                  <div className="pipeline-card-actions">
+                  <h3 style={{ fontSize: '15px', fontWeight: 600, color: '#0f172a', margin: '0 0 6px 0' }}>
+                    No {pipelineType === 'cold' ? 'Discovery ' : ''}Pipelines Configured
+                  </h3>
+                  <p style={{ fontSize: '13px', color: '#64748b', maxWidth: 380, margin: '0 0 16px 0', lineHeight: 1.5 }}>
+                    {pipelineType === 'cold'
+                      ? 'Create your first discovery pipeline to configure custom qualification stages, lead distribution, and stage automations.'
+                      : 'Create a pipeline to define stages and track your inbound leads.'}
+                  </p>
+                  {canEdit && (
                     <button
                       type="button"
-                      className="btn-card-configure"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleOpenConfigure(pipe);
-                      }}
+                      className="btn-minimal-save"
+                      onClick={handleCreatePipeline}
                     >
-                      <span>Configure</span>
-                      <ArrowRight size={14} strokeWidth={2} />
+                      <Plus size={15} strokeWidth={2} />
+                      <span>Create {pipelineType === 'cold' ? 'Discovery Pipeline' : 'Pipeline'}</span>
                     </button>
-
-                    {canDelete && (
-                      <button
-                        type="button"
-                        className="btn-card-delete"
-                        disabled={pipelines.length <= 1}
-                        onClick={(e) => handleDeletePipeline(pipe, e)}
-                        title={pipelines.length <= 1 ? 'Minimum 1 pipeline required' : 'Delete pipeline'}
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </div>
-              );
-            }))}
-          </div>
-        </div>
-      ) : (
-        /* ==============================================================
-           STATE B: CONFIGURE SPLIT LAYOUT (COLLAPSED ADMIN SUBNAV + DEDICATED PIPELINE SUBNAV)
-           ============================================================== */
-        <div className="pipeline-config-layout">
-          {/* Left Contextual Pipeline Sidebar */}
-          <div className="pipeline-config-subnav">
-            <div className="pipeline-config-identity" ref={pipelineDropdownRef}>
-              <button
-                type="button"
-                className={`pipeline-config-switcher-btn ${isPipelineDropdownOpen ? 'active' : ''}`}
-                onClick={() => setIsPipelineDropdownOpen(prev => !prev)}
-                title="Switch pipeline"
-                aria-expanded={isPipelineDropdownOpen}
-              >
-                <h2 className="pipeline-config-title" title={activePipeline?.name}>
-                  {activePipeline?.name}
-                </h2>
-                <ChevronDown size={15} strokeWidth={2.2} className="pipeline-config-switcher-chevron" />
-              </button>
-
-              {isPipelineDropdownOpen && (
-                <div className="pipeline-config-dropdown-menu">
-                  <div className="pipeline-config-dropdown-header">
-                    {pipelineType === 'cold' ? 'Select Discovery Pipeline' : 'Select Pipeline'}
-                  </div>
-                  {pipelines.map((pipe) => {
-                    const isSelected = pipe.id === activePipeline?.id;
-                    return (
-                      <button
-                        key={pipe.id}
-                        type="button"
-                        className={`pipeline-config-dropdown-item ${isSelected ? 'selected' : ''}`}
-                        onClick={() => {
-                          setIsPipelineDropdownOpen(false);
-                          if (pipe.id !== activePipeline?.id) {
-                            handleOpenConfigure(pipe, configureSubTab);
-                          }
-                        }}
-                      >
-                        <div className="pipeline-config-dropdown-item-left">
-                          <span className="pipeline-config-dropdown-name" title={pipe.name}>
-                            {pipe.name}
-                          </span>
-                          {pipe.is_default && (
-                            <span className="pipeline-config-default-pill">Default</span>
-                          )}
-                        </div>
-                        {isSelected && (
-                          <Check size={14} strokeWidth={2.5} className="pipeline-config-dropdown-check" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Pipeline Configure Tabs List */}
-            <ul className="pipeline-config-nav-list">
-              <li>
-                <button
-                  type="button"
-                  className={`pipeline-config-nav-btn ${(configureSubTab === 'setup' || configureSubTab === 'general' || configureSubTab === 'targeting') ? 'active' : ''}`}
-                  onClick={() => setConfigureSubTab('setup')}
-                >
-                  <Sliders size={20} strokeWidth={1.75} />
-                  <span>Setup</span>
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  className={`pipeline-config-nav-btn ${configureSubTab === 'stages' ? 'active' : ''}`}
-                  onClick={() => setConfigureSubTab('stages')}
-                >
-                  <GitFork size={20} strokeWidth={1.75} />
-                  <span>Stages</span>
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  className={`pipeline-config-nav-btn ${configureSubTab === 'fields' ? 'active' : ''}`}
-                  onClick={() => setConfigureSubTab('fields')}
-                >
-                  <ListFilter size={20} strokeWidth={1.75} />
-                  <span>Fields</span>
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  className={`pipeline-config-nav-btn ${configureSubTab === 'distribution' ? 'active' : ''}`}
-                  onClick={() => setConfigureSubTab('distribution')}
-                >
-                  <Users size={20} strokeWidth={1.75} />
-                  <span>Distribution</span>
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  className={`pipeline-config-nav-btn ${configureSubTab === 'automations' ? 'active' : ''}`}
-                  onClick={() => setConfigureSubTab('automations')}
-                >
-                  <Zap size={20} strokeWidth={1.75} />
-                  <span>Automations</span>
-                </button>
-              </li>
-            </ul>
-
-            {/* Bottom Back Button */}
-            <div className="pipeline-config-bottom-back">
-              <button
-                type="button"
-                className="pipeline-config-nav-btn pipeline-config-back-btn"
-                onClick={handleBackToList}
-                title="Back"
-              >
-                <ArrowLeft size={20} strokeWidth={1.75} />
-                <span>Back</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Right Content Workspace Pane */}
-          <div className="pipeline-config-content">
-            {/* Auto-save status indicator for other tabs */}
-            {!(configureSubTab === 'setup' || configureSubTab === 'general' || configureSubTab === 'targeting') && (
-              <div className="pipeline-content-actions-fixed">
-                {(isSaving || isSavingDist || isSavingDiscovery) ? (
-                  <div className="pipeline-autosave-indicator saving">
-                    <RefreshCw size={12} className="spin-icon" />
-                    <span>Saving...</span>
-                  </div>
-                ) : saveStatus === 'saved' ? (
-                  <div className="pipeline-autosave-indicator saved">
-                    <Check size={12} strokeWidth={2.5} />
-                    <span>Saved</span>
-                  </div>
-                ) : null}
-              </div>
-            )}
-
-            {/* TAB 1: SETUP CONTENT (Ultra-Clean Minimal Property List) */}
-            {(configureSubTab === 'setup' || configureSubTab === 'general' || configureSubTab === 'targeting') && (
-              <>
-                <div className="pipeline-prop-list">
-                  {/* Top Content Header Bar (part of pipeline-prop-list) */}
-                  <div className="pipeline-content-header-bar">
-                    <div className="pipeline-header-left">
-                      {pipelineType === 'cold' && (
-                        <span className="pipeline-header-telemetry">
-                          {discoveryConfig?.last_run_at ? (
-                            `Last sweep: ${discoveryConfig.last_run_stats?.inserted || 0} ingested, ${discoveryConfig.last_run_stats?.duplicates_skipped || 0} skipped`
-                          ) : (
-                            'Ready to sweep'
-                          )}
-                        </span>
-                      )}
-                    </div>
-                    <div className="pipeline-header-right">
-                      {(isSaving || isSavingDist || isSavingDiscovery) ? (
-                        <div className="pipeline-autosave-indicator saving">
-                          <RefreshCw size={12} className="spin-icon" />
-                          <span>Saving...</span>
-                        </div>
-                      ) : saveStatus === 'saved' ? (
-                        <div className="pipeline-autosave-indicator saved">
-                          <Check size={12} strokeWidth={2.5} />
-                          <span>Saved</span>
-                        </div>
-                      ) : null}
-
-                      {pipelineType === 'cold' && (
-                        <div className="pipeline-header-discovery-suite">
-                          {!hasTargetingCriteria && (
-                            <span className="pipeline-header-warning" title="Add targeting criteria before running">
-                              <AlertCircle size={13} />
-                              <span>Add criteria</span>
-                            </span>
-                          )}
-
-                          <button
-                            type="button"
-                            className="btn-discovery-dryrun"
-                            onClick={() => handleRunDiscovery(true)}
-                            disabled={isRunningDiscovery || !hasTargetingCriteria}
-                            title="Preview prospects without ingesting"
-                          >
-                            <Search size={13} />
-                            <span>Preview</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            className="btn-discovery-run"
-                            onClick={() => handleRunDiscovery(false)}
-                            disabled={isRunningDiscovery || !hasTargetingCriteria}
-                            title="Discover and ingest prospects"
-                          >
-                            {isRunningDiscovery ? (
-                              <>
-                                <RefreshCw size={13} className="spin-icon" />
-                                <span>Discovering...</span>
-                              </>
-                            ) : (
-                              <>
-                                <Play size={13} fill="currentColor" />
-                                <span>Run Discovery</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 1. Pipeline Name */}
-                  <div className="pipeline-prop-row">
-                  <div className="pipeline-prop-label-col">
-                    <div className="pipeline-prop-icon">
-                      <Layers size={20} />
-                    </div>
-                    <span className="pipeline-prop-name">Pipeline Name</span>
-                  </div>
-                  <div className="pipeline-prop-value-col">
-                    <form onSubmit={handleRenameSubmit} style={{ width: '100%', margin: 0 }}>
-                      <input
-                        type="text"
-                        className="pipeline-prop-input"
-                        value={renameValue}
-                        onChange={(e) => setRenameValue(e.target.value)}
-                        onBlur={handleRenameSubmit}
-                        placeholder="e.g. Sales Pipeline"
-                        readOnly={!canEdit}
-                      />
-                    </form>
-                  </div>
-                  <div className="pipeline-prop-action-col">
-                    <button type="button" className="pipeline-prop-action-btn" title="Edit pipeline name">
-                      <Edit2 size={18} />
-                    </button>
-                  </div>
-                </div>
-
-
-                {/* Lead Source (Inbound Sales only) */}
-                {pipelineType === 'sales' && (
-                  <div className="pipeline-prop-row">
-                    <div className="pipeline-prop-label-col">
-                      <div className="pipeline-prop-icon">
-                        <FileText size={20} />
-                      </div>
-                      <span className="pipeline-prop-name">Inbound Lead Form</span>
-                    </div>
-                    <div className="pipeline-prop-value-col">
-                      {attachedForm ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <span style={{ fontSize: 17, fontWeight: 400, color: '#0f172a' }}>
-                            {formatFormName(attachedForm)}
-                          </span>
-                          <span style={{ fontSize: 13, color: '#64748b' }}>
-                            ({attachedForm.source === 'website' ? 'Website Form' : 'Meta Form'})
-                          </span>
-                        </div>
-                      ) : (
-                        <select
-                          className="pipeline-prop-input"
-                          style={{ cursor: canEdit ? 'pointer' : 'default', appearance: 'none', WebkitAppearance: 'none', background: 'transparent' }}
-                          value=""
-                          onChange={(e) => handleFormChange(e.target.value || null)}
-                          disabled={!canEdit}
-                        >
-                          <option value="" disabled>Select inbound form...</option>
-                          {connectedForms.map(f => (
-                            <option key={f.form_id} value={f.form_id}>
-                              {f.source === 'website' ? `[Website] ${formatFormName(f)}` : formatFormName(f)}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </div>
-                    <div className="pipeline-prop-action-col">
-                      {attachedForm ? (
-                        canEdit && (
-                          <button
-                            type="button"
-                            className="pipeline-prop-action-btn"
-                            onClick={() => handleFormChange(null)}
-                            title="Disconnect form"
-                            aria-label="Disconnect form"
-                          >
-                            <Unlink size={18} />
-                          </button>
-                        )
-                      ) : (
-                        <div className="pipeline-prop-action-btn" style={{ pointerEvents: 'none' }}>
-                          <ChevronDown size={18} />
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* 3. Channels (Cold Discovery) */}
-                {pipelineType === 'cold' && (
-                  <div className="pipeline-prop-row">
-                    <div className="pipeline-prop-label-col">
-                      <div className="pipeline-prop-icon">
-                        <LayoutGrid size={20} />
-                      </div>
-                      <span className="pipeline-prop-name">Channels</span>
-                    </div>
-                    <div className="pipeline-prop-value-col">
-                      <div className="pipeline-prop-pills-wrap">
-                        {getDiscoverySources(discoveryConfig).map((sourceId) => {
-                          const s = B2B_DISCOVERY_SOURCES.find(item => item.id === sourceId) || DISCOVERY_SOURCES.find(item => item.id === sourceId);
-                          const label = s ? getSourceShortName(s) : sourceId;
-                          return (
-                            <span key={sourceId} className="pipeline-prop-pill">
-                              <span>{label}</span>
-                              {canEdit && getDiscoverySources(discoveryConfig).length > 1 && (
-                                <button
-                                  type="button"
-                                  className="pipeline-prop-pill-remove"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleToggleDiscoverySource(sourceId);
-                                  }}
-                                  title={`Remove ${label}`}
-                                >
-                                  ×
-                                </button>
-                              )}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    <div className="pipeline-prop-action-col">
-                      <button
-                        type="button"
-                        className="pipeline-prop-action-btn"
-                        onClick={() => setIsChannelDropdownOpen(prev => !prev)}
-                        title="Toggle channels"
-                      >
-                        <ChevronDown size={18} />
-                      </button>
-                    </div>
-
-                    {/* Channels Popover */}
-                    {isChannelDropdownOpen && (
-                      <div className="pipeline-prop-channels-popover" ref={channelsDropdownRef}>
-                        {B2B_DISCOVERY_SOURCES.map((s) => {
-                          const isSelected = getDiscoverySources(discoveryConfig).includes(s.id);
-                          const IconComp = s.icon;
-                          return (
-                            <button
-                              key={s.id}
-                              type="button"
-                              className="pipeline-prop-channel-toggle-item"
-                              onClick={() => canEdit && handleToggleDiscoverySource(s.id)}
-                              disabled={!canEdit}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <IconComp size={15} color="#64748b" />
-                                <span style={{ fontWeight: 500 }}>{s.name}</span>
-                              </div>
-                              {isSelected && <Check size={14} color="#0f172a" strokeWidth={2.5} />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* 4. Target Countries (Cold Discovery) */}
-                {pipelineType === 'cold' && (
-                  <div className="pipeline-prop-row">
-                    <div className="pipeline-prop-label-col">
-                      <div className="pipeline-prop-icon">
-                        <Globe size={20} />
-                      </div>
-                      <span className="pipeline-prop-name">Target Countries</span>
-                    </div>
-                    <div className="pipeline-prop-value-col">
-                      <PillArrayInput
-                        value={getDiscoveryArray(discoveryConfig, 'target_countries', null)}
-                        onChange={(arr) => handleDiscoveryArrayChange('target_countries', null, arr)}
-                        placeholder="+ add country (e.g. India)..."
-                        disabled={!canEdit}
-                      />
-                    </div>
-                    <div className="pipeline-prop-action-col">
-                      <button type="button" className="pipeline-prop-action-btn" title="Add country">
-                        <ChevronDown size={18} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* 5. Target Cities & Regions (Cold Discovery) */}
-                {pipelineType === 'cold' && (
-                  <div className="pipeline-prop-row">
-                    <div className="pipeline-prop-label-col">
-                      <div className="pipeline-prop-icon">
-                        <MapPin size={20} />
-                      </div>
-                      <span className="pipeline-prop-name">Target Cities & Regions</span>
-                    </div>
-                    <div className="pipeline-prop-value-col">
-                      <PillArrayInput
-                        value={getDiscoveryArray(discoveryConfig, 'target_regions', 'location')}
-                        onChange={(arr) => handleDiscoveryArrayChange('target_regions', 'location', arr)}
-                        placeholder="+ add city or region (e.g. Bengaluru)..."
-                        disabled={!canEdit}
-                      />
-                    </div>
-                    <div className="pipeline-prop-action-col">
-                      <button type="button" className="pipeline-prop-action-btn" title="Add city">
-                        <Edit2 size={18} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* 6. Target Categories & Industries (Cold Discovery) */}
-                {pipelineType === 'cold' && (
-                  <div className="pipeline-prop-row">
-                    <div className="pipeline-prop-label-col">
-                      <div className="pipeline-prop-icon">
-                        <Building2 size={20} />
-                      </div>
-                      <span className="pipeline-prop-name">Target Categories</span>
-                    </div>
-                    <div className="pipeline-prop-value-col">
-                      <PillArrayInput
-                        value={getDiscoveryArray(discoveryConfig, 'target_industries', 'industry')}
-                        onChange={(arr) => handleDiscoveryArrayChange('target_industries', 'industry', arr)}
-                        placeholder="+ add business category (e.g. Real Estate, Software)..."
-                        disabled={!canEdit}
-                      />
-                    </div>
-                    <div className="pipeline-prop-action-col">
-                      <button type="button" className="pipeline-prop-action-btn" title="Add category">
-                        <Edit2 size={18} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* 7. Search Keywords (Cold Discovery) */}
-                {pipelineType === 'cold' && (
-                  <div className="pipeline-prop-row">
-                    <div className="pipeline-prop-label-col">
-                      <div className="pipeline-prop-icon">
-                        <Search size={20} />
-                      </div>
-                      <span className="pipeline-prop-name">Search Keywords</span>
-                    </div>
-                    <div className="pipeline-prop-value-col">
-                      <PillArrayInput
-                        value={getDiscoveryArray(discoveryConfig, 'search_queries', 'search_query')}
-                        onChange={(arr) => handleDiscoveryArrayChange('search_queries', 'search_query', arr)}
-                        placeholder="+ add search keyword or query..."
-                        disabled={!canEdit}
-                      />
-                    </div>
-                    <div className="pipeline-prop-action-col">
-                      <button type="button" className="pipeline-prop-action-btn" title="Add keyword">
-                        <Edit2 size={18} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* 8. Webhook URL (if selected) */}
-                {pipelineType === 'cold' && getDiscoverySources(discoveryConfig).includes('webhook') && (
-                  <div className="pipeline-prop-row">
-                    <div className="pipeline-prop-label-col">
-                      <div className="pipeline-prop-icon">
-                        <Radio size={20} />
-                      </div>
-                      <span className="pipeline-prop-name">Webhook URL</span>
-                    </div>
-                    <div className="pipeline-prop-value-col">
-                      <input
-                        type="url"
-                        className="pipeline-prop-input"
-                        placeholder="https://api.yourdomain.com/scraper"
-                        value={discoveryConfig?.webhook_url || ''}
-                        onChange={(e) => handleDiscoveryTextChange('webhook_url', e.target.value)}
-                        onBlur={handleDiscoveryBlur}
-                        onKeyDown={(e) => e.key === 'Enter' && e.target.blur()}
-                        readOnly={!canEdit}
-                      />
-                    </div>
-                    <div className="pipeline-prop-action-col">
-                      <button type="button" className="pipeline-prop-action-btn" title="Edit webhook URL">
-                        <Edit2 size={18} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Outside AI Auto-Setup Callout Section */}
-              {pipelineType === 'cold' && (
-                <div className="pipeline-prop-ai-section">
-                  <div className="pipeline-prop-ai-divider">
-                    <span>OR</span>
-                  </div>
-                  <div className="pipeline-prop-ai-card">
-                    <div className="pipeline-prop-ai-header">
-                      <Brain size={16} className="pipeline-prop-ai-header-icon" />
-                      <span className="pipeline-prop-ai-header-title">Make it easy by asking AI to do it</span>
-                    </div>
-                    <p className="pipeline-prop-ai-desc">
-                      Describe your offering or target audience and let AI automatically generate and fill your targeting criteria.
-                    </p>
-                    <form onSubmit={handleAiAutoSetup} className="pipeline-prop-ai-form">
-                      <input
-                        type="text"
-                        className="pipeline-prop-ai-input"
-                        placeholder='e.g. "HRMS software for mid-size enterprises in India"...'
-                        value={aiPromptInput}
-                        onChange={(e) => setAiPromptInput(e.target.value)}
-                        disabled={!canEdit || isAiGenerating}
-                      />
-                      <button
-                        type="submit"
-                        className="pipeline-prop-ai-submit-btn"
-                        disabled={!canEdit || isAiGenerating || !aiPromptInput.trim()}
-                        title="Auto-fill targeting criteria"
-                      >
-                        {isAiGenerating ? (
-                          <>
-                            <RefreshCw size={14} className="crm-spin" />
-                            <span>Generating...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Brain size={14} />
-                            <span>Auto-Fill Criteria</span>
-                          </>
-                        )}
-                      </button>
-                    </form>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-            {/* TAB 2: STAGES CONTENT */}
-            {configureSubTab === 'stages' && (
-              <div className="pipeline-numbered-list-wrap">
-                <div className="pipeline-general-header-between" style={{ marginBottom: 8 }}>
-                  <label className="pipeline-general-label" style={{ marginBottom: 0 }}>
-                    Pipeline Stages
-                  </label>
-                  <span className="pipeline-dist-count-badge">
-                    {stages.length} {stages.length === 1 ? 'stage' : 'stages'}
-                  </span>
-                </div>
-                {stages.map((st, idx) => {
-                  const isEntry = Boolean(st.is_entry);
-                  const isWon = Boolean(st.is_won);
-                  const isLost = Boolean(st.is_lost);
+              ) : (
+                pipelines.map((pipe) => {
+                  const pipeStages = Array.isArray(pipe.stages) ? pipe.stages : [];
+                  const pipeLeads = allLeads.filter(l => {
+                    if (pipelineType === 'cold') return l.pipeline_id === pipe.id;
+                    return l.pipeline_id === pipe.id || (!l.pipeline_id && pipe.is_default);
+                  });
+                  const form = pipelineType === 'sales' ? connectedForms.find(f => f.pipeline_id === pipe.id) : null;
 
                   return (
                     <div
-                      key={st.id}
-                      ref={(el) => {
-                        if (el) {
-                          stageItemRefs.current.set(st.id, el);
-                        } else {
-                          stageItemRefs.current.delete(st.id);
-                        }
-                      }}
-                      className="pipeline-numbered-item"
+                      key={pipe.id}
+                      className="pipeline-card-row"
+                      onClick={() => handleOpenConfigure(pipe)}
                     >
-                      <div className="pipeline-numbered-left">
-                        <span className="pipeline-number-index">{idx + 1}</span>
-                        <input
-                          type="text"
-                          className="pipeline-number-input"
-                          value={st.label}
-                          onChange={(e) => handleLabelChange(idx, e.target.value)}
-                          onBlur={() => saveStagesList(stages)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') e.target.blur();
-                          }}
-                          readOnly={!canEdit}
-                        />
+                      <div className="pipeline-card-main">
+                        <h3 className="pipeline-card-title">{pipe.name}</h3>
+                        <div className="pipeline-card-meta">
+                          <span>{pipeStages.length} {pipeStages.length === 1 ? 'stage' : 'stages'}</span>
+                          <span className="pipeline-card-dot">·</span>
+                          <span>{pipeLeads.length} {pipeLeads.length === 1 ? 'lead' : 'leads'}</span>
+                          {form && (
+                            <>
+                              <span className="pipeline-card-dot">·</span>
+                              <span className="pipeline-card-form">
+                                {form.form_name || `Form ${form.form_id}`}
+                              </span>
+                            </>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="pipeline-numbered-actions">
-                        {/* Entry Stage Trigger */}
-                        {isEntry ? (
-                          <span
-                            className="btn-entry-icon active"
-                            data-tooltip="Entry Stage: All new incoming leads land here"
-                          >
-                            <ArrowDownLeft size={16} strokeWidth={2.25} />
-                          </span>
-                        ) : (
-                          canEdit && (
-                            <button
-                              type="button"
-                              className="btn-entry-icon"
-                              onClick={() => handleSetEntryStage(st.id)}
-                              data-tooltip="Set as Entry Stage for incoming leads"
-                            >
-                              <ArrowDownLeft size={16} strokeWidth={2.25} />
-                            </button>
-                          )
-                        )}
-
-                        {/* Won Stage Trigger */}
-                        {isWon ? (
-                          <button
-                            type="button"
-                            className="btn-won-icon active"
-                            onClick={() => canEdit && handleSetWonStage(st.id)}
-                            data-tooltip="Won Stage: Converted deals land here (Click to unset)"
-                          >
-                            <CheckCircle2 size={16} strokeWidth={2.25} />
-                          </button>
-                        ) : (
-                          canEdit && (
-                            <button
-                              type="button"
-                              className="btn-won-icon"
-                              onClick={() => handleSetWonStage(st.id)}
-                              data-tooltip="Set as Won / Converted stage"
-                            >
-                              <CheckCircle2 size={16} strokeWidth={2.25} />
-                            </button>
-                          )
-                        )}
-
-                        {/* Lost Stage Trigger */}
-                        {isLost ? (
-                          <button
-                            type="button"
-                            className="btn-lost-icon active"
-                            onClick={() => canEdit && handleSetLostStage(st.id)}
-                            data-tooltip="Lost Stage: Disqualified leads land here (Click to unset)"
-                          >
-                            <XCircle size={16} strokeWidth={2.25} />
-                          </button>
-                        ) : (
-                          canEdit && (
-                            <button
-                              type="button"
-                              className="btn-lost-icon"
-                              onClick={() => handleSetLostStage(st.id)}
-                              data-tooltip="Set as Lost / Disqualified stage"
-                            >
-                              <XCircle size={16} strokeWidth={2.25} />
-                            </button>
-                          )
-                        )}
-
-                        <div className="pipeline-arrows-group">
-                          <button
-                            type="button"
-                            className="btn-arrow-standalone"
-                            disabled={!canEdit || idx === 0}
-                            onClick={() => handleMoveUp(idx)}
-                          >
-                            <ChevronUp size={18} strokeWidth={2.25} />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-arrow-standalone"
-                            disabled={!canEdit || idx === stages.length - 1}
-                            onClick={() => handleMoveDown(idx)}
-                          >
-                            <ChevronDown size={18} strokeWidth={2.25} />
-                          </button>
-                        </div>
+                      <div className="pipeline-card-actions">
+                        <button
+                          type="button"
+                          className="btn-card-configure"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenConfigure(pipe);
+                          }}
+                        >
+                          <span>Configure</span>
+                          <ArrowRight size={14} strokeWidth={2} />
+                        </button>
 
                         {canDelete && (
                           <button
                             type="button"
-                            className="btn-number-trash"
-                            disabled={isEntry || stages.length <= 2}
-                            onClick={() => handleDeleteStage(idx)}
+                            className="btn-card-delete"
+                            disabled={pipelines.length <= 1}
+                            onClick={(e) => handleDeletePipeline(pipe, e)}
+                            title={pipelines.length <= 1 ? 'Minimum 1 pipeline required' : 'Delete pipeline'}
                           >
-                            <Trash2 size={15} />
+                            <Trash2 size={16} />
                           </button>
                         )}
                       </div>
                     </div>
                   );
-                })}
+                }))}
+            </div>
+          </div>
+        ) : (
+          /* ==============================================================
+             STATE B: CONFIGURE SPLIT LAYOUT (COLLAPSED ADMIN SUBNAV + DEDICATED PIPELINE SUBNAV)
+             ============================================================== */
+          <div className="pipeline-config-layout">
+            {/* Left Contextual Pipeline Sidebar */}
+            <div className="pipeline-config-subnav">
+              <div className="pipeline-config-identity" ref={pipelineDropdownRef}>
+                <button
+                  type="button"
+                  className={`pipeline-config-switcher-btn ${isPipelineDropdownOpen ? 'active' : ''}`}
+                  onClick={() => setIsPipelineDropdownOpen(prev => !prev)}
+                  title="Switch pipeline"
+                  aria-expanded={isPipelineDropdownOpen}
+                >
+                  <h2 className="pipeline-config-title" title={activePipeline?.name}>
+                    {activePipeline?.name}
+                  </h2>
+                  <ChevronDown size={15} strokeWidth={2.2} className="pipeline-config-switcher-chevron" />
+                </button>
 
-                {/* Minimal Inline Add Stage Next Row */}
-                {canEdit && (
-                  <form onSubmit={handleAddStage} className="pipeline-numbered-item pipeline-add-row-minimal">
-                    <div className="pipeline-numbered-left">
-                      <span className="pipeline-number-index pipeline-number-index-ghost">
-                        {stages.length + 1}
-                      </span>
-                      <input
-                        type="text"
-                        className="pipeline-number-input pipeline-add-input-minimal"
-                        placeholder="Add a stage..."
-                        value={newStageName}
-                        onChange={(e) => setNewStageName(e.target.value)}
-                      />
+                {isPipelineDropdownOpen && (
+                  <div className="pipeline-config-dropdown-menu">
+                    <div className="pipeline-config-dropdown-header">
+                      {pipelineType === 'cold' ? 'Select Discovery Pipeline' : 'Select Pipeline'}
                     </div>
-
-                    {newStageName.trim() && (
-                      <div className="pipeline-numbered-actions">
-                        <button type="submit" className="btn-add-minimal-pill">
-                          Add
+                    {pipelines.map((pipe) => {
+                      const isSelected = pipe.id === activePipeline?.id;
+                      return (
+                        <button
+                          key={pipe.id}
+                          type="button"
+                          className={`pipeline-config-dropdown-item ${isSelected ? 'selected' : ''}`}
+                          onClick={() => {
+                            setIsPipelineDropdownOpen(false);
+                            if (pipe.id !== activePipeline?.id) {
+                              handleOpenConfigure(pipe, configureSubTab);
+                            }
+                          }}
+                        >
+                          <div className="pipeline-config-dropdown-item-left">
+                            <span className="pipeline-config-dropdown-name" title={pipe.name}>
+                              {pipe.name}
+                            </span>
+                            {pipe.is_default && (
+                              <span className="pipeline-config-default-pill">Default</span>
+                            )}
+                          </div>
+                          {isSelected && (
+                            <Check size={14} strokeWidth={2.5} className="pipeline-config-dropdown-check" />
+                          )}
                         </button>
-                      </div>
-                    )}
-                  </form>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
-            )}
 
-            {/* TAB: FIELDS & CARD MAPPING CONTENT */}
-            {configureSubTab === 'fields' && (
-              <div className="pipeline-numbered-list-wrap">
-                <div className="pipeline-general-header-between" style={{ marginBottom: 8 }}>
-                  <label className="pipeline-general-label" style={{ marginBottom: 0 }}>
-                    Pipeline Fields
-                  </label>
-                  <span className="pipeline-dist-count-badge">
-                    {pipelineFields.filter(f => f.show_on_card && f.key !== 'name').length} on card
-                  </span>
+              {/* Pipeline Configure Tabs List */}
+              <ul className="pipeline-config-nav-list">
+                <li>
+                  <button
+                    type="button"
+                    className={`pipeline-config-nav-btn ${(configureSubTab === 'setup' || configureSubTab === 'general' || configureSubTab === 'targeting') ? 'active' : ''}`}
+                    onClick={() => setConfigureSubTab('setup')}
+                  >
+                    <Sliders size={20} strokeWidth={1.75} />
+                    <span>Setup</span>
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    className={`pipeline-config-nav-btn ${configureSubTab === 'stages' ? 'active' : ''}`}
+                    onClick={() => setConfigureSubTab('stages')}
+                  >
+                    <GitFork size={20} strokeWidth={1.75} />
+                    <span>Stages</span>
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    className={`pipeline-config-nav-btn ${configureSubTab === 'fields' ? 'active' : ''}`}
+                    onClick={() => setConfigureSubTab('fields')}
+                  >
+                    <ListFilter size={20} strokeWidth={1.75} />
+                    <span>Fields</span>
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    className={`pipeline-config-nav-btn ${configureSubTab === 'distribution' ? 'active' : ''}`}
+                    onClick={() => setConfigureSubTab('distribution')}
+                  >
+                    <Users size={20} strokeWidth={1.75} />
+                    <span>Distribution</span>
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    className={`pipeline-config-nav-btn ${configureSubTab === 'automations' ? 'active' : ''}`}
+                    onClick={() => setConfigureSubTab('automations')}
+                  >
+                    <Zap size={20} strokeWidth={1.75} />
+                    <span>Automations</span>
+                  </button>
+                </li>
+              </ul>
+
+              {/* Bottom Back Button */}
+              <div className="pipeline-config-bottom-back">
+                <button
+                  type="button"
+                  className="pipeline-config-nav-btn pipeline-config-back-btn"
+                  onClick={handleBackToList}
+                  title="Back"
+                >
+                  <ArrowLeft size={20} strokeWidth={1.75} />
+                  <span>Back</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Right Content Workspace Pane */}
+            <div className="pipeline-config-content">
+              {/* Auto-save status indicator for other tabs */}
+              {!(configureSubTab === 'setup' || configureSubTab === 'general' || configureSubTab === 'targeting') && (
+                <div className="pipeline-content-actions-fixed">
+                  {(isSaving || isSavingDist || isSavingDiscovery) ? (
+                    <div className="pipeline-autosave-indicator saving">
+                      <RefreshCw size={12} className="spin-icon" />
+                      <span>Saving...</span>
+                    </div>
+                  ) : saveStatus === 'saved' ? (
+                    <div className="pipeline-autosave-indicator saved">
+                      <Check size={12} strokeWidth={2.5} />
+                      <span>Saved</span>
+                    </div>
+                  ) : null}
                 </div>
+              )}
 
-                <div className="pipeline-numbered-list">
-                  {pipelineFields.map((field, idx) => {
-                    const isSelectOpen = openSelectFieldKey === field.key;
+              {/* TAB 1: SETUP CONTENT (Ultra-Clean Minimal Property List) */}
+              {(configureSubTab === 'setup' || configureSubTab === 'general' || configureSubTab === 'targeting') && (
+                <>
+                  <div className="pipeline-prop-list">
+                    {/* Top Content Header Bar (part of pipeline-prop-list) */}
+                    <div className="pipeline-content-header-bar">
+                      <div className="pipeline-header-left">
+                        {pipelineType === 'cold' && (
+                          <span className="pipeline-header-telemetry">
+                            {discoveryConfig?.last_run_at ? (
+                              `Last sweep: ${discoveryConfig.last_run_stats?.inserted || 0} ingested, ${discoveryConfig.last_run_stats?.duplicates_skipped || 0} skipped`
+                            ) : (
+                              'Ready to sweep'
+                            )}
+                          </span>
+                        )}
+                      </div>
+                      <div className="pipeline-header-right">
+                        {(isSaving || isSavingDist || isSavingDiscovery) ? (
+                          <div className="pipeline-autosave-indicator saving">
+                            <RefreshCw size={12} className="spin-icon" />
+                            <span>Saving...</span>
+                          </div>
+                        ) : saveStatus === 'saved' ? (
+                          <div className="pipeline-autosave-indicator saved">
+                            <Check size={12} strokeWidth={2.5} />
+                            <span>Saved</span>
+                          </div>
+                        ) : null}
+
+                        {pipelineType === 'cold' && (
+                          <div className="pipeline-header-discovery-suite">
+                            {!hasTargetingCriteria && (
+                              <span className="pipeline-header-warning" title="Add targeting criteria before running">
+                                <AlertCircle size={13} />
+                                <span>Add criteria</span>
+                              </span>
+                            )}
+
+                            <button
+                              type="button"
+                              className="btn-discovery-dryrun"
+                              onClick={() => handleRunDiscovery(true)}
+                              disabled={isRunningDiscovery || !hasTargetingCriteria}
+                              title="Preview prospects without ingesting"
+                            >
+                              <Search size={13} />
+                              <span>Preview</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              className="btn-discovery-run"
+                              onClick={() => handleRunDiscovery(false)}
+                              disabled={isRunningDiscovery || !hasTargetingCriteria}
+                              title="Discover and ingest prospects"
+                            >
+                              {isRunningDiscovery ? (
+                                <>
+                                  <RefreshCw size={13} className="spin-icon" />
+                                  <span>Discovering...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Play size={13} fill="currentColor" />
+                                  <span>Run Discovery</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 1. Pipeline Name */}
+                    <div className="pipeline-prop-row">
+                      <div className="pipeline-prop-label-col">
+                        <div className="pipeline-prop-icon">
+                          <Layers size={20} />
+                        </div>
+                        <span className="pipeline-prop-name">Pipeline Name</span>
+                      </div>
+                      <div className="pipeline-prop-value-col">
+                        <form onSubmit={handleRenameSubmit} style={{ width: '100%', margin: 0 }}>
+                          <input
+                            type="text"
+                            className="pipeline-prop-input"
+                            value={renameValue}
+                            onChange={(e) => setRenameValue(e.target.value)}
+                            onBlur={handleRenameSubmit}
+                            placeholder="e.g. Sales Pipeline"
+                            readOnly={!canEdit}
+                          />
+                        </form>
+                      </div>
+                      <div className="pipeline-prop-action-col">
+                        <button type="button" className="pipeline-prop-action-btn" title="Edit pipeline name">
+                          <Edit2 size={18} />
+                        </button>
+                      </div>
+                    </div>
+
+
+                    {/* Lead Source (Inbound Sales only) */}
+                    {pipelineType === 'sales' && (
+                      <div className="pipeline-prop-row">
+                        <div className="pipeline-prop-label-col">
+                          <div className="pipeline-prop-icon">
+                            <FileText size={20} />
+                          </div>
+                          <span className="pipeline-prop-name">Inbound Lead Form</span>
+                        </div>
+                        <div className="pipeline-prop-value-col">
+                          {attachedForm ? (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                              <span style={{ fontSize: 17, fontWeight: 400, color: '#0f172a' }}>
+                                {formatFormName(attachedForm)}
+                              </span>
+                              <span style={{ fontSize: 13, color: '#64748b' }}>
+                                ({attachedForm.source === 'website' ? 'Website Form' : 'Meta Form'})
+                              </span>
+                            </div>
+                          ) : (
+                            <select
+                              className="pipeline-prop-input"
+                              style={{ cursor: canEdit ? 'pointer' : 'default', appearance: 'none', WebkitAppearance: 'none', background: 'transparent' }}
+                              value=""
+                              onChange={(e) => handleFormChange(e.target.value || null)}
+                              disabled={!canEdit}
+                            >
+                              <option value="" disabled>Select inbound form...</option>
+                              {connectedForms.map(f => (
+                                <option key={f.form_id} value={f.form_id}>
+                                  {f.source === 'website' ? `[Website] ${formatFormName(f)}` : formatFormName(f)}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                        <div className="pipeline-prop-action-col">
+                          {attachedForm ? (
+                            canEdit && (
+                              <button
+                                type="button"
+                                className="pipeline-prop-action-btn"
+                                onClick={() => handleFormChange(null)}
+                                title="Disconnect form"
+                                aria-label="Disconnect form"
+                              >
+                                <Unlink size={18} />
+                              </button>
+                            )
+                          ) : (
+                            <div className="pipeline-prop-action-btn" style={{ pointerEvents: 'none' }}>
+                              <ChevronDown size={18} />
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 3. Channels (Cold Discovery) */}
+                    {pipelineType === 'cold' && (
+                      <div className="pipeline-prop-row">
+                        <div className="pipeline-prop-label-col">
+                          <div className="pipeline-prop-icon">
+                            <LayoutGrid size={20} />
+                          </div>
+                          <span className="pipeline-prop-name">Channels</span>
+                        </div>
+                        <div className="pipeline-prop-value-col">
+                          <div className="pipeline-prop-pills-wrap">
+                            {getDiscoverySources(discoveryConfig).map((sourceId) => {
+                              const s = B2B_DISCOVERY_SOURCES.find(item => item.id === sourceId) || DISCOVERY_SOURCES.find(item => item.id === sourceId);
+                              const label = s ? getSourceShortName(s) : sourceId;
+                              return (
+                                <span key={sourceId} className="pipeline-prop-pill">
+                                  <span>{label}</span>
+                                  {canEdit && getDiscoverySources(discoveryConfig).length > 1 && (
+                                    <button
+                                      type="button"
+                                      className="pipeline-prop-pill-remove"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleToggleDiscoverySource(sourceId);
+                                      }}
+                                      title={`Remove ${label}`}
+                                    >
+                                      ×
+                                    </button>
+                                  )}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div className="pipeline-prop-action-col">
+                          <button
+                            type="button"
+                            className="pipeline-prop-action-btn"
+                            onClick={() => setIsChannelDropdownOpen(prev => !prev)}
+                            title="Toggle channels"
+                          >
+                            <ChevronDown size={18} />
+                          </button>
+                        </div>
+
+                        {/* Channels Popover */}
+                        {isChannelDropdownOpen && (
+                          <div className="pipeline-prop-channels-popover" ref={channelsDropdownRef}>
+                            {B2B_DISCOVERY_SOURCES.map((s) => {
+                              const isSelected = getDiscoverySources(discoveryConfig).includes(s.id);
+                              const IconComp = s.icon;
+                              return (
+                                <button
+                                  key={s.id}
+                                  type="button"
+                                  className="pipeline-prop-channel-toggle-item"
+                                  onClick={() => canEdit && handleToggleDiscoverySource(s.id)}
+                                  disabled={!canEdit}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <IconComp size={15} color="#64748b" />
+                                    <span style={{ fontWeight: 500 }}>{s.name}</span>
+                                  </div>
+                                  {isSelected && <Check size={14} color="#0f172a" strokeWidth={2.5} />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 4. Target Countries (Cold Discovery) */}
+                    {pipelineType === 'cold' && (
+                      <div className="pipeline-prop-row">
+                        <div className="pipeline-prop-label-col">
+                          <div className="pipeline-prop-icon">
+                            <Globe size={20} />
+                          </div>
+                          <span className="pipeline-prop-name">Target Countries</span>
+                        </div>
+                        <div className="pipeline-prop-value-col">
+                          <PillArrayInput
+                            value={getDiscoveryArray(discoveryConfig, 'target_countries', null)}
+                            onChange={(arr) => handleDiscoveryArrayChange('target_countries', null, arr)}
+                            placeholder="+ add country (e.g. India)..."
+                            disabled={!canEdit}
+                          />
+                        </div>
+                        <div className="pipeline-prop-action-col">
+                          <button type="button" className="pipeline-prop-action-btn" title="Add country">
+                            <ChevronDown size={18} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 5. Target Cities & Regions (Cold Discovery) */}
+                    {pipelineType === 'cold' && (
+                      <div className="pipeline-prop-row">
+                        <div className="pipeline-prop-label-col">
+                          <div className="pipeline-prop-icon">
+                            <MapPin size={20} />
+                          </div>
+                          <span className="pipeline-prop-name">Target Cities & Regions</span>
+                        </div>
+                        <div className="pipeline-prop-value-col">
+                          <PillArrayInput
+                            value={getDiscoveryArray(discoveryConfig, 'target_regions', 'location')}
+                            onChange={(arr) => handleDiscoveryArrayChange('target_regions', 'location', arr)}
+                            placeholder="+ add city or region (e.g. Bengaluru)..."
+                            disabled={!canEdit}
+                          />
+                        </div>
+                        <div className="pipeline-prop-action-col">
+                          <button type="button" className="pipeline-prop-action-btn" title="Add city">
+                            <Edit2 size={18} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 6. Target Categories & Industries (Cold Discovery) */}
+                    {pipelineType === 'cold' && (
+                      <div className="pipeline-prop-row">
+                        <div className="pipeline-prop-label-col">
+                          <div className="pipeline-prop-icon">
+                            <Building2 size={20} />
+                          </div>
+                          <span className="pipeline-prop-name">Target Categories</span>
+                        </div>
+                        <div className="pipeline-prop-value-col">
+                          <PillArrayInput
+                            value={getDiscoveryArray(discoveryConfig, 'target_industries', 'industry')}
+                            onChange={(arr) => handleDiscoveryArrayChange('target_industries', 'industry', arr)}
+                            placeholder="+ add business category (e.g. Real Estate, Software)..."
+                            disabled={!canEdit}
+                          />
+                        </div>
+                        <div className="pipeline-prop-action-col">
+                          <button type="button" className="pipeline-prop-action-btn" title="Add category">
+                            <Edit2 size={18} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 7. Search Keywords (Cold Discovery) */}
+                    {pipelineType === 'cold' && (
+                      <div className="pipeline-prop-row">
+                        <div className="pipeline-prop-label-col">
+                          <div className="pipeline-prop-icon">
+                            <Search size={20} />
+                          </div>
+                          <span className="pipeline-prop-name">Search Keywords</span>
+                        </div>
+                        <div className="pipeline-prop-value-col">
+                          <PillArrayInput
+                            value={getDiscoveryArray(discoveryConfig, 'search_queries', 'search_query')}
+                            onChange={(arr) => handleDiscoveryArrayChange('search_queries', 'search_query', arr)}
+                            placeholder="+ add search keyword or query..."
+                            disabled={!canEdit}
+                          />
+                        </div>
+                        <div className="pipeline-prop-action-col">
+                          <button type="button" className="pipeline-prop-action-btn" title="Add keyword">
+                            <Edit2 size={18} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 8. Webhook URL (if selected) */}
+                    {pipelineType === 'cold' && getDiscoverySources(discoveryConfig).includes('webhook') && (
+                      <div className="pipeline-prop-row">
+                        <div className="pipeline-prop-label-col">
+                          <div className="pipeline-prop-icon">
+                            <Radio size={20} />
+                          </div>
+                          <span className="pipeline-prop-name">Webhook URL</span>
+                        </div>
+                        <div className="pipeline-prop-value-col">
+                          <input
+                            type="url"
+                            className="pipeline-prop-input"
+                            placeholder="https://api.yourdomain.com/scraper"
+                            value={discoveryConfig?.webhook_url || ''}
+                            onChange={(e) => handleDiscoveryTextChange('webhook_url', e.target.value)}
+                            onBlur={handleDiscoveryBlur}
+                            onKeyDown={(e) => e.key === 'Enter' && e.target.blur()}
+                            readOnly={!canEdit}
+                          />
+                        </div>
+                        <div className="pipeline-prop-action-col">
+                          <button type="button" className="pipeline-prop-action-btn" title="Edit webhook URL">
+                            <Edit2 size={18} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Outside AI Auto-Setup Callout Section */}
+                  {pipelineType === 'cold' && (
+                    <div className="pipeline-prop-ai-section">
+                      <div className="pipeline-prop-ai-divider">
+                        <span>OR</span>
+                      </div>
+                      <div className="pipeline-prop-ai-card">
+                        <div className="pipeline-prop-ai-header">
+                          <Brain size={16} className="pipeline-prop-ai-header-icon" />
+                          <span className="pipeline-prop-ai-header-title">Make it easy by asking AI to do it</span>
+                        </div>
+                        <p className="pipeline-prop-ai-desc">
+                          Describe your offering or target audience and let AI automatically generate and fill your targeting criteria.
+                        </p>
+                        <form onSubmit={handleAiAutoSetup} className="pipeline-prop-ai-form">
+                          <input
+                            type="text"
+                            className="pipeline-prop-ai-input"
+                            placeholder='e.g. "HRMS software for mid-size enterprises in India"...'
+                            value={aiPromptInput}
+                            onChange={(e) => setAiPromptInput(e.target.value)}
+                            disabled={!canEdit || isAiGenerating}
+                          />
+                          <button
+                            type="submit"
+                            className="pipeline-prop-ai-submit-btn"
+                            disabled={!canEdit || isAiGenerating || !aiPromptInput.trim()}
+                            title="Auto-fill targeting criteria"
+                          >
+                            {isAiGenerating ? (
+                              <>
+                                <RefreshCw size={14} className="crm-spin" />
+                                <span>Generating...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Brain size={14} />
+                                <span>Auto-Fill Criteria</span>
+                              </>
+                            )}
+                          </button>
+                        </form>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* TAB 2: STAGES CONTENT */}
+              {configureSubTab === 'stages' && (
+                <div className="pipeline-numbered-list-wrap">
+                  <div className="pipeline-general-header-between" style={{ marginBottom: 8 }}>
+                    <div className="pipeline-stages-header-left">
+                      <label className="pipeline-general-label" style={{ marginBottom: 0 }}>
+                        Pipeline Stages
+                      </label>
+                      {canEdit && deletableStages.length > 0 && isSelectionMode && (
+                        <button
+                          type="button"
+                          className={`btn-select-all-stages ${isAllSelected ? 'active' : ''}`}
+                          onClick={handleToggleSelectAllStages}
+                          title={isAllSelected ? 'Deselect all stages' : 'Select all deletable stages'}
+                        >
+                          <span className={`custom-header-checkbox ${isAllSelected ? 'checked' : isSomeSelected ? 'indeterminate' : ''}`}>
+                            {isAllSelected && <Check size={10} strokeWidth={3} />}
+                            {!isAllSelected && isSomeSelected && <Minus size={10} strokeWidth={3} />}
+                          </span>
+                          <span>{isAllSelected ? 'Deselect All' : 'Select All'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="pipeline-stages-header-actions">
+                      {selectedStageIds.size > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn-clear-selection-stages"
+                            onClick={() => {
+                              setSelectedStageIds(new Set());
+                              setLastSelectedStageIndex(null);
+                            }}
+                            title="Clear selection"
+                          >
+                            Clear ({selectedStageIds.size})
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-delete-selected-stages"
+                            onClick={handleBulkDeleteStages}
+                            title={`Delete ${selectedStageIds.size} selected stage(s)`}
+                          >
+                            <Trash2 size={13} strokeWidth={2} />
+                            <span>Delete ({selectedStageIds.size})</span>
+                          </button>
+                        </>
+                      )}
+                      <span className="pipeline-dist-count-badge">
+                        {stages.length} {stages.length === 1 ? 'stage' : 'stages'}
+                      </span>
+                      <button
+                        type="button"
+                        className={`btn-copy-stages-header ${hasCopiedStages ? 'copied' : ''}`}
+                        onClick={handleCopyAllStages}
+                        title="Copy all stages from this pipeline"
+                      >
+                        {hasCopiedStages ? <Check size={13} strokeWidth={2.4} /> : <Copy size={13} strokeWidth={2} />}
+                        <span>{hasCopiedStages ? 'Copied Stages' : 'Copy Stages'}</span>
+                      </button>
+                    </div>
+                  </div>
+                  {stages.map((st, idx) => {
+                    const isEntry = Boolean(st.is_entry);
+                    const isWon = Boolean(st.is_won);
+                    const isLost = Boolean(st.is_lost);
+                    const isSelected = selectedStageIds.has(st.id);
+
                     return (
                       <div
-                        key={field.key}
-                        draggable={canEdit}
-                        onDragStart={(e) => handleFieldDragStart(e, idx)}
-                        onDragOver={(e) => handleFieldDragOver(e, idx)}
-                        onDrop={(e) => handleFieldDrop(e, idx)}
-                        onDragEnd={handleFieldDragEnd}
-                        className={`pipeline-numbered-item ${isSelectOpen ? 'has-open-dropdown' : ''} ${draggedFieldIndex === idx ? 'is-dragging' : ''} ${dragOverFieldIndex === idx && draggedFieldIndex !== idx ? 'is-drag-over' : ''}`}
-                        style={{
-                          zIndex: isSelectOpen ? 200 : (pipelineFields.length + 10 - idx)
+                        key={st.id}
+                        ref={(el) => {
+                          if (el) {
+                            stageItemRefs.current.set(st.id, el);
+                          } else {
+                            stageItemRefs.current.delete(st.id);
+                          }
+                        }}
+                        className={`pipeline-numbered-item ${isSelected ? 'pipeline-stage-selected' : ''}`}
+                        onMouseDown={(e) => {
+                          if (e.shiftKey && canEdit && !isEntry) {
+                            e.preventDefault();
+                            handleStageCheckboxClick(idx, e);
+                          }
                         }}
                       >
                         <div className="pipeline-numbered-left">
-                          {canEdit && (
-                            <span className="pipeline-drag-handle" title="Drag to reorder">
-                              <Grip size={15} strokeWidth={2.2} />
-                            </span>
+                          {canEdit && isSelectionMode && (
+                            <div
+                              className={`pipeline-stage-custom-checkbox ${isEntry ? 'disabled' : ''} ${isSelected ? 'checked' : ''}`}
+                              title={isEntry ? 'Entry stage cannot be selected or deleted' : isSelected ? 'Deselect stage' : 'Select stage (Hold Shift to select range)'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!isEntry) handleStageCheckboxClick(idx, e);
+                              }}
+                            >
+                              {isSelected && <Check size={11} strokeWidth={3} />}
+                            </div>
                           )}
-                          <span className="pipeline-number-index">{idx + 1}</span>
+                          <span
+                            className={`pipeline-number-index ${isSelected ? 'selected' : ''}`}
+                            onClick={(e) => {
+                              if (canEdit && !isEntry && (e.shiftKey || isSelectionMode)) {
+                                e.stopPropagation();
+                                handleStageCheckboxClick(idx, e);
+                              }
+                            }}
+                            style={{ cursor: canEdit && !isEntry && isSelectionMode ? 'pointer' : undefined }}
+                            title={canEdit && !isEntry ? (isSelectionMode ? 'Click to toggle selection' : 'Shift+Click to select stages') : undefined}
+                          >
+                            {idx + 1}
+                          </span>
                           <input
                             type="text"
                             className="pipeline-number-input"
-                            value={field.label}
-                            onChange={(e) => handleFieldNameChange(field.key, e.target.value)}
-                            onBlur={handleFieldBlur}
-                            disabled={!canEdit}
+                            value={st.label}
+                            onChange={(e) => handleLabelChange(idx, e.target.value)}
+                            onBlur={() => saveStagesList(stages)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') e.target.blur();
+                            }}
+                            readOnly={!canEdit}
+                          />
+                        </div>
+
+                        <div className="pipeline-numbered-actions">
+                          {/* Entry Stage Trigger */}
+                          {isEntry ? (
+                            <span
+                              className="btn-entry-icon active"
+                              data-tooltip="Entry Stage: All new incoming leads land here"
+                            >
+                              <ArrowDownLeft size={16} strokeWidth={2.25} />
+                            </span>
+                          ) : (
+                            canEdit && (
+                              <button
+                                type="button"
+                                className="btn-entry-icon"
+                                onClick={() => handleSetEntryStage(st.id)}
+                                data-tooltip="Set as Entry Stage for incoming leads"
+                              >
+                                <ArrowDownLeft size={16} strokeWidth={2.25} />
+                              </button>
+                            )
+                          )}
+
+                          {/* Won Stage Trigger */}
+                          {isWon ? (
+                            <button
+                              type="button"
+                              className="btn-won-icon active"
+                              onClick={() => canEdit && handleSetWonStage(st.id)}
+                              data-tooltip="Won Stage: Converted deals land here (Click to unset)"
+                            >
+                              <CheckCircle2 size={16} strokeWidth={2.25} />
+                            </button>
+                          ) : (
+                            canEdit && (
+                              <button
+                                type="button"
+                                className="btn-won-icon"
+                                onClick={() => handleSetWonStage(st.id)}
+                                data-tooltip="Set as Won / Converted stage"
+                              >
+                                <CheckCircle2 size={16} strokeWidth={2.25} />
+                              </button>
+                            )
+                          )}
+
+                          {/* Lost Stage Trigger */}
+                          {isLost ? (
+                            <button
+                              type="button"
+                              className="btn-lost-icon active"
+                              onClick={() => canEdit && handleSetLostStage(st.id)}
+                              data-tooltip="Lost Stage: Disqualified leads land here (Click to unset)"
+                            >
+                              <XCircle size={16} strokeWidth={2.25} />
+                            </button>
+                          ) : (
+                            canEdit && (
+                              <button
+                                type="button"
+                                className="btn-lost-icon"
+                                onClick={() => handleSetLostStage(st.id)}
+                                data-tooltip="Set as Lost / Disqualified stage"
+                              >
+                                <XCircle size={16} strokeWidth={2.25} />
+                              </button>
+                            )
+                          )}
+
+                          <div className="pipeline-arrows-group">
+                            <button
+                              type="button"
+                              className="btn-arrow-standalone"
+                              disabled={!canEdit || idx === 0}
+                              onClick={() => handleMoveUp(idx)}
+                            >
+                              <ChevronUp size={18} strokeWidth={2.25} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-arrow-standalone"
+                              disabled={!canEdit || idx === stages.length - 1}
+                              onClick={() => handleMoveDown(idx)}
+                            >
+                              <ChevronDown size={18} strokeWidth={2.25} />
+                            </button>
+                          </div>
+
+                          {canDelete && (
+                            <button
+                              type="button"
+                              className="btn-number-trash"
+                              disabled={isEntry || stages.length <= 2}
+                              onClick={() => handleDeleteStage(idx)}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {/* Minimal Inline Add Stage Next Row */}
+                  {canEdit && (
+                    <form onSubmit={handleAddStage} className="pipeline-numbered-item pipeline-add-row-minimal">
+                      <div className="pipeline-numbered-left">
+                        {isSelectionMode && (
+                          <div className="pipeline-stage-custom-checkbox pipeline-stage-checkbox-placeholder" />
+                        )}
+                        <span className="pipeline-number-index pipeline-number-index-ghost">
+                          {stages.length + 1}
+                        </span>
+                        <input
+                          type="text"
+                          className="pipeline-number-input pipeline-add-input-minimal"
+                          placeholder="Add a stage..."
+                          value={newStageName}
+                          onChange={(e) => setNewStageName(e.target.value)}
+                          onPaste={handlePasteIntoInput}
+                        />
+                      </div>
+
+                      <div className="pipeline-numbered-actions">
+                        {newStageName.trim() ? (
+                          <button type="submit" className="btn-add-minimal-pill">
+                            Add
+                          </button>
+                        ) : (
+                          copiedStagesBuffer.length > 0 && (
+                            <button
+                              type="button"
+                              className="btn-paste-minimal-pill"
+                              onClick={() => handlePasteCopiedStages()}
+                              title={`Paste ${copiedStagesBuffer.length} copied stages into this pipeline`}
+                            >
+                              <ClipboardPaste size={13} strokeWidth={2} />
+                              <span>Paste {copiedStagesBuffer.length} {copiedStagesBuffer.length === 1 ? 'Stage' : 'Stages'}</span>
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </form>
+                  )}
+                </div>
+              )}
+
+              {/* TAB: FIELDS & CARD MAPPING CONTENT */}
+              {configureSubTab === 'fields' && (
+                <div className="pipeline-numbered-list-wrap">
+                  <div className="pipeline-general-header-between" style={{ marginBottom: 8 }}>
+                    <label className="pipeline-general-label" style={{ marginBottom: 0 }}>
+                      Pipeline Fields
+                    </label>
+                    <span className="pipeline-dist-count-badge">
+                      {pipelineFields.filter(f => f.show_on_card && f.key !== 'name').length} on card
+                    </span>
+                  </div>
+
+                  <div className="pipeline-numbered-list">
+                    {pipelineFields.map((field, idx) => {
+                      const isSelectOpen = openSelectFieldKey === field.key;
+                      return (
+                        <div
+                          key={field.key}
+                          draggable={canEdit}
+                          onDragStart={(e) => handleFieldDragStart(e, idx)}
+                          onDragOver={(e) => handleFieldDragOver(e, idx)}
+                          onDrop={(e) => handleFieldDrop(e, idx)}
+                          onDragEnd={handleFieldDragEnd}
+                          className={`pipeline-numbered-item ${isSelectOpen ? 'has-open-dropdown' : ''} ${draggedFieldIndex === idx ? 'is-dragging' : ''} ${dragOverFieldIndex === idx && draggedFieldIndex !== idx ? 'is-drag-over' : ''}`}
+                          style={{
+                            zIndex: isSelectOpen ? 200 : (pipelineFields.length + 10 - idx)
+                          }}
+                        >
+                          <div className="pipeline-numbered-left">
+                            {canEdit && (
+                              <span className="pipeline-drag-handle" title="Drag to reorder">
+                                <Grip size={15} strokeWidth={2.2} />
+                              </span>
+                            )}
+                            <span className="pipeline-number-index">{idx + 1}</span>
+                            <input
+                              type="text"
+                              className="pipeline-number-input"
+                              value={field.label}
+                              onChange={(e) => handleFieldNameChange(field.key, e.target.value)}
+                              onBlur={handleFieldBlur}
+                              disabled={!canEdit}
+                            />
+                          </div>
+
+                          <div className="pipeline-field-map-slot">
+                            <CustomSelect
+                              className="pipeline-field-custom-select"
+                              value={
+                                field.mapped_question ||
+                                (pipelineType === 'cold'
+                                  ? field.key
+                                  : (field.is_core ? field.key : (field.key === 'city' ? (availableFormQuestions.find(q => q.toLowerCase() === 'city') || 'city') : '')))
+                              }
+                              onChange={(val) => handleFieldMappingChange(field.key, val)}
+                              onOpenChange={(isOpen) => setOpenSelectFieldKey(isOpen ? field.key : null)}
+                              disabled={!canEdit}
+                              placeholder={pipelineType === 'cold' ? "Select discovery attribute..." : "Select form question..."}
+                              options={getFieldMappingOptions(field)}
+                            />
+                          </div>
+
+                          <div className="pipeline-numbered-actions">
+                            {field.key === 'name' ? (
+                              <span
+                                className="btn-entry-icon active"
+                                data-tooltip="Card Title: Full name is permanently shown on the card header"
+                              >
+                                <Pin size={17} strokeWidth={2.2} />
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className={`btn-entry-icon ${field.show_on_card ? 'active' : ''}`}
+                                onClick={() => handleToggleShowOnCard(field.key)}
+                                disabled={!canEdit}
+                                data-tooltip={field.show_on_card ? 'Showing on Kanban card (click to hide)' : 'Show on Kanban card'}
+                              >
+                                <CreditCard size={17} strokeWidth={2.2} />
+                              </button>
+                            )}
+
+                            {field.is_core ? (
+                              <span
+                                className="btn-number-trash btn-field-info-icon"
+                                data-tooltip={
+                                  field.key === 'name'
+                                    ? 'Core Field: Primary contact name & Kanban card title'
+                                    : field.key === 'phone'
+                                      ? 'Core Field: Required for WhatsApp automations & direct calls'
+                                      : field.key === 'email'
+                                        ? 'Core Field: Required for Resend email automations'
+                                        : 'Core Field: Built-in contact identity'
+                                }
+                                data-tooltip-pos="right-edge"
+                              >
+                                <Info size={16} strokeWidth={2} />
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn-number-trash"
+                                disabled={!canEdit}
+                                onClick={() => handleDeleteField(field.key)}
+                                data-tooltip={`Delete ${field.label}`}
+                                data-tooltip-pos="right-edge"
+                              >
+                                <Trash2 size={16} strokeWidth={2} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Minimal Inline Add Field Row */}
+                    {canEdit && (
+                      <form
+                        onSubmit={handleAddField}
+                        className={`pipeline-numbered-item pipeline-field-add-row ${openSelectFieldKey === '__add_field__' ? 'has-open-dropdown' : ''}`}
+                        style={{
+                          zIndex: openSelectFieldKey === '__add_field__' ? 200 : 1
+                        }}
+                      >
+                        <div className="pipeline-numbered-left">
+                          {canEdit && <span className="pipeline-drag-handle-spacer" aria-hidden="true" />}
+                          <span className="pipeline-number-index pipeline-number-index-ghost">
+                            {pipelineFields.length + 1}
+                          </span>
+                          <input
+                            type="text"
+                            className="pipeline-number-input pipeline-add-input-minimal"
+                            placeholder={pipelineType === 'cold' ? "Add a property (e.g. LinkedIn, Company, Designation)..." : "Add a field (e.g. Budget, Package, Timeline)..."}
+                            value={newFieldName}
+                            onChange={(e) => setNewFieldName(e.target.value)}
                           />
                         </div>
 
                         <div className="pipeline-field-map-slot">
                           <CustomSelect
                             className="pipeline-field-custom-select"
-                            value={
-                              field.mapped_question ||
-                              (pipelineType === 'cold'
-                                ? field.key
-                                : (field.is_core ? field.key : (field.key === 'city' ? (availableFormQuestions.find(q => q.toLowerCase() === 'city') || 'city') : '')))
-                            }
-                            onChange={(val) => handleFieldMappingChange(field.key, val)}
-                            onOpenChange={(isOpen) => setOpenSelectFieldKey(isOpen ? field.key : null)}
+                            value={newFieldMappedQuestion}
+                            onChange={(val) => handleSelectFormQuestionToAdd(val)}
+                            onOpenChange={(isOpen) => setOpenSelectFieldKey(isOpen ? '__add_field__' : null)}
+                            placeholder={pipelineType === 'cold' ? "Map from discovery attribute..." : "Map from form question..."}
                             disabled={!canEdit}
-                            placeholder={pipelineType === 'cold' ? "Select discovery attribute..." : "Select form question..."}
-                            options={getFieldMappingOptions(field)}
+                            options={[
+                              { value: '', label: pipelineType === 'cold' ? 'Map from discovery attribute...' : 'Map from form question...' },
+                              ...(pipelineType === 'cold'
+                                ? (STANDARD_DISCOVERY_ATTRIBUTES || [])
+                                  .filter((attr) => !pipelineFields.some((f) => (f.mapped_question || f.key) === attr.value))
+                                  .map((attr) => ({ value: attr.value, label: attr.label }))
+                                : availableFormQuestions
+                                  .filter((q) => !pipelineFields.some((f) => f.mapped_question === q))
+                                  .map((q) => ({ value: q, label: q }))
+                              )
+                            ]}
                           />
                         </div>
 
                         <div className="pipeline-numbered-actions">
-                          {field.key === 'name' ? (
-                            <span
-                              className="btn-entry-icon active"
-                              data-tooltip="Card Title: Full name is permanently shown on the card header"
-                            >
-                              <Pin size={17} strokeWidth={2.2} />
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              className={`btn-entry-icon ${field.show_on_card ? 'active' : ''}`}
-                              onClick={() => handleToggleShowOnCard(field.key)}
-                              disabled={!canEdit}
-                              data-tooltip={field.show_on_card ? 'Showing on Kanban card (click to hide)' : 'Show on Kanban card'}
-                            >
-                              <CreditCard size={17} strokeWidth={2.2} />
-                            </button>
-                          )}
+                          <button
+                            type="submit"
+                            disabled={!newFieldName.trim()}
+                            className={`btn-entry-icon btn-add-field-action ${newFieldName.trim() ? 'active' : ''}`}
+                            data-tooltip={newFieldName.trim() ? 'Add Field' : 'Enter field name'}
+                            data-tooltip-pos="right-edge"
+                          >
+                            <Plus size={17} strokeWidth={2.4} />
+                          </button>
+                          <span
+                            className="btn-number-trash"
+                            style={{ visibility: 'hidden', pointerEvents: 'none' }}
+                            aria-hidden="true"
+                          >
+                            <Trash2 size={16} />
+                          </span>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                </div>
+              )}
 
-                          {field.is_core ? (
-                            <span
-                              className="btn-number-trash btn-field-info-icon"
-                              data-tooltip={
-                                field.key === 'name'
-                                  ? 'Core Field: Primary contact name & Kanban card title'
-                                  : field.key === 'phone'
-                                  ? 'Core Field: Required for WhatsApp automations & direct calls'
-                                  : field.key === 'email'
-                                  ? 'Core Field: Required for Resend email automations'
-                                  : 'Core Field: Built-in contact identity'
-                              }
-                              data-tooltip-pos="right-edge"
-                            >
-                              <Info size={16} strokeWidth={2} />
+              {configureSubTab === 'distribution' && (
+                <div className="pipeline-general-wrap">
+                  {/* 1. Distribution Mode Section */}
+                  <div className="pipeline-general-section">
+                    <label className="pipeline-general-label">Distribution Mode</label>
+
+                    <div className="pipeline-name-row">
+                      <CustomSelect
+                        value={distMode}
+                        onChange={handleModeChange}
+                        options={DIST_MODE_OPTIONS}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 2. Single Representative Section */}
+                  {distMode === 'single' && (
+                    <div className="pipeline-general-section">
+                      <label className="pipeline-general-label">Assigned Representative</label>
+
+                      <div className="pipeline-name-row">
+                        <CustomSelect
+                          value={distAssignee}
+                          onChange={handleAssigneeChange}
+                          placeholder="Select representative..."
+                          options={distRules.map((u) => ({
+                            value: u.name,
+                            label: u.name,
+                            sublabel: u.email || u.role || ''
+                          }))}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3. Team Rotation Section (for Round-Robin or Weighted) */}
+                  {(distMode === 'round_robin' || distMode === 'weighted') && (
+                    <div className="pipeline-general-section">
+                      <div className="pipeline-general-header-between">
+                        <label className="pipeline-general-label" style={{ marginBottom: 0 }}>
+                          {distMode === 'weighted' ? 'Capacity & Weight Allocation' : 'Active Representatives'}
+                        </label>
+                        <div className="pipeline-dist-header-right">
+                          {distMode === 'weighted' && activeDistMembers.length > 0 && totalDistWeight !== 100 && (
+                            <span className="pipeline-dist-total-warn" title="Total allocation must equal 100% to save">
+                              Total: {totalDistWeight}%
                             </span>
-                          ) : (
+                          )}
+                          <span className="pipeline-dist-count-badge">
+                            {activeDistMembers.length} of {distRules.length} active
+                          </span>
+                          {distMode === 'weighted' && (
                             <button
                               type="button"
-                              className="btn-number-trash"
-                              disabled={!canEdit}
-                              onClick={() => handleDeleteField(field.key)}
-                              data-tooltip={`Delete ${field.label}`}
-                              data-tooltip-pos="right-edge"
+                              className="btn-dist-save"
+                              onClick={handleSaveWeights}
+                              disabled={!isDistDirty || isSavingDist || (activeDistMembers.length > 0 && totalDistWeight !== 100)}
+                              title={
+                                activeDistMembers.length > 0 && totalDistWeight !== 100
+                                  ? `Total must equal 100% (currently ${totalDistWeight}%)`
+                                  : isDistDirty
+                                    ? 'Save weight allocation'
+                                    : 'No unsaved changes'
+                              }
                             >
-                              <Trash2 size={16} strokeWidth={2} />
+                              {isSavingDist ? 'Saving...' : 'Save'}
                             </button>
                           )}
                         </div>
                       </div>
-                    );
-                  })}
 
-                  {/* Minimal Inline Add Field Row */}
-                  {canEdit && (
-                    <form
-                      onSubmit={handleAddField}
-                      className={`pipeline-numbered-item pipeline-field-add-row ${openSelectFieldKey === '__add_field__' ? 'has-open-dropdown' : ''}`}
-                      style={{
-                        zIndex: openSelectFieldKey === '__add_field__' ? 200 : 1
-                      }}
-                    >
-                      <div className="pipeline-numbered-left">
-                        {canEdit && <span className="pipeline-drag-handle-spacer" aria-hidden="true" />}
-                        <span className="pipeline-number-index pipeline-number-index-ghost">
-                          {pipelineFields.length + 1}
-                        </span>
-                        <input
-                          type="text"
-                          className="pipeline-number-input pipeline-add-input-minimal"
-                          placeholder={pipelineType === 'cold' ? "Add a property (e.g. LinkedIn, Company, Designation)..." : "Add a field (e.g. Budget, Package, Timeline)..."}
-                          value={newFieldName}
-                          onChange={(e) => setNewFieldName(e.target.value)}
-                        />
+                      {/* Top Full-Width Thick Multi-Segment Track (Round-Robin & Weighted modes) */}
+                      {(distMode === 'round_robin' || distMode === 'weighted') && activeDistMembers.length > 0 && (
+                        <div className="pipeline-dist-top-allocation">
+                          <div className="pipeline-dist-multi-bar">
+                            {activeDistMembers.map((member, aIdx) => {
+                              const pct = calculateMemberShare(member);
+                              if (pct <= 0) return null;
+                              const color = MONO_SHADES[aIdx % MONO_SHADES.length];
+                              return (
+                                <div
+                                  key={member.id}
+                                  className="pipeline-dist-bar-segment"
+                                  style={{
+                                    width: `${pct}%`,
+                                    backgroundColor: color
+                                  }}
+                                  title={`${member.name}: ${pct}%`}
+                                >
+                                  <span className="pipeline-dist-segment-name">{member.name}</span>
+                                  <span className="pipeline-dist-segment-pct">{pct}%</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Stages-Style Numbered Team Roster */}
+                      <div className="pipeline-dist-numbered-wrap">
+                        {distRules.map((member, idx) => {
+                          const percent = calculateMemberShare(member);
+                          const isEnabled = member.enabled !== false;
+
+                          return (
+                            <div
+                              key={member.id}
+                              className={`pipeline-dist-numbered-item ${!isEnabled ? 'is-disabled' : ''}`}
+                            >
+                              <div className="pipeline-dist-numbered-left">
+                                <span className="pipeline-number-index">{idx + 1}</span>
+                                <div className="pipeline-dist-user-details">
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <span className="pipeline-dist-user-name">{member.name}</span>
+                                    {member.role === 'admin' && (
+                                      <span className="pipeline-dist-user-role">ADMIN</span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="pipeline-dist-numbered-actions">
+                                {distMode === 'weighted' && isEnabled && (
+                                  <div className="pipeline-dist-weight-dock">
+                                    <button
+                                      type="button"
+                                      className="btn-dist-step-action minus"
+                                      onClick={() => handleStepWeight(member.id, -5)}
+                                      disabled={(Number(member.weight) || 0) <= 0}
+                                      title="Decrease share (-5%)"
+                                      aria-label={`Decrease share for ${member.name}`}
+                                    >
+                                      <Minus size={14} strokeWidth={2.25} />
+                                    </button>
+
+                                    <div className="pipeline-dist-pct-slot">
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
+                                        className="pipeline-dist-pct-bare-input"
+                                        value={member.weight === '' ? '' : (Number(member.weight) || 0)}
+                                        onChange={(e) => handleMemberWeightChange(member.id, e.target.value)}
+                                        title="Percentage share"
+                                      />
+                                      <span className="pipeline-dist-pct-bare-suffix">%</span>
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      className="btn-dist-step-action plus"
+                                      onClick={() => handleStepWeight(member.id, 5)}
+                                      disabled={(Number(member.weight) || 0) >= 100}
+                                      title="Increase share (+5%)"
+                                      aria-label={`Increase share for ${member.name}`}
+                                    >
+                                      <Plus size={14} strokeWidth={2.25} />
+                                    </button>
+                                  </div>
+                                )}
+
+                                {distMode === 'round_robin' && isEnabled && (
+                                  <div className="pipeline-dist-weight-dock static">
+                                    <span className="pipeline-dist-rr-share">
+                                      {percent}%
+                                    </span>
+                                  </div>
+                                )}
+
+                                <button
+                                  type="button"
+                                  className={`btn-dist-entry-toggle ${isEnabled ? 'active' : ''}`}
+                                  onClick={() => handleMemberToggle(member.id, !isEnabled)}
+                                  data-tooltip={isEnabled ? 'Active in rotation (click to pause)' : 'Paused (click to activate)'}
+                                  data-tooltip-pos="right-edge"
+                                  aria-label={isEnabled ? `Pause ${member.name}` : `Activate ${member.name}`}
+                                >
+                                  <Check size={18} strokeWidth={2.5} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
+                    </div>
+                  )}
 
-                      <div className="pipeline-field-map-slot">
+                  {/* 4. Fallback Assignee */}
+                  {(distMode === 'round_robin' || distMode === 'weighted') && (
+                    <div className="pipeline-general-section">
+                      <label className="pipeline-general-label">Fallback Assignee</label>
+
+                      <div className="pipeline-name-row">
                         <CustomSelect
-                          className="pipeline-field-custom-select"
-                          value={newFieldMappedQuestion}
-                          onChange={(val) => handleSelectFormQuestionToAdd(val)}
-                          onOpenChange={(isOpen) => setOpenSelectFieldKey(isOpen ? '__add_field__' : null)}
-                          placeholder={pipelineType === 'cold' ? "Map from discovery attribute..." : "Map from form question..."}
-                          disabled={!canEdit}
-                          options={[
-                            { value: '', label: pipelineType === 'cold' ? 'Map from discovery attribute...' : 'Map from form question...' },
-                            ...(pipelineType === 'cold'
-                              ? (STANDARD_DISCOVERY_ATTRIBUTES || [])
-                                  .filter((attr) => !pipelineFields.some((f) => (f.mapped_question || f.key) === attr.value))
-                                  .map((attr) => ({ value: attr.value, label: attr.label }))
-                              : availableFormQuestions
-                                  .filter((q) => !pipelineFields.some((f) => f.mapped_question === q))
-                                  .map((q) => ({ value: q, label: q }))
-                            )
-                          ]}
+                          value={distAssignee}
+                          onChange={handleAssigneeChange}
+                          placeholder="Select fallback representative..."
+                          options={distRules.map((u) => ({
+                            value: u.name,
+                            label: u.name,
+                            sublabel: u.email || u.role || ''
+                          }))}
                         />
                       </div>
+                    </div>
+                  )}
 
-                      <div className="pipeline-numbered-actions">
-                        <button
-                          type="submit"
-                          disabled={!newFieldName.trim()}
-                          className={`btn-entry-icon btn-add-field-action ${newFieldName.trim() ? 'active' : ''}`}
-                          data-tooltip={newFieldName.trim() ? 'Add Field' : 'Enter field name'}
-                          data-tooltip-pos="right-edge"
-                        >
-                          <Plus size={17} strokeWidth={2.4} />
-                        </button>
-                        <span
-                          className="btn-number-trash"
-                          style={{ visibility: 'hidden', pointerEvents: 'none' }}
-                          aria-hidden="true"
-                        >
-                          <Trash2 size={16} />
-                        </span>
+                  {/* 5. Unassigned Note */}
+                  {distMode === 'unassigned' && (
+                    <div className="pipeline-general-section">
+                      <div className="pipeline-source-row" style={{ background: '#f8fafc' }}>
+                        <div className="pipeline-source-info">
+                          <span className="pipeline-source-name" style={{ color: '#334155' }}>Unassigned Backlog</span>
+                          <div className="pipeline-source-subtext">
+                            Incoming leads will enter this pipeline without an assigned representative. Any team member can view and manually claim them.
+                          </div>
+                        </div>
                       </div>
-                    </form>
+                    </div>
                   )}
                 </div>
-              </div>
-            )}
+              )}
 
-            {configureSubTab === 'distribution' && (
-              <div className="pipeline-general-wrap">
-                {/* 1. Distribution Mode Section */}
-                <div className="pipeline-general-section">
-                  <label className="pipeline-general-label">Distribution Mode</label>
-
-                  <div className="pipeline-name-row">
-                    <CustomSelect
-                      value={distMode}
-                      onChange={handleModeChange}
-                      options={DIST_MODE_OPTIONS}
-                    />
-                  </div>
-                </div>
-
-                {/* 2. Single Representative Section */}
-                {distMode === 'single' && (
-                  <div className="pipeline-general-section">
-                    <label className="pipeline-general-label">Assigned Representative</label>
-
-                    <div className="pipeline-name-row">
-                      <CustomSelect
-                        value={distAssignee}
-                        onChange={handleAssigneeChange}
-                        placeholder="Select representative..."
-                        options={distRules.map((u) => ({
-                          value: u.name,
-                          label: u.name,
-                          sublabel: u.email || u.role || ''
-                        }))}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* 3. Team Rotation Section (for Round-Robin or Weighted) */}
-                {(distMode === 'round_robin' || distMode === 'weighted') && (
-                  <div className="pipeline-general-section">
-                    <div className="pipeline-general-header-between">
-                      <label className="pipeline-general-label" style={{ marginBottom: 0 }}>
-                        {distMode === 'weighted' ? 'Capacity & Weight Allocation' : 'Active Representatives'}
-                      </label>
-                      <span className="pipeline-dist-count-badge">
-                        {activeDistMembers.length} of {distRules.length} active
-                      </span>
-                    </div>
-
-                    {/* Top Full-Width Thick Multi-Segment Track (Round-Robin & Weighted modes) */}
-                    {(distMode === 'round_robin' || distMode === 'weighted') && activeDistMembers.length > 0 && (
-                      <div className="pipeline-dist-top-allocation">
-                        <div className="pipeline-dist-multi-bar">
-                          {activeDistMembers.map((member, aIdx) => {
-                            const pct = calculateMemberShare(member);
-                            if (pct <= 0) return null;
-                            const color = MONO_SHADES[aIdx % MONO_SHADES.length];
-                            return (
-                              <div
-                                key={member.id}
-                                className="pipeline-dist-bar-segment"
-                                style={{
-                                  width: `${pct}%`,
-                                  backgroundColor: color
-                                }}
-                                title={`${member.name}: ${pct}%`}
-                              >
-                                <span className="pipeline-dist-segment-name">{member.name}</span>
-                                <span className="pipeline-dist-segment-pct">{pct}%</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Stages-Style Numbered Team Roster */}
-                    <div className="pipeline-dist-numbered-wrap">
-                      {distRules.map((member, idx) => {
-                        const percent = calculateMemberShare(member);
-                        const isEnabled = member.enabled !== false;
-
-                        return (
-                          <div
-                            key={member.id}
-                            className={`pipeline-dist-numbered-item ${!isEnabled ? 'is-disabled' : ''}`}
-                          >
-                            <div className="pipeline-dist-numbered-left">
-                              <span className="pipeline-number-index">{idx + 1}</span>
-                              <div className="pipeline-dist-user-details">
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                  <span className="pipeline-dist-user-name">{member.name}</span>
-                                  {member.role === 'admin' && (
-                                    <span className="pipeline-dist-user-role">ADMIN</span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="pipeline-dist-numbered-actions">
-                              {distMode === 'weighted' && isEnabled && (
-                                <div className="pipeline-dist-weight-dock">
-                                  <button
-                                    type="button"
-                                    className="btn-dist-step-action minus"
-                                    onClick={() => handleStepWeight(member.id, -5)}
-                                    disabled={percent <= 0}
-                                    title="Decrease share (-5%)"
-                                    aria-label={`Decrease share for ${member.name}`}
-                                  >
-                                    <Minus size={14} strokeWidth={2.25} />
-                                  </button>
-
-                                  <div className="pipeline-dist-pct-slot">
-                                    <input
-                                      type="text"
-                                      inputMode="numeric"
-                                      pattern="[0-9]*"
-                                      className="pipeline-dist-pct-bare-input"
-                                      value={percent}
-                                      onChange={(e) => handleMemberWeightChange(member.id, e.target.value)}
-                                      onBlur={handleWeightBlur}
-                                      title="Percentage share"
-                                    />
-                                    <span className="pipeline-dist-pct-bare-suffix">%</span>
-                                  </div>
-
-                                  <button
-                                    type="button"
-                                    className="btn-dist-step-action plus"
-                                    onClick={() => handleStepWeight(member.id, 5)}
-                                    disabled={percent >= 100}
-                                    title="Increase share (+5%)"
-                                    aria-label={`Increase share for ${member.name}`}
-                                  >
-                                    <Plus size={14} strokeWidth={2.25} />
-                                  </button>
-                                </div>
-                              )}
-
-                              {distMode === 'round_robin' && isEnabled && (
-                                <div className="pipeline-dist-weight-dock static">
-                                  <span className="pipeline-dist-rr-share">
-                                    {percent}%
-                                  </span>
-                                </div>
-                              )}
-
-                              <button
-                                type="button"
-                                className={`btn-dist-entry-toggle ${isEnabled ? 'active' : ''}`}
-                                onClick={() => handleMemberToggle(member.id, !isEnabled)}
-                                data-tooltip={isEnabled ? 'Active in rotation (click to pause)' : 'Paused (click to activate)'}
-                                data-tooltip-pos="right-edge"
-                                aria-label={isEnabled ? `Pause ${member.name}` : `Activate ${member.name}`}
-                              >
-                                <Check size={18} strokeWidth={2.5} />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* 4. Fallback Assignee */}
-                {(distMode === 'round_robin' || distMode === 'weighted') && (
-                  <div className="pipeline-general-section">
-                    <label className="pipeline-general-label">Fallback Assignee</label>
-
-                    <div className="pipeline-name-row">
-                      <CustomSelect
-                        value={distAssignee}
-                        onChange={handleAssigneeChange}
-                        placeholder="Select fallback representative..."
-                        options={distRules.map((u) => ({
-                          value: u.name,
-                          label: u.name,
-                          sublabel: u.email || u.role || ''
-                        }))}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* 5. Unassigned Note */}
-                {distMode === 'unassigned' && (
-                  <div className="pipeline-general-section">
-                    <div className="pipeline-source-row" style={{ background: '#f8fafc' }}>
-                      <div className="pipeline-source-info">
-                        <span className="pipeline-source-name" style={{ color: '#334155' }}>Unassigned Backlog</span>
-                        <div className="pipeline-source-subtext">
-                          Incoming leads will enter this pipeline without an assigned representative. Any team member can view and manually claim them.
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* TAB 4: AUTOMATIONS CONTENT (Multi-Channel Style) */}
-            {configureSubTab === 'automations' && (
-              <div className="pipeline-general-wrap">
-                {/* Discovery Autopilot & Deduplication (Cold Discovery only) */}
-                {pipelineType === 'cold' && (
-                  <>
-                    {/* 1. Discovery Autopilot Section */}
-                    <div className="pipeline-general-section">
-                      <div className="pipeline-general-header">
-                        <label className="pipeline-general-label">Discovery Autopilot</label>
-                        <p className="pipeline-general-desc">
-                          Schedule automated prospect sweeps and set ingest batch sizes.
-                        </p>
-                      </div>
-
-                      <div className="pipeline-prop-list">
-                        {/* Automated Sweeps */}
-                        <div className="pipeline-prop-row">
-                          <div className="pipeline-prop-label-col">
-                            <div className="pipeline-prop-icon">
-                              <Radar size={20} />
-                            </div>
-                            <span className="pipeline-prop-name">Automated Sweeps</span>
-                          </div>
-                          <div className="pipeline-prop-value-col">
-                            <span style={{ fontSize: '15px', color: discoveryConfig?.autopilot_enabled ? '#0f172a' : '#64748b' }}>
-                              {discoveryConfig?.autopilot_enabled
-                                ? `Next sweep: ${formatNextRunDate(discoveryConfig?.next_run_at)}`
-                                : 'Paused (sweeps only run manually)'}
-                            </span>
-                          </div>
-                          <div className="pipeline-prop-action-col">
-                            <label className="crm-switch">
-                              <input
-                                type="checkbox"
-                                checked={discoveryConfig?.autopilot_enabled === true}
-                                onChange={(e) => {
-                                  const isEnabled = e.target.checked;
-                                  const nextRun = isEnabled
-                                    ? calculateNextDiscoveryRun(discoveryConfig?.schedule_days || [1, 2, 3, 4, 5], discoveryConfig?.schedule_time || '09:00')
-                                    : null;
-                                  const updated = {
-                                    ...(discoveryConfig || DEFAULT_DISCOVERY_CONFIG),
-                                    autopilot_enabled: isEnabled,
-                                    next_run_at: nextRun
-                                  };
-                                  setDiscoveryConfig(updated);
-                                  saveDiscoveryPayload(updated);
-                                }}
-                                disabled={!canEdit}
-                              />
-                              <span className="crm-slider"></span>
-                            </label>
-                          </div>
+              {/* TAB 4: AUTOMATIONS CONTENT (Multi-Channel Style) */}
+              {configureSubTab === 'automations' && (
+                <div className="pipeline-general-wrap">
+                  {/* Discovery Autopilot & Deduplication (Cold Discovery only) */}
+                  {pipelineType === 'cold' && (
+                    <>
+                      {/* 1. Discovery Autopilot Section */}
+                      <div className="pipeline-general-section">
+                        <div className="pipeline-general-header">
+                          <label className="pipeline-general-label">Discovery Autopilot</label>
+                          <p className="pipeline-general-desc">
+                            Schedule automated prospect sweeps and set ingest batch sizes.
+                          </p>
                         </div>
 
-                        {/* Sweep Days (when active) */}
-                        {discoveryConfig?.autopilot_enabled && (
+                        <div className="pipeline-prop-list">
+                          {/* Automated Sweeps */}
                           <div className="pipeline-prop-row">
                             <div className="pipeline-prop-label-col">
                               <div className="pipeline-prop-icon">
-                                <Calendar size={20} />
+                                <Radar size={20} />
                               </div>
-                              <span className="pipeline-prop-name">Sweep Days</span>
+                              <span className="pipeline-prop-name">Automated Sweeps</span>
                             </div>
                             <div className="pipeline-prop-value-col">
-                              <div className="pipeline-day-selector">
-                                {DAYS_OF_WEEK.map((d) => {
-                                  const currentDays = discoveryConfig?.schedule_days || [1, 2, 3, 4, 5];
-                                  const isSelected = currentDays.includes(d.key);
-                                  return (
-                                    <button
-                                      key={d.key}
-                                      type="button"
-                                      className={`pipeline-day-btn ${isSelected ? 'active' : ''}`}
-                                      onClick={() => handleToggleScheduleDay(d.key)}
-                                      title={d.label}
-                                      disabled={!canEdit}
-                                    >
-                                      {d.short}
-                                    </button>
-                                  );
-                                })}
-                              </div>
+                              <span style={{ fontSize: '15px', color: discoveryConfig?.autopilot_enabled ? '#0f172a' : '#64748b' }}>
+                                {discoveryConfig?.autopilot_enabled
+                                  ? `Next sweep: ${formatNextRunDate(discoveryConfig?.next_run_at)}`
+                                  : 'Paused (sweeps only run manually)'}
+                              </span>
                             </div>
-                          </div>
-                        )}
-
-                        {/* Preferred Sweep Time (when active) */}
-                        {discoveryConfig?.autopilot_enabled && (
-                          <div className="pipeline-prop-row">
-                            <div className="pipeline-prop-label-col">
-                              <div className="pipeline-prop-icon">
-                                <Clock size={20} />
-                              </div>
-                              <span className="pipeline-prop-name">Sweep Time</span>
-                            </div>
-                            <div className="pipeline-prop-value-col">
-                              <div style={{ maxWidth: 180, width: '100%' }}>
+                            <div className="pipeline-prop-action-col">
+                              <label className="crm-switch">
                                 <input
-                                  type="time"
-                                  className="pipeline-prop-input"
-                                  style={{
-                                    cursor: canEdit ? 'pointer' : 'default',
-                                    fontSize: 16,
-                                    fontWeight: 450,
-                                    color: '#0f172a',
-                                    background: 'transparent',
-                                    border: 'none',
-                                    padding: '6px 0'
-                                  }}
-                                  value={discoveryConfig?.schedule_time || '09:00'}
+                                  type="checkbox"
+                                  checked={discoveryConfig?.autopilot_enabled === true}
                                   onChange={(e) => {
-                                    const newTime = e.target.value || '09:00';
-                                    const nextRun = calculateNextDiscoveryRun(
-                                      discoveryConfig?.schedule_days || [1, 2, 3, 4, 5],
-                                      newTime
-                                    );
+                                    const isEnabled = e.target.checked;
+                                    const nextRun = isEnabled
+                                      ? calculateNextDiscoveryRun(discoveryConfig?.schedule_days || [1, 2, 3, 4, 5], discoveryConfig?.schedule_time || '09:00')
+                                      : null;
                                     const updated = {
                                       ...(discoveryConfig || DEFAULT_DISCOVERY_CONFIG),
-                                      schedule_time: newTime,
+                                      autopilot_enabled: isEnabled,
                                       next_run_at: nextRun
                                     };
                                     setDiscoveryConfig(updated);
@@ -3800,461 +4117,538 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                   }}
                                   disabled={!canEdit}
                                 />
+                                <span className="crm-slider"></span>
+                              </label>
+                            </div>
+                          </div>
+
+                          {/* Sweep Days (when active) */}
+                          {discoveryConfig?.autopilot_enabled && (
+                            <div className="pipeline-prop-row">
+                              <div className="pipeline-prop-label-col">
+                                <div className="pipeline-prop-icon">
+                                  <Calendar size={20} />
+                                </div>
+                                <span className="pipeline-prop-name">Sweep Days</span>
+                              </div>
+                              <div className="pipeline-prop-value-col">
+                                <div className="pipeline-day-selector">
+                                  {DAYS_OF_WEEK.map((d) => {
+                                    const currentDays = discoveryConfig?.schedule_days || [1, 2, 3, 4, 5];
+                                    const isSelected = currentDays.includes(d.key);
+                                    return (
+                                      <button
+                                        key={d.key}
+                                        type="button"
+                                        className={`pipeline-day-btn ${isSelected ? 'active' : ''}`}
+                                        onClick={() => handleToggleScheduleDay(d.key)}
+                                        title={d.label}
+                                        disabled={!canEdit}
+                                      >
+                                        {d.short}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        )}
+                          )}
 
-                        {/* Ingest Batch Size */}
-                        <div className="pipeline-prop-row">
-                          <div className="pipeline-prop-label-col">
-                            <div className="pipeline-prop-icon">
-                              <Layers size={20} />
+                          {/* Preferred Sweep Time (when active) */}
+                          {discoveryConfig?.autopilot_enabled && (
+                            <div className="pipeline-prop-row">
+                              <div className="pipeline-prop-label-col">
+                                <div className="pipeline-prop-icon">
+                                  <Clock size={20} />
+                                </div>
+                                <span className="pipeline-prop-name">Sweep Time</span>
+                              </div>
+                              <div className="pipeline-prop-value-col">
+                                <div style={{ maxWidth: 180, width: '100%' }}>
+                                  <input
+                                    type="time"
+                                    className="pipeline-prop-input"
+                                    style={{
+                                      cursor: canEdit ? 'pointer' : 'default',
+                                      fontSize: 16,
+                                      fontWeight: 450,
+                                      color: '#0f172a',
+                                      background: 'transparent',
+                                      border: 'none',
+                                      padding: '6px 0'
+                                    }}
+                                    value={discoveryConfig?.schedule_time || '09:00'}
+                                    onChange={(e) => {
+                                      const newTime = e.target.value || '09:00';
+                                      const nextRun = calculateNextDiscoveryRun(
+                                        discoveryConfig?.schedule_days || [1, 2, 3, 4, 5],
+                                        newTime
+                                      );
+                                      const updated = {
+                                        ...(discoveryConfig || DEFAULT_DISCOVERY_CONFIG),
+                                        schedule_time: newTime,
+                                        next_run_at: nextRun
+                                      };
+                                      setDiscoveryConfig(updated);
+                                      saveDiscoveryPayload(updated);
+                                    }}
+                                    disabled={!canEdit}
+                                  />
+                                </div>
+                              </div>
                             </div>
-                            <span className="pipeline-prop-name">Batch Size</span>
-                          </div>
-                          <div className="pipeline-prop-value-col">
-                            <div style={{ maxWidth: 260, width: '100%' }}>
-                              <CustomSelect
-                                value={discoveryConfig?.batch_size || 25}
-                                onChange={(val) => handleDiscoverySelectChange('batch_size', Number(val))}
-                                options={DISCOVERY_BATCH_OPTIONS}
-                              />
+                          )}
+
+                          {/* Ingest Batch Size */}
+                          <div className="pipeline-prop-row">
+                            <div className="pipeline-prop-label-col">
+                              <div className="pipeline-prop-icon">
+                                <Layers size={20} />
+                              </div>
+                              <span className="pipeline-prop-name">Batch Size</span>
+                            </div>
+                            <div className="pipeline-prop-value-col">
+                              <div style={{ maxWidth: 260, width: '100%' }}>
+                                <CustomSelect
+                                  value={discoveryConfig?.batch_size || 25}
+                                  onChange={(val) => handleDiscoverySelectChange('batch_size', Number(val))}
+                                  options={DISCOVERY_BATCH_OPTIONS}
+                                />
+                              </div>
                             </div>
                           </div>
                         </div>
                       </div>
-                    </div>
 
-                    {/* 1.5 Lead Drip Buffer (Optional) */}
-                    <div className="pipeline-general-section">
-                      <div className="pipeline-general-header">
-                        <label className="pipeline-general-label">Lead Drip Buffer (Optional)</label>
-                        <p className="pipeline-general-desc">
-                          Upload your own verified prospect CSV list. When queued, your scheduled discovery sweeps will automatically drip your configured batch size ({discoveryConfig?.batch_size || 25} leads/sweep) from this buffer into your pipeline instead of dumping them all at once.
-                        </p>
-                      </div>
+                      {/* 1.5 Lead Drip Buffer (Optional) */}
+                      <div className="pipeline-general-section">
+                        <div className="pipeline-general-header">
+                          <label className="pipeline-general-label">Lead Drip Buffer (Optional)</label>
+                          <p className="pipeline-general-desc">
+                            Upload your own verified prospect CSV list. When queued, your scheduled discovery sweeps will automatically drip your configured batch size ({discoveryConfig?.batch_size || 25} leads/sweep) from this buffer into your pipeline instead of dumping them all at once.
+                          </p>
+                        </div>
 
-                      <div className="pipeline-prop-list">
-                        <div className="pipeline-prop-row" style={{ alignItems: 'flex-start', padding: '16px 0' }}>
-                          <div className="pipeline-prop-label-col">
-                            <div className="pipeline-prop-icon">
-                              <Inbox size={20} />
+                        <div className="pipeline-prop-list">
+                          <div className="pipeline-prop-row" style={{ alignItems: 'flex-start', padding: '16px 0' }}>
+                            <div className="pipeline-prop-label-col">
+                              <div className="pipeline-prop-icon">
+                                <Inbox size={20} />
+                              </div>
+                              <span className="pipeline-prop-name">Buffered Leads</span>
                             </div>
-                            <span className="pipeline-prop-name">Buffered Leads</span>
-                          </div>
-                          <div className="pipeline-prop-value-col" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                              <span style={{
-                                fontSize: '13px',
-                                fontWeight: 600,
-                                padding: '4px 10px',
-                                borderRadius: '12px',
-                                background: (discoveryConfig?.drip_buffer?.length > 0) ? '#ecfdf5' : '#f1f5f9',
-                                color: (discoveryConfig?.drip_buffer?.length > 0) ? '#059669' : '#64748b'
-                              }}>
-                                {(discoveryConfig?.drip_buffer?.length || 0)} Prospects Queued
-                              </span>
-                              {discoveryConfig?.drip_buffer?.length > 0 && (
-                                <span style={{ fontSize: '13px', color: '#64748b' }}>
-                                  ~{Math.ceil(discoveryConfig.drip_buffer.length / (discoveryConfig.batch_size || 25))} sweeps remaining
-                                </span>
-                              )}
-                            </div>
-
-                            <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
-                              <label
-                                className="crm-btn crm-btn-secondary"
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '6px',
-                                  cursor: canEdit ? 'pointer' : 'default',
+                            <div className="pipeline-prop-value-col" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                                <span style={{
                                   fontSize: '13px',
-                                  padding: '6px 14px',
-                                  margin: 0
-                                }}
-                              >
-                                <Upload size={14} />
-                                <span>{discoveryConfig?.drip_buffer?.length > 0 ? 'Append More Leads' : 'Upload Prospect CSV'}</span>
-                                <input
-                                  type="file"
-                                  accept=".csv,text/csv"
-                                  style={{ display: 'none' }}
-                                  disabled={!canEdit}
-                                  onChange={handleCsvUploadToDripBuffer}
-                                />
-                              </label>
+                                  fontWeight: 600,
+                                  padding: '4px 10px',
+                                  borderRadius: '12px',
+                                  background: (discoveryConfig?.drip_buffer?.length > 0) ? '#ecfdf5' : '#f1f5f9',
+                                  color: (discoveryConfig?.drip_buffer?.length > 0) ? '#059669' : '#64748b'
+                                }}>
+                                  {(discoveryConfig?.drip_buffer?.length || 0)} Prospects Queued
+                                </span>
+                                {discoveryConfig?.drip_buffer?.length > 0 && (
+                                  <span style={{ fontSize: '13px', color: '#64748b' }}>
+                                    ~{Math.ceil(discoveryConfig.drip_buffer.length / (discoveryConfig.batch_size || 25))} sweeps remaining
+                                  </span>
+                                )}
+                              </div>
 
-                              {discoveryConfig?.drip_buffer?.length > 0 && (
-                                <button
-                                  type="button"
+                              <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
+                                <label
                                   className="crm-btn crm-btn-secondary"
                                   style={{
                                     display: 'inline-flex',
                                     alignItems: 'center',
                                     gap: '6px',
+                                    cursor: canEdit ? 'pointer' : 'default',
                                     fontSize: '13px',
                                     padding: '6px 14px',
-                                    color: '#ef4444'
+                                    margin: 0
                                   }}
-                                  onClick={handleClearDripBuffer}
-                                  disabled={!canEdit}
                                 >
-                                  <Trash2 size={14} />
-                                  <span>Clear Buffer</span>
-                                </button>
-                              )}
+                                  <Upload size={14} />
+                                  <span>{discoveryConfig?.drip_buffer?.length > 0 ? 'Append More Leads' : 'Upload Prospect CSV'}</span>
+                                  <input
+                                    type="file"
+                                    accept=".csv,text/csv"
+                                    style={{ display: 'none' }}
+                                    disabled={!canEdit}
+                                    onChange={handleCsvUploadToDripBuffer}
+                                  />
+                                </label>
+
+                                {discoveryConfig?.drip_buffer?.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="crm-btn crm-btn-secondary"
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '6px',
+                                      fontSize: '13px',
+                                      padding: '6px 14px',
+                                      color: '#ef4444'
+                                    }}
+                                    onClick={handleClearDripBuffer}
+                                    disabled={!canEdit}
+                                  >
+                                    <Trash2 size={14} />
+                                    <span>Clear Buffer</span>
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           </div>
                         </div>
                       </div>
-                    </div>
 
-                    {/* 2. Deduplication Section */}
-                    <div className="pipeline-general-section">
-                      <div className="pipeline-general-header">
-                        <label className="pipeline-general-label">Deduplication</label>
-                        <p className="pipeline-general-desc">
-                          Prevent duplicate prospects across cold outreach and inbound CRM deals.
-                        </p>
-                      </div>
-
-                      <div className="pipeline-prop-list">
-                        {/* Exclude Pipeline Leads */}
-                        <div className="pipeline-prop-row">
-                          <div className="pipeline-prop-label-col">
-                            <div className="pipeline-prop-icon">
-                              <ShieldCheck size={20} />
-                            </div>
-                            <span className="pipeline-prop-name">Exclude Pipeline Leads</span>
-                          </div>
-                          <div className="pipeline-prop-value-col">
-                            <span style={{ fontSize: '15px', color: '#64748b' }}>
-                              Ignore candidates already discovered in this pipeline
-                            </span>
-                          </div>
-                          <div className="pipeline-prop-action-col">
-                            <label className="crm-switch">
-                              <input
-                                type="checkbox"
-                                checked={discoveryConfig?.dedupe?.check_cold_leads !== false}
-                                onChange={(e) => handleUpdateDedupe('check_cold_leads', e.target.checked)}
-                                disabled={!canEdit}
-                              />
-                              <span className="crm-slider"></span>
-                            </label>
-                          </div>
+                      {/* 2. Deduplication Section */}
+                      <div className="pipeline-general-section">
+                        <div className="pipeline-general-header">
+                          <label className="pipeline-general-label">Deduplication</label>
+                          <p className="pipeline-general-desc">
+                            Prevent duplicate prospects across cold outreach and inbound CRM deals.
+                          </p>
                         </div>
 
-                        {/* Exclude Inbound Deals */}
-                        <div className="pipeline-prop-row">
-                          <div className="pipeline-prop-label-col">
-                            <div className="pipeline-prop-icon">
-                              <Users size={20} />
+                        <div className="pipeline-prop-list">
+                          {/* Exclude Pipeline Leads */}
+                          <div className="pipeline-prop-row">
+                            <div className="pipeline-prop-label-col">
+                              <div className="pipeline-prop-icon">
+                                <ShieldCheck size={20} />
+                              </div>
+                              <span className="pipeline-prop-name">Exclude Pipeline Leads</span>
                             </div>
-                            <span className="pipeline-prop-name">Exclude Inbound Deals</span>
+                            <div className="pipeline-prop-value-col">
+                              <span style={{ fontSize: '15px', color: '#64748b' }}>
+                                Ignore candidates already discovered in this pipeline
+                              </span>
+                            </div>
+                            <div className="pipeline-prop-action-col">
+                              <label className="crm-switch">
+                                <input
+                                  type="checkbox"
+                                  checked={discoveryConfig?.dedupe?.check_cold_leads !== false}
+                                  onChange={(e) => handleUpdateDedupe('check_cold_leads', e.target.checked)}
+                                  disabled={!canEdit}
+                                />
+                                <span className="crm-slider"></span>
+                              </label>
+                            </div>
                           </div>
-                          <div className="pipeline-prop-value-col">
-                            <span style={{ fontSize: '15px', color: '#64748b' }}>
-                              Ignore active contacts or deals in inbound sales pipelines
-                            </span>
-                          </div>
-                          <div className="pipeline-prop-action-col">
-                            <label className="crm-switch">
-                              <input
-                                type="checkbox"
-                                checked={discoveryConfig?.dedupe?.check_sales_leads !== false}
-                                onChange={(e) => handleUpdateDedupe('check_sales_leads', e.target.checked)}
-                                disabled={!canEdit}
-                              />
-                              <span className="crm-slider"></span>
-                            </label>
-                          </div>
-                        </div>
 
-                        {/* Match Duplicates By */}
-                        <div className="pipeline-prop-row">
-                          <div className="pipeline-prop-label-col">
-                            <div className="pipeline-prop-icon">
-                              <Search size={20} />
+                          {/* Exclude Inbound Deals */}
+                          <div className="pipeline-prop-row">
+                            <div className="pipeline-prop-label-col">
+                              <div className="pipeline-prop-icon">
+                                <Users size={20} />
+                              </div>
+                              <span className="pipeline-prop-name">Exclude Inbound Deals</span>
                             </div>
-                            <span className="pipeline-prop-name">Match Duplicates By</span>
+                            <div className="pipeline-prop-value-col">
+                              <span style={{ fontSize: '15px', color: '#64748b' }}>
+                                Ignore active contacts or deals in inbound sales pipelines
+                              </span>
+                            </div>
+                            <div className="pipeline-prop-action-col">
+                              <label className="crm-switch">
+                                <input
+                                  type="checkbox"
+                                  checked={discoveryConfig?.dedupe?.check_sales_leads !== false}
+                                  onChange={(e) => handleUpdateDedupe('check_sales_leads', e.target.checked)}
+                                  disabled={!canEdit}
+                                />
+                                <span className="crm-slider"></span>
+                              </label>
+                            </div>
                           </div>
-                          <div className="pipeline-prop-value-col">
-                            <div className="pipeline-prop-pills-wrap">
-                              <button
-                                type="button"
-                                className={`pipeline-prop-pill-toggle ${discoveryConfig?.dedupe?.match_email !== false ? 'active' : ''}`}
-                                onClick={() => canEdit && handleUpdateDedupe('match_email', !(discoveryConfig?.dedupe?.match_email !== false))}
-                                disabled={!canEdit}
-                              >
-                                <span>Email</span>
-                              </button>
-                              <button
-                                type="button"
-                                className={`pipeline-prop-pill-toggle ${discoveryConfig?.dedupe?.match_phone !== false ? 'active' : ''}`}
-                                onClick={() => canEdit && handleUpdateDedupe('match_phone', !(discoveryConfig?.dedupe?.match_phone !== false))}
-                                disabled={!canEdit}
-                              >
-                                <span>Phone</span>
-                              </button>
-                              {discoveryConfig?.target_mode !== 'b2c' && (
+
+                          {/* Match Duplicates By */}
+                          <div className="pipeline-prop-row">
+                            <div className="pipeline-prop-label-col">
+                              <div className="pipeline-prop-icon">
+                                <Search size={20} />
+                              </div>
+                              <span className="pipeline-prop-name">Match Duplicates By</span>
+                            </div>
+                            <div className="pipeline-prop-value-col">
+                              <div className="pipeline-prop-pills-wrap">
                                 <button
                                   type="button"
-                                  className={`pipeline-prop-pill-toggle ${discoveryConfig?.dedupe?.match_domain !== false ? 'active' : ''}`}
-                                  onClick={() => canEdit && handleUpdateDedupe('match_domain', !(discoveryConfig?.dedupe?.match_domain !== false))}
+                                  className={`pipeline-prop-pill-toggle ${discoveryConfig?.dedupe?.match_email !== false ? 'active' : ''}`}
+                                  onClick={() => canEdit && handleUpdateDedupe('match_email', !(discoveryConfig?.dedupe?.match_email !== false))}
                                   disabled={!canEdit}
                                 >
-                                  <span>Domain</span>
+                                  <span>Email</span>
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                className={`pipeline-prop-pill-toggle ${discoveryConfig?.dedupe?.match_linkedin !== false ? 'active' : ''}`}
-                                onClick={() => canEdit && handleUpdateDedupe('match_linkedin', !(discoveryConfig?.dedupe?.match_linkedin !== false))}
-                                disabled={!canEdit}
-                              >
-                                <span>{discoveryConfig?.target_mode === 'b2c' ? 'Social Profile' : 'LinkedIn'}</span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* On Duplicate Action */}
-                        <div className="pipeline-prop-row">
-                          <div className="pipeline-prop-label-col">
-                            <div className="pipeline-prop-icon">
-                              <AlertCircle size={20} />
-                            </div>
-                            <span className="pipeline-prop-name">On Duplicate Action</span>
-                          </div>
-                          <div className="pipeline-prop-value-col">
-                            <div style={{ maxWidth: 260, width: '100%' }}>
-                              <CustomSelect
-                                value={discoveryConfig?.dedupe?.on_duplicate || 'skip'}
-                                onChange={(val) => handleUpdateDedupe('on_duplicate', val)}
-                                options={DUPLICATE_ACTION_OPTIONS}
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {/* 3. Stage Automations Section */}
-                <div className="pipeline-general-section">
-                  <div className="pipeline-general-header-between" style={{ marginBottom: 12 }}>
-                    <div>
-                      <label className="pipeline-general-label" style={{ marginBottom: 2 }}>
-                        Stage Automations
-                      </label>
-                      <p className="pipeline-general-desc" style={{ margin: 0 }}>
-                        Configure automated actions triggered when cards reach each stage.
-                      </p>
-                    </div>
-                    <span className="pipeline-dist-count-badge">
-                      {stageAutomations.filter(a => a.is_active || a.email_active || a.meta_capi_active).length} of {stages.length} stages active
-                    </span>
-                  </div>
-
-                  <div className="pipeline-dist-numbered-wrap" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {stages.map((st, idx) => {
-                    const auto = stageAutomations.find(a => a.stage_id === st.id) || {
-                      stage_id: st.id,
-                      is_active: false,
-                      template_name: '',
-                      email_active: false,
-                      email_template_id: '',
-                      meta_capi_active: false,
-                      meta_capi_event: 'QualifiedLead'
-                    };
-                    const isWaActive = !!auto.is_active;
-                    const isEmailActive = !!auto.email_active;
-                    const isMetaCapiActive = !!auto.meta_capi_active;
-                    const isAnyActive = isWaActive || isEmailActive || isMetaCapiActive;
-
-                    return (
-                      <div
-                        key={st.id}
-                        className={`pipeline-auto-card ${isAnyActive ? 'is-active' : ''}`}
-                      >
-                        {/* Header: Index, Stage name, active channel badges */}
-                        <div className="pipeline-auto-card-header">
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <span className="pipeline-number-index">{idx + 1}</span>
-                            <span className="pipeline-auto-stage-name">{st.label}</span>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            {isWaActive && (
-                              <span className="pipeline-auto-badge-pill" style={{ background: '#dcfce7', color: '#166534' }}>
-                                <MessageCircle size={11} /> WhatsApp
-                              </span>
-                            )}
-                            {isEmailActive && (
-                              <span className="pipeline-auto-badge-pill" style={{ background: '#e0f2fe', color: '#0369a1' }}>
-                                <Mail size={11} /> Email
-                              </span>
-                            )}
-                            {isMetaCapiActive && (
-                              <span className="pipeline-auto-badge-pill" style={{ background: '#eff6ff', color: '#1d4ed8' }}>
-                                <svg width="11" height="11" viewBox="0 0 24 24" fill="#1877F2">
-                                  <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-                                </svg>
-                                Meta CAPI: {auto.meta_capi_event || 'QualifiedLead'}
-                              </span>
-                            )}
-                            {!isAnyActive && (
-                              <span style={{ fontSize: '11.5px', color: '#94a3b8' }}>No automations</span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* WhatsApp Channel Row */}
-                        <div className="pipeline-auto-channel-row">
-                          <div className="pipeline-auto-channel-info">
-                            <div className="pipeline-auto-channel-icon" style={{ background: '#dcfce7' }}>
-                              <MessageCircle size={14} color="#166534" />
-                            </div>
-                            <span className="pipeline-auto-channel-name">WhatsApp</span>
-                          </div>
-
-                          <div className="pipeline-auto-channel-controls">
-                            {isWaActive ? (
-                              <div className="pipeline-auto-select-container">
-                                {waTemplates.length === 0 ? (
-                                  <span className="stage-auto-no-templates-pill" title="Connect WABA in Settings → Integrations">
-                                    No templates synced
-                                  </span>
-                                ) : (
-                                  <CustomSelect
-                                    value={auto.template_name || ''}
-                                    onChange={(val) => handleSelectStageTemplate(st.id, val)}
-                                    placeholder="Select WhatsApp template..."
-                                    options={waTemplates.map(t => ({
-                                      value: t.name,
-                                      label: t.name
-                                    }))}
-                                  />
+                                <button
+                                  type="button"
+                                  className={`pipeline-prop-pill-toggle ${discoveryConfig?.dedupe?.match_phone !== false ? 'active' : ''}`}
+                                  onClick={() => canEdit && handleUpdateDedupe('match_phone', !(discoveryConfig?.dedupe?.match_phone !== false))}
+                                  disabled={!canEdit}
+                                >
+                                  <span>Phone</span>
+                                </button>
+                                {discoveryConfig?.target_mode !== 'b2c' && (
+                                  <button
+                                    type="button"
+                                    className={`pipeline-prop-pill-toggle ${discoveryConfig?.dedupe?.match_domain !== false ? 'active' : ''}`}
+                                    onClick={() => canEdit && handleUpdateDedupe('match_domain', !(discoveryConfig?.dedupe?.match_domain !== false))}
+                                    disabled={!canEdit}
+                                  >
+                                    <span>Domain</span>
+                                  </button>
                                 )}
+                                <button
+                                  type="button"
+                                  className={`pipeline-prop-pill-toggle ${discoveryConfig?.dedupe?.match_linkedin !== false ? 'active' : ''}`}
+                                  onClick={() => canEdit && handleUpdateDedupe('match_linkedin', !(discoveryConfig?.dedupe?.match_linkedin !== false))}
+                                  disabled={!canEdit}
+                                >
+                                  <span>{discoveryConfig?.target_mode === 'b2c' ? 'Social Profile' : 'LinkedIn'}</span>
+                                </button>
                               </div>
-                            ) : (
-                              <span style={{ fontSize: '12.5px', color: '#94a3b8' }}>Disabled</span>
-                            )}
-
-                            <button
-                              type="button"
-                              className={`btn-auto-rectangular-toggle ${isWaActive ? 'active' : ''}`}
-                              onClick={() => handleToggleStageAutomation(st.id, !isWaActive)}
-                              disabled={!canEdit}
-                              data-tooltip={isWaActive ? 'WhatsApp Active (click to pause)' : 'WhatsApp Paused (click to activate)'}
-                              data-tooltip-pos="right-edge"
-                              aria-label={isWaActive ? `Pause WhatsApp for ${st.label}` : `Activate WhatsApp for ${st.label}`}
-                            >
-                              <Check size={18} strokeWidth={2.5} />
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Email Channel Row */}
-                        <div className="pipeline-auto-channel-row">
-                          <div className="pipeline-auto-channel-info">
-                            <div className="pipeline-auto-channel-icon" style={{ background: '#e0f2fe' }}>
-                              <Mail size={14} color="#0369a1" />
                             </div>
-                            <span className="pipeline-auto-channel-name">Email</span>
                           </div>
 
-                          <div className="pipeline-auto-channel-controls">
-                            {isEmailActive ? (
-                              <div className="pipeline-auto-select-container">
-                                {emailTemplates.length === 0 ? (
-                                  <span className="stage-auto-no-templates-pill" style={{ background: '#f0f9ff', borderColor: '#bae6fd', color: '#0369a1' }} title="Create templates in Settings → Integrations → Email">
-                                    No email templates
-                                  </span>
-                                ) : (
-                                  <CustomSelect
-                                    value={auto.email_template_id || ''}
-                                    onChange={(val) => handleSelectEmailTemplate(st.id, val)}
-                                    placeholder="Select email template..."
-                                    options={emailTemplates.map(t => ({
-                                      value: t.id,
-                                      label: t.name
-                                    }))}
-                                  />
-                                )}
+                          {/* On Duplicate Action */}
+                          <div className="pipeline-prop-row">
+                            <div className="pipeline-prop-label-col">
+                              <div className="pipeline-prop-icon">
+                                <AlertCircle size={20} />
                               </div>
-                            ) : (
-                              <span style={{ fontSize: '12.5px', color: '#94a3b8' }}>Disabled</span>
-                            )}
-
-                            <button
-                              type="button"
-                              className={`btn-auto-rectangular-toggle ${isEmailActive ? 'email-active' : ''}`}
-                              onClick={() => handleToggleEmailAutomation(st.id, !isEmailActive)}
-                              disabled={!canEdit}
-                              data-tooltip={isEmailActive ? 'Email Active (click to pause)' : 'Email Paused (click to activate)'}
-                              data-tooltip-pos="right-edge"
-                              aria-label={isEmailActive ? `Pause Email for ${st.label}` : `Activate Email for ${st.label}`}
-                            >
-                              <Check size={18} strokeWidth={2.5} />
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Meta Conversions API (CAPI) Channel Row */}
-                        <div className="pipeline-auto-channel-row">
-                          <div className="pipeline-auto-channel-info">
-                            <div className="pipeline-auto-channel-icon" style={{ background: '#eff6ff' }}>
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="#1877F2">
-                                <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-                              </svg>
+                              <span className="pipeline-prop-name">On Duplicate Action</span>
                             </div>
-                            <span className="pipeline-auto-channel-name">Meta Conversions API</span>
-                          </div>
-
-                          <div className="pipeline-auto-channel-controls">
-                            {isMetaCapiActive ? (
-                              <div className="pipeline-auto-select-container">
+                            <div className="pipeline-prop-value-col">
+                              <div style={{ maxWidth: 260, width: '100%' }}>
                                 <CustomSelect
-                                  value={auto.meta_capi_event || 'QualifiedLead'}
-                                  onChange={(val) => handleSelectMetaCapiEvent(st.id, val)}
-                                  placeholder="Select Meta event..."
-                                  options={META_CAPI_EVENTS.map(e => ({
-                                    value: e.id,
-                                    label: `${e.label} (${e.id})`
-                                  }))}
+                                  value={discoveryConfig?.dedupe?.on_duplicate || 'skip'}
+                                  onChange={(val) => handleUpdateDedupe('on_duplicate', val)}
+                                  options={DUPLICATE_ACTION_OPTIONS}
                                 />
                               </div>
-                            ) : (
-                              <span style={{ fontSize: '12.5px', color: '#94a3b8' }}>Disabled</span>
-                            )}
-
-                            <button
-                              type="button"
-                              className={`btn-auto-rectangular-toggle ${isMetaCapiActive ? 'meta-active' : ''}`}
-                              onClick={() => handleToggleMetaCapiAutomation(st.id, !isMetaCapiActive)}
-                              disabled={!canEdit}
-                              data-tooltip={isMetaCapiActive ? 'Meta CAPI Active (click to pause)' : 'Meta CAPI Paused (click to activate)'}
-                              data-tooltip-pos="right-edge"
-                              aria-label={isMetaCapiActive ? `Pause Meta CAPI for ${st.label}` : `Activate Meta CAPI for ${st.label}`}
-                            >
-                              <Check size={18} strokeWidth={2.5} />
-                            </button>
+                            </div>
                           </div>
                         </div>
                       </div>
-                    );
-                  })}
+                    </>
+                  )}
+
+                  {/* 3. Stage Automations Section */}
+                  <div className="pipeline-general-section">
+                    <div className="pipeline-general-header-between" style={{ marginBottom: 12 }}>
+                      <div>
+                        <label className="pipeline-general-label" style={{ marginBottom: 2 }}>
+                          Stage Automations
+                        </label>
+                        <p className="pipeline-general-desc" style={{ margin: 0 }}>
+                          Configure automated actions triggered when cards reach each stage.
+                        </p>
+                      </div>
+                      <span className="pipeline-dist-count-badge">
+                        {stageAutomations.filter(a => a.is_active || a.email_active || a.meta_capi_active).length} of {stages.length} stages active
+                      </span>
+                    </div>
+
+                    <div className="pipeline-dist-numbered-wrap" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {stages.map((st, idx) => {
+                        const auto = stageAutomations.find(a => a.stage_id === st.id) || {
+                          stage_id: st.id,
+                          is_active: false,
+                          template_name: '',
+                          email_active: false,
+                          email_template_id: '',
+                          meta_capi_active: false,
+                          meta_capi_event: 'QualifiedLead'
+                        };
+                        const isWaActive = !!auto.is_active;
+                        const isEmailActive = !!auto.email_active;
+                        const isMetaCapiActive = !!auto.meta_capi_active;
+                        const isAnyActive = isWaActive || isEmailActive || isMetaCapiActive;
+
+                        return (
+                          <div
+                            key={st.id}
+                            className={`pipeline-auto-card ${isAnyActive ? 'is-active' : ''}`}
+                          >
+                            {/* Header: Index, Stage name, active channel badges */}
+                            <div className="pipeline-auto-card-header">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <span className="pipeline-number-index">{idx + 1}</span>
+                                <span className="pipeline-auto-stage-name">{st.label}</span>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                {isWaActive && (
+                                  <span className="pipeline-auto-badge-pill" style={{ background: '#dcfce7', color: '#166534' }}>
+                                    <MessageCircle size={11} /> WhatsApp
+                                  </span>
+                                )}
+                                {isEmailActive && (
+                                  <span className="pipeline-auto-badge-pill" style={{ background: '#e0f2fe', color: '#0369a1' }}>
+                                    <Mail size={11} /> Email
+                                  </span>
+                                )}
+                                {isMetaCapiActive && (
+                                  <span className="pipeline-auto-badge-pill" style={{ background: '#eff6ff', color: '#1d4ed8' }}>
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="#1877F2">
+                                      <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
+                                    </svg>
+                                    Meta CAPI: {auto.meta_capi_event || 'QualifiedLead'}
+                                  </span>
+                                )}
+                                {!isAnyActive && (
+                                  <span style={{ fontSize: '11.5px', color: '#94a3b8' }}>No automations</span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* WhatsApp Channel Row */}
+                            <div className="pipeline-auto-channel-row">
+                              <div className="pipeline-auto-channel-info">
+                                <div className="pipeline-auto-channel-icon" style={{ background: '#dcfce7' }}>
+                                  <MessageCircle size={14} color="#166534" />
+                                </div>
+                                <span className="pipeline-auto-channel-name">WhatsApp</span>
+                              </div>
+
+                              <div className="pipeline-auto-channel-controls">
+                                {isWaActive ? (
+                                  <div className="pipeline-auto-select-container">
+                                    {waTemplates.length === 0 ? (
+                                      <span className="stage-auto-no-templates-pill" title="Connect WABA in Settings → Integrations">
+                                        No templates synced
+                                      </span>
+                                    ) : (
+                                      <CustomSelect
+                                        value={auto.template_name || ''}
+                                        onChange={(val) => handleSelectStageTemplate(st.id, val)}
+                                        placeholder="Select WhatsApp template..."
+                                        options={waTemplates.map(t => ({
+                                          value: t.name,
+                                          label: t.name
+                                        }))}
+                                      />
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span style={{ fontSize: '12.5px', color: '#94a3b8' }}>Disabled</span>
+                                )}
+
+                                <button
+                                  type="button"
+                                  className={`btn-auto-rectangular-toggle ${isWaActive ? 'active' : ''}`}
+                                  onClick={() => handleToggleStageAutomation(st.id, !isWaActive)}
+                                  disabled={!canEdit}
+                                  data-tooltip={isWaActive ? 'WhatsApp Active (click to pause)' : 'WhatsApp Paused (click to activate)'}
+                                  data-tooltip-pos="right-edge"
+                                  aria-label={isWaActive ? `Pause WhatsApp for ${st.label}` : `Activate WhatsApp for ${st.label}`}
+                                >
+                                  <Check size={18} strokeWidth={2.5} />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Email Channel Row */}
+                            <div className="pipeline-auto-channel-row">
+                              <div className="pipeline-auto-channel-info">
+                                <div className="pipeline-auto-channel-icon" style={{ background: '#e0f2fe' }}>
+                                  <Mail size={14} color="#0369a1" />
+                                </div>
+                                <span className="pipeline-auto-channel-name">Email</span>
+                              </div>
+
+                              <div className="pipeline-auto-channel-controls">
+                                {isEmailActive ? (
+                                  <div className="pipeline-auto-select-container">
+                                    {emailTemplates.length === 0 ? (
+                                      <span className="stage-auto-no-templates-pill" style={{ background: '#f0f9ff', borderColor: '#bae6fd', color: '#0369a1' }} title="Create templates in Settings → Integrations → Email">
+                                        No email templates
+                                      </span>
+                                    ) : (
+                                      <CustomSelect
+                                        value={auto.email_template_id || ''}
+                                        onChange={(val) => handleSelectEmailTemplate(st.id, val)}
+                                        placeholder="Select email template..."
+                                        options={emailTemplates.map(t => ({
+                                          value: t.id,
+                                          label: t.name
+                                        }))}
+                                      />
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span style={{ fontSize: '12.5px', color: '#94a3b8' }}>Disabled</span>
+                                )}
+
+                                <button
+                                  type="button"
+                                  className={`btn-auto-rectangular-toggle ${isEmailActive ? 'email-active' : ''}`}
+                                  onClick={() => handleToggleEmailAutomation(st.id, !isEmailActive)}
+                                  disabled={!canEdit}
+                                  data-tooltip={isEmailActive ? 'Email Active (click to pause)' : 'Email Paused (click to activate)'}
+                                  data-tooltip-pos="right-edge"
+                                  aria-label={isEmailActive ? `Pause Email for ${st.label}` : `Activate Email for ${st.label}`}
+                                >
+                                  <Check size={18} strokeWidth={2.5} />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Meta Conversions API (CAPI) Channel Row */}
+                            <div className="pipeline-auto-channel-row">
+                              <div className="pipeline-auto-channel-info">
+                                <div className="pipeline-auto-channel-icon" style={{ background: '#eff6ff' }}>
+                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="#1877F2">
+                                    <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
+                                  </svg>
+                                </div>
+                                <span className="pipeline-auto-channel-name">Meta Conversions API</span>
+                              </div>
+
+                              <div className="pipeline-auto-channel-controls">
+                                {isMetaCapiActive ? (
+                                  <div className="pipeline-auto-select-container">
+                                    <CustomSelect
+                                      value={auto.meta_capi_event || 'QualifiedLead'}
+                                      onChange={(val) => handleSelectMetaCapiEvent(st.id, val)}
+                                      placeholder="Select Meta event..."
+                                      options={META_CAPI_EVENTS.map(e => ({
+                                        value: e.id,
+                                        label: `${e.label} (${e.id})`
+                                      }))}
+                                    />
+                                  </div>
+                                ) : (
+                                  <span style={{ fontSize: '12.5px', color: '#94a3b8' }}>Disabled</span>
+                                )}
+
+                                <button
+                                  type="button"
+                                  className={`btn-auto-rectangular-toggle ${isMetaCapiActive ? 'meta-active' : ''}`}
+                                  onClick={() => handleToggleMetaCapiAutomation(st.id, !isMetaCapiActive)}
+                                  disabled={!canEdit}
+                                  data-tooltip={isMetaCapiActive ? 'Meta CAPI Active (click to pause)' : 'Meta CAPI Paused (click to activate)'}
+                                  data-tooltip-pos="right-edge"
+                                  aria-label={isMetaCapiActive ? `Pause Meta CAPI for ${st.label}` : `Activate Meta CAPI for ${st.label}`}
+                                >
+                                  <Check size={18} strokeWidth={2.5} />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
-          )}
           </div>
-        </div>
-      )}
+        )}
       </div>
 
 
@@ -4278,8 +4672,8 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                   {discoveryRunModal.stage === 'running'
                     ? (discoveryRunModal.dryRun ? 'Running Dry Run Preview...' : 'Discovering & Ingesting Leads...')
                     : discoveryRunModal.stage === 'error'
-                    ? 'Discovery Run Failed'
-                    : (discoveryRunModal.dryRun ? 'Discovery Preview (Dry Run)' : 'Discovery Execution Complete')}
+                      ? 'Discovery Run Failed'
+                      : (discoveryRunModal.dryRun ? 'Discovery Preview (Dry Run)' : 'Discovery Execution Complete')}
                 </h3>
               </div>
               {!isRunningDiscovery && (
