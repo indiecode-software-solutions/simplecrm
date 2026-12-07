@@ -15,7 +15,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 18px;
+  padding: 14px;
   margin-bottom: 0;
   border-bottom: 1px solid rgb(218, 220, 224);
   flex-wrap: wrap;
@@ -151,6 +151,48 @@
   color: #ffffff;
 }
 
+.lead-filter-submenu-wrap {
+  position: relative;
+}
+
+.lead-filter-submenu-wrap > .lead-filter-dropdown-item {
+  position: relative;
+  z-index: 105;
+}
+
+.lead-filter-submenu {
+  position: absolute;
+  top: -4px;
+  left: calc(100% + 4px);
+  min-width: 175px;
+  max-width: 230px;
+  max-height: 260px;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  box-shadow: 0 10px 20px -3px rgba(15, 23, 42, 0.12), 0 4px 6px -4px rgba(15, 23, 42, 0.05);
+  padding: 4px;
+  z-index: 106;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: filterDropdownFade 0.12s ease-out;
+}
+
+/* True Safe Triangle spanning from By User's left edge to the submenu's right-side edge */
+.lead-filter-submenu-wrap.is-open::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(100% + 8px);
+  height: var(--submenu-h, 190px);
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+  background: transparent;
+  z-index: 104;
+}
+
 .leads-actions-group {
   display: flex;
   align-items: center;
@@ -193,45 +235,111 @@
 }
 
 .lead-create-btn {
+  position: relative;
+  width: 36px;
   height: 36px;
-  padding: 0 14px;
+  padding: 0;
   background-color: #0f172a;
   color: #ffffff;
   border-radius: 6px;
   font-size: 13px;
   font-weight: 500;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   border: none;
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  flex-shrink: 0;
+  transition: background-color 0.2s ease, transform 0.15s ease;
 }
 
-.lead-create-btn:hover {
+.lead-create-btn svg {
+  flex-shrink: 0;
+}
+
+.lead-create-btn span {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background-color: #0f172a;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 60;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lead-create-btn:hover,
+.lead-create-btn:focus-visible {
   background-color: #1e293b;
 }
 
+.lead-create-btn:hover span,
+.lead-create-btn:focus-visible span {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 .lead-import-btn {
+  position: relative;
+  width: 36px;
   height: 36px;
-  padding: 0 13px;
+  padding: 0;
   background-color: #ffffff;
   color: #334155;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   font-size: 13px;
   font-weight: 500;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  flex-shrink: 0;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
-.lead-import-btn:hover {
+.lead-import-btn svg {
+  flex-shrink: 0;
+}
+
+.lead-import-btn span {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background-color: #0f172a;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 60;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+  opacity: 0;
+  transform: translateX(-50%) translateY(-4px);
+  transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lead-import-btn:hover,
+.lead-import-btn:focus-visible {
   background-color: #f8fafc;
   border-color: #94a3b8;
   color: #0f172a;
+}
+
+.lead-import-btn:hover span,
+.lead-import-btn:focus-visible span {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 
 /* Date Filter & Export in Leads Toolbar */
@@ -242,23 +350,53 @@
 }
 
 .lead-date-filter-btn {
+  position: relative;
+  width: 36px;
   height: 36px;
-  padding: 0 11px;
+  padding: 0;
   background-color: #ffffff;
   color: #334155;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   font-size: 13px;
   font-weight: 500;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
-  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
-.lead-date-filter-btn:hover {
+.lead-date-filter-btn svg:first-child {
+  flex-shrink: 0;
+}
+
+.lead-date-filter-btn svg:last-child {
+  display: none;
+}
+
+.lead-date-filter-btn span {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background-color: #0f172a;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 60;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+  opacity: 0;
+  transform: translateX(-50%) translateY(-4px);
+  transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lead-date-filter-btn:hover,
+.lead-date-filter-btn:focus-visible {
   background-color: #f8fafc;
   border-color: #94a3b8;
   color: #0f172a;
@@ -268,6 +406,12 @@
   background-color: #0f172a;
   color: #ffffff;
   border-color: #0f172a;
+}
+
+.lead-date-filter-btn:hover span,
+.lead-date-filter-btn:focus-visible span {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 
 .lead-date-clear-btn {
@@ -374,26 +518,58 @@
 }
 
 .lead-export-btn {
+  position: relative;
+  width: 36px;
   height: 36px;
-  padding: 0 13px;
+  padding: 0;
   background-color: #ffffff;
   color: #334155;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   font-size: 13px;
   font-weight: 500;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
-  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
-.lead-export-btn:hover {
+.lead-export-btn svg {
+  flex-shrink: 0;
+}
+
+.lead-export-btn span {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background-color: #0f172a;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 60;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+  opacity: 0;
+  transform: translateX(-50%) translateY(-4px);
+  transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lead-export-btn:hover,
+.lead-export-btn:focus-visible {
   background-color: #f8fafc;
   border-color: #94a3b8;
   color: #0f172a;
+}
+
+.lead-export-btn:hover span,
+.lead-export-btn:focus-visible span {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 
 /* Duplicate lead alert inside Create Modal */
@@ -820,7 +996,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   color: #334155;
   text-decoration: none;

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Sparkles } from 'lucide-react';
+import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Sparkles } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
 import { hasPermission, getLeadScope, getFollowUpScope, canDeleteFollowUp, isLeadAssignedToUser, isUserAssignedToPipeline } from '../lib/permissions';
@@ -154,6 +154,59 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const [filterType, setFilterType] = useState(canViewAllLeads ? 'all' : 'my'); // 'all' | 'my' | 'unassigned'
   const [searchQuery, setSearchQuery] = useState('');
   const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false);
+  const [selectedFilterUser, setSelectedFilterUser] = useState(null);
+  const [isByUserMenuOpen, setIsByUserMenuOpen] = useState(false);
+  const byUserCloseTimerRef = useRef(null);
+  const byUserSubmenuRef = useRef(null);
+  const filterMenuCursorRef = useRef({ x: 0, y: 0 });
+
+  const isPointInTriangle = (px, py, ax, ay, bx, by, cx, cy) => {
+    const sign = (x1, y1, x2, y2, x3, y3) =>
+      (x1 - x3) * (y2 - y3) - (x2 - x3) * (y1 - y3);
+    const d1 = sign(px, py, ax, ay, bx, by);
+    const d2 = sign(px, py, bx, by, cx, cy);
+    const d3 = sign(px, py, cx, cy, ax, ay);
+    const hasNeg = d1 < 0 || d2 < 0 || d3 < 0;
+    const hasPos = d1 > 0 || d2 > 0 || d3 > 0;
+    return !(hasNeg && hasPos);
+  };
+
+  const isInByUserSafeTriangle = (clientX, clientY) => {
+    const submenuEl = byUserSubmenuRef.current;
+    if (!submenuEl) return false;
+    const rect = submenuEl.getBoundingClientRect();
+    const { x: ax, y: ay } = filterMenuCursorRef.current;
+    // Triangle from cursor's previous position to top-left and bottom-left of submenu
+    return isPointInTriangle(
+      clientX,
+      clientY,
+      ax,
+      ay,
+      rect.left,
+      rect.top - 6,
+      rect.left,
+      rect.bottom + 6
+    );
+  };
+
+  const openByUserMenu = () => {
+    if (byUserCloseTimerRef.current) {
+      clearTimeout(byUserCloseTimerRef.current);
+      byUserCloseTimerRef.current = null;
+    }
+    setIsByUserMenuOpen(true);
+  };
+
+  const handleLeaveByUserMenu = (e) => {
+    if (byUserCloseTimerRef.current) clearTimeout(byUserCloseTimerRef.current);
+    if (e && isInByUserSafeTriangle(e.clientX, e.clientY)) {
+      byUserCloseTimerRef.current = setTimeout(() => {
+        setIsByUserMenuOpen(false);
+      }, 220);
+      return;
+    }
+    setIsByUserMenuOpen(false);
+  };
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const filterDropdownRef = useRef(null);
 
@@ -231,12 +284,16 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     ? [...baseFilterOptions, { value: 'followups', label: 'Follow-ups' }]
     : baseFilterOptions;
 
-  const activeFilterLabel = userFilterOptions.find((o) => o.value === filterType)?.label || (canViewAllLeads ? 'All Leads' : 'My Assigned Leads');
+  const activeFilterLabel =
+    filterType === 'by_user' && selectedFilterUser
+      ? `User: ${selectedFilterUser.name}`
+      : userFilterOptions.find((o) => o.value === filterType)?.label || (canViewAllLeads ? 'All Leads' : 'My Assigned Leads');
 
   useEffect(() => {
     const handleOutsideClick = (e) => {
       if (filterDropdownRef.current && !filterDropdownRef.current.contains(e.target)) {
         setIsFilterDropdownOpen(false);
+        setIsByUserMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
@@ -1617,6 +1674,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         // Multi-tab filter for users with 'all' scope or admin
         if (filterType === 'my') {
           if (!isLeadAssignedToUser(lead, currentUser)) return false;
+        } else if (filterType === 'by_user' && selectedFilterUser) {
+          if (!isLeadAssignedToUser(lead, selectedFilterUser)) return false;
         } else if (filterType === 'unassigned') {
           const rawAssigned = (lead.assigned_to || lead.assignedTo || '').toLowerCase().trim();
           const isUnassigned =
@@ -1676,7 +1735,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
       return true;
     });
-  }, [leads, activePipelineId, pipelineForms, pipelinesList, filterType, searchQuery, currentUser, canViewAllLeads, dateFilter, customStartDate, customEndDate, pipelineType]);
+  }, [leads, activePipelineId, pipelineForms, pipelinesList, filterType, selectedFilterUser, searchQuery, currentUser, canViewAllLeads, dateFilter, customStartDate, customEndDate, pipelineType]);
 
   const handleExportCSV = () => {
     setIsExportModalOpen(true);
@@ -2918,7 +2977,18 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
             </button>
 
             {isFilterDropdownOpen && (
-              <div className="lead-filter-dropdown-menu" role="listbox">
+              <div
+                className="lead-filter-dropdown-menu"
+                role="listbox"
+                onMouseMove={(e) => {
+                  const nextX = e.clientX;
+                  const nextY = e.clientY;
+                  if (isByUserMenuOpen && !isInByUserSafeTriangle(nextX, nextY)) {
+                    // Outside safe triangle when not over submenu wrap; keep updated
+                  }
+                  filterMenuCursorRef.current = { x: nextX, y: nextY };
+                }}
+              >
                 {userFilterOptions.map((opt) => (
                   <button
                     key={opt.value}
@@ -2926,8 +2996,15 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                     role="option"
                     aria-selected={filterType === opt.value}
                     className={`lead-filter-dropdown-item ${filterType === opt.value ? 'selected' : ''}`}
+                    onMouseEnter={(e) => {
+                      if (isByUserMenuOpen && !isInByUserSafeTriangle(e.clientX, e.clientY)) {
+                        setIsByUserMenuOpen(false);
+                      }
+                    }}
                     onClick={() => {
                       setFilterType(opt.value);
+                      setSelectedFilterUser(null);
+                      setIsByUserMenuOpen(false);
                       setIsFilterDropdownOpen(false);
                     }}
                   >
@@ -2935,6 +3012,62 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                     {filterType === opt.value && <Check size={14} strokeWidth={2} />}
                   </button>
                 ))}
+
+                {canViewAllLeads && teamMembers.length > 0 && (
+                  <div
+                    className={`lead-filter-submenu-wrap ${isByUserMenuOpen ? 'is-open' : ''}`}
+                    style={{ '--submenu-h': `${Math.min(260, teamMembers.length * 38 + 8)}px` }}
+                    onMouseEnter={openByUserMenu}
+                    onMouseLeave={handleLeaveByUserMenu}
+                  >
+                    <button
+                      type="button"
+                      className={`lead-filter-dropdown-item ${filterType === 'by_user' ? 'selected' : ''}`}
+                      onClick={() => setIsByUserMenuOpen((prev) => !prev)}
+                      aria-expanded={isByUserMenuOpen}
+                    >
+                      <span>By User</span>
+                      <ChevronRight size={14} strokeWidth={2} />
+                    </button>
+
+                    {isByUserMenuOpen && (
+                      <div
+                        ref={byUserSubmenuRef}
+                        className="lead-filter-submenu"
+                        role="listbox"
+                        aria-label="Filter leads by user"
+                        onMouseEnter={openByUserMenu}
+                      >
+                        {teamMembers.map((member) => {
+                          const isSelectedMember =
+                            filterType === 'by_user' &&
+                            (selectedFilterUser?.id === member.id ||
+                              selectedFilterUser?.name === member.name);
+                          return (
+                            <button
+                              key={member.id || member.name}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelectedMember}
+                              className={`lead-filter-dropdown-item ${isSelectedMember ? 'selected' : ''}`}
+                              onClick={() => {
+                                setFilterType('by_user');
+                                setSelectedFilterUser(member);
+                                setIsByUserMenuOpen(false);
+                                setIsFilterDropdownOpen(false);
+                              }}
+                            >
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {member.name}
+                              </span>
+                              {isSelectedMember && <Check size={14} strokeWidth={2} style={{ flexShrink: 0 }} />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2958,7 +3091,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               type="button"
               className={`lead-date-filter-btn ${dateFilter !== 'all' ? 'active' : ''}`}
               onClick={() => setIsDateDropdownOpen((prev) => !prev)}
-              title="Filter by Creation Date"
+              aria-label="Filter by Creation Date"
             >
               <Calendar size={14} strokeWidth={1.8} />
               <span>{getDateFilterLabel()}</span>
@@ -3045,7 +3178,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
             type="button"
             className="lead-export-btn"
             onClick={handleExportCSV}
-            title={`Export filtered ${entityPlural.toLowerCase()} to CSV`}
+            aria-label={`Export filtered ${entityPlural.toLowerCase()} to CSV`}
           >
             <Download size={14} strokeWidth={1.8} />
             <span>Export</span>
@@ -3056,7 +3189,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               type="button"
               className="lead-import-btn"
               onClick={() => onNavigate('Admin', 'import')}
-              title="Import leads in bulk from CSV"
+              aria-label="Import leads in bulk from CSV"
             >
               <UploadCloud size={14} strokeWidth={1.8} />
               <span>Import CSV</span>
@@ -3071,7 +3204,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 setFollowUpTargetLead(null);
                 setIsScheduleFollowUpOpen(true);
               }}
-              title="Schedule a new follow-up"
+              aria-label="Schedule a new follow-up"
             >
               <Plus size={15} strokeWidth={2} />
               <span>New Follow-up</span>

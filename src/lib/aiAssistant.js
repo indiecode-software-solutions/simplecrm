@@ -548,17 +548,35 @@ export function queryLocalCrmEngine(userQuery, { leads = [], deals = [], pipelin
       .map(([s, c]) => `• **${s.charAt(0).toUpperCase() + s.slice(1)}**: ${c}`)
       .join('\n');
 
-    // Did user ask about contacted / worked on / activity in past 2 days / past week?
-    if (
-      q.includes('contacted') ||
-      q.includes('worked on') ||
-      q.includes('past 2 days') ||
-      q.includes('activity') ||
-      q.includes('worked') ||
-      q.includes('he') ||
-      q.includes('his') ||
-      q.includes('him')
-    ) {
+    const wantsActivity =
+      /\b(contacted|worked on|past 2 days|activity|worked|doing|performing|performance|status|progress|update|updates|summary|report|he|his|him|she|her|they|their)\b/i.test(q) ||
+      /\b(how is|how's|hows)\b/i.test(q);
+
+    const wantsLeadCounts = /\b(new|how many|leads|count|total)\b/i.test(q) && !wantsActivity;
+
+    // Inherit previous turn's intent when user sends a short follow-up like "and nainish?" or "what about sajid?"
+    let inheritedActivity = false;
+    let inheritedLeadCounts = false;
+    if (!wantsActivity && !wantsLeadCounts && Array.isArray(chatHistory) && chatHistory.length > 0) {
+      for (let i = chatHistory.length - 1; i >= 0; i--) {
+        const prev = (chatHistory[i]?.text || '').toLowerCase();
+        if (!prev) continue;
+        if (
+          prev.includes('rep activity:') ||
+          /\b(contacted|worked on|past 2 days|activity|doing|performing|performance)\b/i.test(prev)
+        ) {
+          inheritedActivity = true;
+          break;
+        }
+        if (prev.includes('leads for ') || /\b(how many|new leads)\b/i.test(prev)) {
+          inheritedLeadCounts = true;
+          break;
+        }
+      }
+    }
+
+    // Show Rep Activity if explicitly asked, inherited from previous turn, or as default when a rep is named
+    if (wantsActivity || inheritedActivity || (!wantsLeadCounts && !inheritedLeadCounts)) {
       const workedSummary = context.repWorkedOnSummary || '';
       const repSpecificWork = workedSummary
         .split('\n')
@@ -584,7 +602,7 @@ export function queryLocalCrmEngine(userQuery, { leads = [], deals = [], pipelin
     }
 
     // Did user ask how many new leads or total leads this rep has?
-    if (q.includes('new') || q.includes('how many') || q.includes('leads')) {
+    if (wantsLeadCounts || inheritedLeadCounts) {
       const newCount = repData.stages['new'] || repData.stages['new leads'] || 0;
       return {
         text: `### 👤 Leads for ${matchedRep}\n\n` +
