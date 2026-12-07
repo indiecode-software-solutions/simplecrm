@@ -2393,15 +2393,6 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         onDragStart={isFollowUpCol || isMobileScreen ? undefined : (e) => handleDragStart(e, lead)}
         onDragEnd={isFollowUpCol || isMobileScreen ? undefined : handleDragEnd}
         onClick={(e) => handleLeadClick(lead, e)}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setContextMenu({
-            x: e.clientX,
-            y: e.clientY,
-            lead
-          });
-        }}
         style={{ cursor: 'pointer', ...(isOpen ? { zIndex: 100 } : {}) }}
       >
         <div
@@ -2508,7 +2499,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
           {cardFields.some((f) => f.key === 'phone') && (
             lead.phone ? (
               <div className="lead-card-contact-row">
-                <Phone size={13} strokeWidth={2} className="lead-contact-icon" />
+                <span className="lead-card-field-label">Phone :</span>
                 <span>{formatPhoneNumber(lead.phone)}</span>
                 {lead.custom_fields?.phone_type && lead.custom_fields.phone_type !== 'standard' && (
                   <span
@@ -2521,7 +2512,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               </div>
             ) : (
               <div className="lead-card-contact-row" style={{ opacity: 0.55 }}>
-                <Phone size={13} strokeWidth={2} className="lead-contact-icon" />
+                <span className="lead-card-field-label">Phone :</span>
                 <span style={{ fontStyle: 'italic', fontSize: '12px' }}>Unlisted phone</span>
               </div>
             )
@@ -2529,7 +2520,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
           {!isFollowUpCol && cardFields.some((f) => f.key === 'email') && (
             lead.email ? (
               <div className="lead-card-contact-row">
-                <Mail size={13} strokeWidth={2} className="lead-contact-icon" />
+                <span className="lead-card-field-label">Email :</span>
                 <span className="lead-card-email-text">{lead.email}</span>
                 {lead.custom_fields?.mail_provider && lead.custom_fields.mail_provider !== 'None' && (
                   <span
@@ -2545,7 +2536,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
           )}
           {cardFields.some((f) => f.key === 'city') && (lead.city || getLeadFieldValue(lead, { key: 'city', mapped_question: 'city' })) && (
             <div className="lead-card-contact-row">
-              <MapPin size={13} strokeWidth={2} className="lead-contact-icon" />
+              <span className="lead-card-field-label">City :</span>
               <span>{lead.city || getLeadFieldValue(lead, { key: 'city', mapped_question: 'city' })}</span>
             </div>
           )}
@@ -2558,10 +2549,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               if (!val) return null;
               return (
                 <div key={f.key} className="lead-card-contact-row">
-                  <span className="lead-card-custom-badge">
-                    <span className="lead-card-badge-lbl">{f.label}:</span>
-                    <span className="lead-card-badge-val">{String(val)}</span>
-                  </span>
+                  <span className="lead-card-field-label">{f.label} :</span>
+                  <span>{String(val)}</span>
                 </div>
               );
             })}
@@ -4085,7 +4074,17 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                     'mail_provider',    // Shown in email badge
                     'phone_type',       // Shown in phone badge
                     'is_valid_email',   // Internal flag
-                    'source_domain'     // Internal flag
+                    'source_domain',    // Internal flag
+                    'form_key',         // Pixel internal metadata
+                    'tracking_id',      // Pixel internal metadata
+                    'pixel_id',         // Pixel internal metadata
+                    'form_name',        // Already shown in Lead Source
+                    'site_domain',      // Internal domain metadata
+                    'page_url',         // Internal page metadata
+                    'submission_count', // Internal submission counter
+                    'last_submitted_at',// Internal timestamp
+                    'submissions_history', // Internal history array/object
+                    'reassigned_meta'   // Internal reassignment banner metadata
                   ]);
 
                   const cf = selectedLead.custom_fields || {};
@@ -4093,6 +4092,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
                   for (const [k, v] of Object.entries(cf)) {
                     if (v === null || v === undefined || v === '') continue;
+                    if (typeof v === 'object' && !Array.isArray(v)) continue;
                     if (definedKeys.has(k)) continue;
                     if (SYSTEM_SUPPRESSED_KEYS.has(k)) continue;
 
@@ -4363,8 +4363,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       )}
 
       {/* Custom Delete Confirmation Modal */}
-      {leadToDelete && (
-        <div className="lead-modal-backdrop" style={{ zIndex: 350 }} onClick={() => setLeadToDelete(null)}>
+      {leadToDelete && createPortal(
+        <div className="lead-modal-backdrop" style={{ zIndex: 10050 }} onClick={() => setLeadToDelete(null)}>
           <div
             className="lead-delete-confirm-modal"
             onClick={(e) => e.stopPropagation()}
@@ -4404,7 +4404,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Custom Delete Follow-up Confirmation Modal */}
@@ -4637,64 +4638,6 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
             </div>
           </div>
         </div>
-      )}
-
-      {/* Right-Click Context Menu for Lead Cards */}
-      {contextMenu && createPortal(
-        <div
-          className="lead-card-context-menu"
-          style={{
-            position: 'fixed',
-            top: `${Math.max(10, Math.min(contextMenu.y, window.innerHeight - 130))}px`,
-            left: `${Math.max(10, Math.min(contextMenu.x, window.innerWidth - 270))}px`,
-            zIndex: 999999
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="lead-context-menu-header">
-            <span className="lead-context-menu-title">{contextMenu.lead.name}</span>
-            {contextMenu.lead.phone && (
-              <span className="lead-context-menu-sub">{formatPhoneNumber(contextMenu.lead.phone)}</span>
-            )}
-          </div>
-          <div className="lead-context-menu-divider" />
-          <button
-            type="button"
-            className="lead-context-menu-item"
-            onClick={() => {
-              const targetLead = contextMenu.lead;
-              setContextMenu(null);
-              handleScheduleWithLaterOn(targetLead, 'whatsapp');
-            }}
-          >
-            <div className="lead-context-menu-icon-wrap whatsapp">
-              <MessageSquare size={14} strokeWidth={2.2} />
-            </div>
-            <div className="lead-context-menu-text">
-              <span className="lead-context-menu-label">Schedule WhatsApp</span>
-              <span className="lead-context-menu-hint">via LaterOn Automation</span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            className="lead-context-menu-item"
-            onClick={() => {
-              const targetLead = contextMenu.lead;
-              setContextMenu(null);
-              handleScheduleWithLaterOn(targetLead, 'email');
-            }}
-          >
-            <div className="lead-context-menu-icon-wrap email">
-              <Mail size={14} strokeWidth={2.2} />
-            </div>
-            <div className="lead-context-menu-text">
-              <span className="lead-context-menu-label">Schedule Email</span>
-              <span className="lead-context-menu-hint">via LaterOn Automation</span>
-            </div>
-          </button>
-        </div>,
-        document.body
       )}
 
       {/* Custom Excel / CSV Report Builder Modal */}

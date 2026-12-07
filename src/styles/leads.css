@@ -464,11 +464,11 @@
   border: none; /* Container provides outer borders */
   border-radius: 0;
   box-shadow: none;
-  overflow-x: auto;
+  overflow-x: scroll;
   overflow-y: hidden;
   box-sizing: border-box;
   scrollbar-width: thin;
-  scrollbar-color: #cbd5e1 transparent;
+  scrollbar-color: #3b82f6 #f1f5f9;
   user-select: none;
   -webkit-user-select: none;
   outline: none;
@@ -479,20 +479,22 @@
 }
 
 .leads-board::-webkit-scrollbar {
-  height: 6px;
+  height: 8px;
 }
 
 .leads-board::-webkit-scrollbar-track {
-  background: transparent;
+  background: #f1f5f9;
+  border-top: 1px solid #e2e8f0;
+  border-radius: 0;
 }
 
 .leads-board::-webkit-scrollbar-thumb {
-  background-color: #cbd5e1;
-  border-radius: 4px;
+  background-color: #3b82f6;
+  border-radius: 0;
 }
 
 .leads-board::-webkit-scrollbar-thumb:hover {
-  background-color: #94a3b8;
+  background-color: #2563eb;
 }
 
 /* Columns - Shared 1px Vertical Separators */
@@ -590,26 +592,28 @@
   display: flex;
   flex-direction: column;
   flex: 1;
-  overflow-y: auto;
+  overflow-y: scroll;
   scrollbar-width: thin;
-  scrollbar-color: #cbd5e1 transparent;
+  scrollbar-color: #3b82f6 #f1f5f9;
 }
 
 .leads-column-cards::-webkit-scrollbar {
-  width: 6px;
+  width: 7px;
 }
 
 .leads-column-cards::-webkit-scrollbar-track {
-  background: transparent;
+  background: #f1f5f9;
+  border-left: 1px solid #e2e8f0;
+  border-radius: 0;
 }
 
 .leads-column-cards::-webkit-scrollbar-thumb {
-  background-color: #cbd5e1;
-  border-radius: 4px;
+  background-color: #3b82f6;
+  border-radius: 0;
 }
 
 .leads-column-cards::-webkit-scrollbar-thumb:hover {
-  background-color: #94a3b8;
+  background-color: #2563eb;
 }
 
 /* Lead Card - Shared 1px Horizontal Separator between items */

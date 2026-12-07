@@ -120,9 +120,7 @@ export default function DashboardView({
   const canManageBilling = canUserManageBilling(user, activeCompanyMeta);
   const canViewAdBudget = user.role === 'admin' || hasPermission(user, 'admin', 'view_ad_budget') || canManageMeta;
   const hasAdminAccess = user.role === 'admin' || canManageUsers || canManageRouting || canManageMeta || canViewPipelines;
-  const toolsList = [
-    { name: 'LaterOn', label: 'LaterOn', icon: CalendarClock }
-  ];
+  const toolsList = [];
 
   const showMobileThreeDots = true; // LaterOn + AI Assistant (+ Admin if permitted)
 
@@ -233,7 +231,7 @@ export default function DashboardView({
     if (requested === 'Admin' && !hasAdminAccess) return canViewLeads ? 'Leads' : 'Dashboard';
     if (requested === 'Dashboard' && !canViewDashboard) return canViewLeads ? 'Leads' : 'Admin';
     if (requested === 'Analytics' && !canViewAnalytics) return canViewLeads ? 'Leads' : 'Admin';
-    if (requested === 'Operations') return canViewDashboard ? 'Dashboard' : canViewLeads ? 'Leads' : 'Admin';
+    if (requested === 'Operations' || requested === 'LaterOn') return canViewDashboard ? 'Dashboard' : canViewLeads ? 'Leads' : 'Admin';
     return requested || (canViewDashboard ? 'Dashboard' : canViewLeads ? 'Leads' : 'Admin');
   })();
 
@@ -1399,29 +1397,31 @@ export default function DashboardView({
 
           <div className="sidebar-bottom-group">
             {/* Tools / Ecosystem Section */}
-            <div className="nav-section" style={{ marginBottom: 8 }}>
-              <div className="nav-section-title">Tools</div>
-              <ul className="nav-list">
-                {toolsList.map((tool) => {
-                  const ToolIcon = tool.icon;
-                  return (
-                    <li key={tool.name}>
-                      <button
-                        type="button"
-                        className={`nav-item-btn ${activeTab === tool.name ? 'active' : ''}`}
-                        onClick={() => navigateTo(tool.name)}
-                        disabled={isConversionMode}
-                        style={isConversionMode ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
-                        title={isConversionMode ? 'Activate your workspace plan to unlock' : tool.name}
-                      >
-                        <ToolIcon size={20} strokeWidth={1.75} />
-                        <span>{tool.label}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
+            {toolsList.length > 0 && (
+              <div className="nav-section" style={{ marginBottom: 8 }}>
+                <div className="nav-section-title">Tools</div>
+                <ul className="nav-list">
+                  {toolsList.map((tool) => {
+                    const ToolIcon = tool.icon;
+                    return (
+                      <li key={tool.name}>
+                        <button
+                          type="button"
+                          className={`nav-item-btn ${activeTab === tool.name ? 'active' : ''}`}
+                          onClick={() => navigateTo(tool.name)}
+                          disabled={isConversionMode}
+                          style={isConversionMode ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                          title={isConversionMode ? 'Activate your workspace plan to unlock' : tool.name}
+                        >
+                          <ToolIcon size={20} strokeWidth={1.75} />
+                          <span>{tool.label}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
 
             {hasAdminAccess && (
               <div className="sidebar-bottom-item">

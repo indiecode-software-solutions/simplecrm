@@ -196,7 +196,7 @@ const INTEGRATION_CHANNELS = [
   {
     id: 'website',
     label: 'Website Forms',
-    icon: <Globe size={20} strokeWidth={1.75} style={{ flexShrink: 0 }} />
+    icon: <FileText size={20} strokeWidth={1.75} style={{ flexShrink: 0 }} />
   },
   {
     id: 'pixel',
@@ -1775,7 +1775,7 @@ export default function MetaIntegrationView({ currentUser }) {
       id: 'website',
       name: 'Website Forms',
       sub: isWebsiteActive ? `${websiteFormsCount} active ${websiteFormsCount === 1 ? 'form' : 'forms'}` : 'Universal embed script',
-      icon: <Globe size={18} style={{ color: '#6366f1' }} />,
+      icon: <FileText size={18} style={{ color: '#6366f1' }} />,
       iconBg: '#eef2ff',
       iconBorder: '#c7d2fe',
       isConnected: isWebsiteActive,

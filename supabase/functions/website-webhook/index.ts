@@ -57,31 +57,114 @@ Deno.serve(async (req) => {
         formId = String(payload.form_id);
       }
 
-      if (!formId) {
-        return jsonResponse({ error: "Missing required 'form_id' parameter." }, 400);
+      const trackingId = String(
+        payload.tracking_id || payload.pixel_id || url.searchParams.get("pid") || ""
+      ).trim();
+      const formKey = String(payload.form_key || "").trim();
+
+      if (!formId && !(trackingId && formKey)) {
+        return jsonResponse({ error: "Missing required 'form_id' or pixel 'tracking_id' + 'form_key'." }, 400);
       }
 
       const { adminClient } = createServiceClients();
 
-      // Lookup connected form config and derive tenant company_id authoritatively
-      const { data: connectedForm, error: formError } = await adminClient
-        .from("connected_forms")
-        .select("*")
-        .eq("form_id", String(formId))
-        .maybeSingle();
+      let connectedForm: Record<string, any> | null = null;
 
-      if (formError || !connectedForm) {
-        console.warn(`[Website Webhook] Form not found for form_id: ${formId}`);
+      if (formId) {
+        const { data, error: formError } = await adminClient
+          .from("connected_forms")
+          .select("*")
+          .eq("form_id", String(formId))
+          .maybeSingle();
+        if (!formError && data) connectedForm = data;
+      }
+
+      // Pixel-based lookup / auto-registration using tracking_id + form_key
+      if (!connectedForm && trackingId && formKey) {
+        let resolvedCompanyId: string | null = null;
+        const { data: compByPixel } = await adminClient
+          .from("companies")
+          .select("id")
+          .eq("pixel_id", trackingId)
+          .maybeSingle();
+
+        if (compByPixel?.id) {
+          resolvedCompanyId = compByPixel.id;
+        } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trackingId)) {
+          resolvedCompanyId = trackingId;
+        } else if (trackingId.startsWith("px_")) {
+          const cleaned = trackingId.replace(/^px_/, "");
+          if (/^[0-9a-f]{32}$/i.test(cleaned)) {
+            resolvedCompanyId = `${cleaned.slice(0, 8)}-${cleaned.slice(8, 12)}-${cleaned.slice(12, 16)}-${cleaned.slice(16, 20)}-${cleaned.slice(20)}`;
+          } else if (/^[0-9a-f]{12,31}$/i.test(cleaned)) {
+            const { data: allComps } = await adminClient.from("companies").select("id");
+            const matched = (allComps || []).find((c: any) =>
+              String(c.id || "").replace(/-/g, "").toLowerCase().startsWith(cleaned.toLowerCase())
+            );
+            if (matched?.id) resolvedCompanyId = matched.id;
+          }
+        }
+
+        if (resolvedCompanyId) {
+          const domainPrefix = String(payload.site_domain || "").trim();
+          const scopedKey = domainPrefix && !formKey.startsWith(domainPrefix) ? `${domainPrefix}:${formKey}` : formKey;
+          const { data: existingPixelForm } = await adminClient
+            .from("connected_forms")
+            .select("*")
+            .eq("company_id", resolvedCompanyId)
+            .in("form_id", [scopedKey, formKey])
+            .maybeSingle();
+
+          if (existingPixelForm) {
+            connectedForm = existingPixelForm;
+          } else {
+            // Auto-register newly submitted form into workspace's primary pipeline
+            const { data: firstPipeline } = await adminClient
+              .from("pipelines")
+              .select("id")
+              .eq("company_id", resolvedCompanyId)
+              .order("created_at", { ascending: true })
+              .limit(1)
+              .maybeSingle();
+
+            const nowIso = new Date().toISOString();
+            const { data: createdForm } = await adminClient
+              .from("connected_forms")
+              .insert([{
+                company_id: resolvedCompanyId,
+                form_id: scopedKey,
+                form_name: String(payload.form_name || formKey).slice(0, 120),
+                source: "website",
+                pipeline_id: firstPipeline?.id || null,
+                entry_stage_id: "new",
+                allocation_mode: "inherit_global",
+                is_active: true,
+                created_at: nowIso,
+                updated_at: nowIso,
+              }])
+              .select("*")
+              .maybeSingle();
+
+            if (createdForm) {
+              connectedForm = createdForm;
+              formId = createdForm.form_id;
+            }
+          }
+        }
+      }
+
+      if (!connectedForm) {
+        console.warn(`[Website Webhook] Form not found for form_id: ${formId || formKey}`);
         return jsonResponse(
-          { error: `Website form '${formId}' is not registered in simplecrm.` },
+          { error: `Website form '${formId || formKey}' is not registered in simplecrm.` },
           404
         );
       }
 
       if (connectedForm.is_active === false) {
         return jsonResponse(
-          { error: `Website form '${formId}' is currently disabled.` },
-          403
+          { success: true, skipped: true, reason: `Website form '${connectedForm.form_name}' is paused.` },
+          200
         );
       }
 
@@ -273,22 +356,16 @@ Deno.serve(async (req) => {
         payload.address ||
         "";
 
-      const leadNotes =
-        payload.notes ||
-        payload.message ||
-        payload.comment ||
-        payload.comments ||
-        payload.inquiry ||
-        payload.requirement ||
-        "";
+      const leadNotes = payload.notes || "";
 
       const standardKeys = new Set([
         "name", "full_name", "fullname", "first_name", "firstname", "last_name", "lastname",
         "phone", "tel", "mobile", "contact", "phone_number", "phonenumber",
         "email", "mail", "email_address", "emailaddress",
         "city", "location", "state", "address",
-        "notes", "message", "comment", "comments", "inquiry", "requirement",
-        "form_id", "formid", "pipeline_id", "site_domain", "ping", "action",
+        "notes",
+        "form_id", "formid", "form_key", "form_name", "tracking_id", "pixel_id",
+        "pipeline_id", "site_domain", "page_url", "ping", "action",
       ]);
 
       const customFields: Record<string, any> = {};
@@ -298,7 +375,9 @@ Deno.serve(async (req) => {
           customFields[normalizedKey] = v;
         }
       }
-      customFields.source = "website";
+      customFields.source = payload.utm_source
+        ? String(payload.utm_source).trim()
+        : (siteDomain || "Website");
       if (siteDomain) {
         customFields.site_domain = siteDomain;
       }

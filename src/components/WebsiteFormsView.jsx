@@ -1,52 +1,52 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Globe,
-  Plus,
+  FileText,
   Trash2,
   Copy,
   Check,
-  X,
-  Code,
   RefreshCw,
-  HelpCircle,
-  ChevronDown,
-  ChevronUp,
-  Server,
-  Zap,
-  Send,
-  Terminal,
+  Code,
+  Search,
+  X,
   ShieldCheck,
   AlertCircle,
-  GitBranch,
-  Layers,
-  Sparkles
+  Pencil
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId } from '../lib/tenant';
 import Skeleton from './common/Skeleton';
 import '../styles/meta.css';
+import '../styles/admin.css';
 import '../styles/pipeline.css';
 
-export default function WebsiteFormsView({ currentUser }) {
+export default function WebsiteFormsView() {
   const [forms, setForms] = useState([]);
   const [pipelines, setPipelines] = useState([]);
+  const [pixelId, setPixelId] = useState('');
+  const [lastPixelEvent, setLastPixelEvent] = useState(null);
+  const [detectedFieldsMap, setDetectedFieldsMap] = useState({});
   const [isLoading, setIsLoading] = useState(true);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isGuideOpen, setIsGuideOpen] = useState(false);
-  const [newFormName, setNewFormName] = useState('');
-  const [newFormPipelineId, setNewFormPipelineId] = useState('');
-  const [isCreating, setIsCreating] = useState(false);
-  const [selectedScriptForm, setSelectedScriptForm] = useState(null);
-  const [scriptTab, setScriptTab] = useState('passive'); // 'passive' | 'server' | 'abandonment' | 'curl'
-  const [scriptCopied, setScriptCopied] = useState(false);
-  const [formIdCopied, setFormIdCopied] = useState(false);
-  const [isTestingLead, setIsTestingLead] = useState(false);
-  const [testResult, setTestResult] = useState(null);
+
+  const [pixelCopied, setPixelCopied] = useState(false);
+  const [isPixelModalOpen, setIsPixelModalOpen] = useState(false);
+  const [isDetectModalOpen, setIsDetectModalOpen] = useState(false);
+
+  const [scanUrl, setScanUrl] = useState('');
+  const [isDetecting, setIsDetecting] = useState(false);
+  const [detectFeedback, setDetectFeedback] = useState(null);
+  const [editingFormId, setEditingFormId] = useState(null);
+  const [editingFormName, setEditingFormName] = useState('');
+
+  // Optional Manual / Advanced fallback inside Pixel modal
+  const [showManual, setShowManual] = useState(false);
+  const [manualName, setManualName] = useState('');
+  const [manualPipelineId, setManualPipelineId] = useState('');
+  const [isCreatingManual, setIsCreatingManual] = useState(false);
 
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
 
-  // Fetch website forms and pipelines
   const fetchData = async () => {
     const companyId = getActiveCompanyId();
     if (!companyId) {
@@ -55,7 +55,8 @@ export default function WebsiteFormsView({ currentUser }) {
     }
     setIsLoading(true);
     try {
-      const [formsRes, pipesRes] = await Promise.all([
+      const [compRes, formsRes, pipesRes, pixelRes, detectedEventsRes] = await Promise.all([
+        supabase.from('companies').select('id, pixel_id').eq('id', companyId).maybeSingle(),
         supabase
           .from('connected_forms')
           .select('*')
@@ -65,15 +66,50 @@ export default function WebsiteFormsView({ currentUser }) {
         supabase
           .from('pipelines')
           .select('id, name')
+          .eq('company_id', companyId),
+        supabase
+          .from('website_pixel_events')
+          .select('id, created_at, site_domain, event_name')
           .eq('company_id', companyId)
+          .order('created_at', { ascending: false })
+          .limit(1),
+        supabase
+          .from('website_pixel_events')
+          .select('metadata, page_url, site_domain, created_at')
+          .eq('company_id', companyId)
+          .eq('event_name', 'FormDetected')
+          .order('created_at', { ascending: false })
+          .limit(50)
       ]);
+
+      const resolvedPid =
+        compRes.data?.pixel_id || `px_${companyId.replace(/-/g, '').slice(0, 16)}`;
+      setPixelId(resolvedPid);
 
       if (formsRes.data) setForms(formsRes.data);
       if (pipesRes.data) {
         setPipelines(pipesRes.data);
-        if (pipesRes.data.length > 0 && !newFormPipelineId) {
-          setNewFormPipelineId(pipesRes.data[0].id);
+        if (pipesRes.data.length > 0 && !manualPipelineId) {
+          setManualPipelineId(pipesRes.data[0].id);
         }
+      }
+      if (pixelRes.data && pixelRes.data.length > 0) {
+        setLastPixelEvent(pixelRes.data[0]);
+      }
+
+      if (Array.isArray(detectedEventsRes.data)) {
+        const fieldMap = {};
+        for (const ev of detectedEventsRes.data) {
+          const fk = ev.metadata?.form_key;
+          if (fk && !fieldMap[fk]) {
+            fieldMap[fk] = {
+              fields: Array.isArray(ev.metadata?.fields) ? ev.metadata.fields : [],
+              page_url: ev.page_url || '',
+              site_domain: ev.site_domain || ''
+            };
+          }
+        }
+        setDetectedFieldsMap((prev) => ({ ...fieldMap, ...prev }));
       }
     } catch (err) {
       console.warn('Error loading website forms:', err);
@@ -86,529 +122,631 @@ export default function WebsiteFormsView({ currentUser }) {
     fetchData();
   }, []);
 
-  const handleCreateForm = async (e) => {
-    e.preventDefault();
-    const name = newFormName.trim();
-    if (!name || isCreating) return;
+  const oneLinePixelSnippet = useMemo(() => {
+    if (!supabaseUrl || !pixelId) return '';
+    return `<script src="${supabaseUrl}/functions/v1/website-pixel?script=1&pid=${pixelId}" async></script>`;
+  }, [supabaseUrl, pixelId]);
 
-    setIsCreating(true);
+  const handleCopyPixel = () => {
+    if (!oneLinePixelSnippet) return;
+    navigator.clipboard.writeText(oneLinePixelSnippet);
+    setPixelCopied(true);
+    setTimeout(() => setPixelCopied(false), 2000);
+  };
+
+  const handleDetectForms = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    const companyId = getActiveCompanyId();
+    if (!companyId || isDetecting) return;
+
+    setIsDetecting(true);
+    setDetectFeedback(null);
+
     try {
-      const companyId = getActiveCompanyId();
-      if (!companyId) {
-        throw new Error('No active workspace selected.');
-      }
-      const uniqueId = `wf_${Math.random().toString(36).substring(2, 9)}_${Date.now().toString(36)}`;
-      const targetPipelineId = newFormPipelineId || (pipelines[0]?.id || null);
+      const discovered = [];
+      let pixelVerified = Boolean(lastPixelEvent);
+      let scannedDomain = '';
 
-      const payload = {
-        company_id: companyId,
-        form_id: uniqueId,
-        form_name: name,
-        source: 'website',
-        pipeline_id: targetPipelineId,
-        entry_stage_id: 'new',
-        allocation_mode: 'inherit_global',
-        is_active: true,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      };
-
-      const { data, error } = await supabase
+      // 1. Refresh connected_forms directly (pixel FormDetected registers forms here immediately)
+      const { data: latestForms } = await supabase
         .from('connected_forms')
-        .insert([payload])
-        .select()
-        .single();
+        .select('*')
+        .eq('company_id', companyId)
+        .eq('source', 'website')
+        .order('created_at', { ascending: false });
 
-      if (error) throw error;
-      if (data) {
-        setForms((prev) => [data, ...prev]);
+      if (Array.isArray(latestForms) && latestForms.length > 0) {
+        setForms(latestForms);
+        latestForms.forEach((f) => {
+          discovered.push({
+            form_key: f.form_id,
+            form_name: f.form_name,
+            fields: Array.isArray(f.tags) ? f.tags.map((name) => ({ name })) : []
+          });
+        });
       }
-      setNewFormName('');
-      setIsModalOpen(false);
+
+      const { data: liveEvents } = await supabase
+        .from('website_pixel_events')
+        .select('metadata, page_url, site_domain, created_at')
+        .eq('company_id', companyId)
+        .eq('event_name', 'FormDetected')
+        .order('created_at', { ascending: false })
+        .limit(50);
+
+      if (Array.isArray(liveEvents)) {
+        for (const ev of liveEvents) {
+          const fk = ev.metadata?.form_key;
+          if (!fk) continue;
+          pixelVerified = true;
+          if (!discovered.some((d) => d.form_key === fk)) {
+            discovered.push({
+              form_key: fk,
+              form_name: ev.metadata?.form_name || fk,
+              page_url: ev.page_url || '',
+              site_domain: ev.site_domain || '',
+              fields: Array.isArray(ev.metadata?.fields) ? ev.metadata.fields : []
+            });
+          }
+        }
+      }
+
+      const trimmedUrl = scanUrl.trim();
+      if (trimmedUrl) {
+        const { data: scanData, error: invokeErr } = await supabase.functions.invoke('website-pixel', {
+          body: {
+            action: 'scan_url',
+            url: trimmedUrl,
+            tracking_id: pixelId
+          }
+        });
+        if (invokeErr) {
+          throw new Error(invokeErr.message || 'Could not scan that URL.');
+        }
+        if (!scanData || scanData.success === false) {
+          throw new Error(scanData?.error || 'Could not scan that URL.');
+        }
+        if (scanData.pixel_installed) pixelVerified = true;
+        scannedDomain = scanData.site_domain || '';
+        if (Array.isArray(scanData.forms)) {
+          for (const f of scanData.forms) {
+            if (!discovered.some((d) => d.form_key === f.form_key)) {
+              discovered.push(f);
+            }
+          }
+        }
+      }
+
+      if (discovered.length === 0) {
+        const { data: anyPixelHits } = await supabase
+          .from('website_pixel_events')
+          .select('id, site_domain')
+          .eq('company_id', companyId)
+          .order('created_at', { ascending: false })
+          .limit(1);
+
+        const hasPixelActivity = pixelVerified || (Array.isArray(anyPixelHits) && anyPixelHits.length > 0);
+
+        setDetectFeedback({
+          type: 'warning',
+          text: !hasPixelActivity
+            ? `No forms found in ${scannedDomain || trimmedUrl || 'your site'}'s static HTML, and no pixel hits have been received yet. Ensure website-pixel is deployed (--no-verify-jwt) and visit the page with your form once.`
+            : `Pixel is active${scannedDomain ? ` on ${scannedDomain}` : ''}, but no <form> has been detected yet. Open the exact page or popup containing your form in a browser tab, then click Detect Forms again.`
+        });
+        setIsDetecting(false);
+        return;
+      }
+
+      const existingKeys = new Set((latestForms || forms).map((f) => f.form_id));
+      const defaultPipelineId = pipelines[0]?.id || null;
+      const nowIso = new Date().toISOString();
+      const toInsert = discovered
+        .filter((d) => !existingKeys.has(d.form_key))
+        .map((d) => ({
+          company_id: companyId,
+          form_id: d.form_key,
+          form_name: String(d.form_name || d.form_key).slice(0, 120),
+          source: 'website',
+          pipeline_id: defaultPipelineId,
+          entry_stage_id: 'new',
+          allocation_mode: 'inherit_global',
+          is_active: true,
+          created_at: nowIso,
+          updated_at: nowIso
+        }));
+
+      if (toInsert.length > 0) {
+        const { data: inserted, error: insertErr } = await supabase
+          .from('connected_forms')
+          .insert(toInsert)
+          .select();
+        if (insertErr) throw new Error(insertErr.message);
+        if (Array.isArray(inserted)) {
+          setForms((prev) => [...inserted, ...prev]);
+        }
+      }
+
+      const nextFieldMap = {};
+      discovered.forEach((d) => {
+        nextFieldMap[d.form_key] = {
+          fields: d.fields || [],
+          page_url: d.page_url || '',
+          site_domain: d.site_domain || ''
+        };
+      });
+      setDetectedFieldsMap((prev) => ({ ...prev, ...nextFieldMap }));
+
+      setDetectFeedback({
+        type: 'success',
+        text:
+          toInsert.length > 0
+            ? `Added ${toInsert.length} new ${toInsert.length === 1 ? 'form' : 'forms'}${pixelVerified ? ' · Pixel active' : ''}`
+            : `All ${discovered.length} detected ${discovered.length === 1 ? 'form is' : 'forms are'} already connected.`
+      });
     } catch (err) {
-      console.error('Failed to create website form:', err);
-      alert('Failed to create form: ' + (err.message || 'Unknown error'));
+      setDetectFeedback({
+        type: 'error',
+        text: err?.message || 'Failed to detect forms.'
+      });
     } finally {
-      setIsCreating(false);
+      setIsDetecting(false);
     }
   };
 
-  const handleUpdateFormPipeline = async (formId, pipelineId) => {
+  const handleUpdateFormPipeline = async (formId, newPipelineId) => {
     const companyId = getActiveCompanyId();
     if (!companyId) return;
-    try {
-      await supabase
-        .from('connected_forms')
-        .update({
-          pipeline_id: pipelineId || null,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', formId)
-        .eq('company_id', companyId);
+    setForms((prev) =>
+      prev.map((f) => (f.id === formId ? { ...f, pipeline_id: newPipelineId } : f))
+    );
+    await supabase
+      .from('connected_forms')
+      .update({ pipeline_id: newPipelineId, updated_at: new Date().toISOString() })
+      .eq('id', formId)
+      .eq('company_id', companyId);
+  };
 
-      setForms((prev) =>
-        prev.map((f) => (f.id === formId ? { ...f, pipeline_id: pipelineId } : f))
-      );
-    } catch (err) {
-      console.error('Failed to update form pipeline:', err);
-      alert('Could not update pipeline: ' + (err.message || 'Unknown error'));
-    }
+  const handleToggleFormActive = async (form) => {
+    const companyId = getActiveCompanyId();
+    if (!companyId) return;
+    const nextActive = form.is_active === false;
+    setForms((prev) =>
+      prev.map((f) => (f.id === form.id ? { ...f, is_active: nextActive } : f))
+    );
+    await supabase
+      .from('connected_forms')
+      .update({ is_active: nextActive, updated_at: new Date().toISOString() })
+      .eq('id', form.id)
+      .eq('company_id', companyId);
   };
 
   const handleDeleteForm = async (form) => {
-    if (!window.confirm(`Delete "${form.form_name}"? Existing leads will remain unchanged.`)) return;
-
-    try {
-      const companyId = getActiveCompanyId();
-      if (!companyId) throw new Error('No active workspace selected.');
-      await supabase
-        .from('connected_forms')
-        .delete()
-        .eq('id', form.id)
-        .eq('company_id', companyId);
-
-      setForms((prev) => prev.filter((f) => f.id !== form.id));
-      if (selectedScriptForm?.id === form.id) {
-        setSelectedScriptForm(null);
-      }
-    } catch (err) {
-      console.error('Failed to delete website form:', err);
-      alert('Could not delete form: ' + (err.message || 'Unknown error'));
-    }
+    if (!window.confirm(`Remove "${form.form_name}"? Existing leads will remain unchanged.`)) return;
+    const companyId = getActiveCompanyId();
+    if (!companyId) return;
+    await supabase
+      .from('connected_forms')
+      .delete()
+      .eq('id', form.id)
+      .eq('company_id', companyId);
+    setForms((prev) => prev.filter((f) => f.id !== form.id));
   };
 
-  const getPlainSnippet = (formId) => {
-    const endpoint = `${supabaseUrl}/functions/v1/website-webhook?form_id=${formId}`;
-    if (scriptTab === 'server') {
-      return `// Server-Side Webhook (e.g. Next.js API route, Server Action, Express, or Checkout handler)
-// 100% Ad-blocker immune & runs asynchronously before payment gateway opens
-
-async function forwardLeadToCrm(customerData, utmParams = {}) {
-  const endpoint = '${endpoint}';
-
-  try {
-    await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        site_domain: 'yourwebsite.com',
-        name: customerData.name || customerData.fullName,
-        email: customerData.email,
-        phone: customerData.phone,
-        city: customerData.city || '',
-        notes: customerData.notes || 'Checkout initiated',
-        utm_source: utmParams.utm_source || utmParams.source || '',
-        utm_medium: utmParams.utm_medium || utmParams.medium || '',
-        utm_campaign: utmParams.utm_campaign || utmParams.campaign || '',
-        updates_consent: customerData.whatsappConsent || false
-      })
-    });
-  } catch (err) {
-    // Non-blocking: never fail customer checkout if CRM forward has a network delay
-    console.warn('[simplecrm] Lead forward notice:', err);
-  }
-}`;
-    }
-
-    if (scriptTab === 'abandonment') {
-      return `<!-- simplecrm Pre-Payment / Drop-off Capture -->
-<!-- Captures contact info the instant visitor enters email or phone and moves to the next field -->
-<script>
-(function() {
-  var crmEndpoint = '${endpoint}';
-  var captured = false;
-
-  document.addEventListener('change', function(e) {
-    if (captured) return;
-    var el = e.target;
-    if (!el || (el.type !== 'email' && el.name !== 'email' && el.name !== 'phone' && el.type !== 'tel')) return;
-
-    var form = el.closest('form');
-    if (!form) return;
-
-    try {
-      var data = Object.fromEntries(new FormData(form).entries());
-      if (data.email || data.phone) {
-        data.site_domain = window.location.hostname;
-        data.notes = 'Pre-payment lead (captured on input)';
-
-        var params = new URLSearchParams(window.location.search);
-        ['utm_source', 'utm_medium', 'utm_campaign'].forEach(function(k) {
-          if (params.get(k)) data[k] = params.get(k);
-        });
-
-        if (navigator.sendBeacon) {
-          navigator.sendBeacon(crmEndpoint, new Blob([JSON.stringify(data)], { type: 'application/json' }));
-          captured = true;
-        }
-      }
-    } catch (err) {}
-  }, true);
-})();
-</script>`;
-    }
-
-    if (scriptTab === 'curl') {
-      return `curl -X POST "${endpoint}" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "site_domain": "yourwebsite.com",
-    "name": "Alex Johnson",
-    "email": "alex@example.com",
-    "phone": "+91 9876543210",
-    "city": "Mumbai",
-    "utm_source": "meta_ads",
-    "utm_campaign": "march_growth"
-  }'`;
-    }
-
-    return `<!-- simplecrm Universal Form Interceptor -->
-<!-- Safe for all checkout, payment, Webflow, and custom HTML forms -->
-<script>
-(function() {
-  var crmEndpoint = '${endpoint}';
-
-  // Passive interceptor: captures data silently without stopping submit, redirects, or checkout
-  document.addEventListener('submit', function(e) {
-    var form = e.target;
-    if (!form || form.nodeName !== 'FORM') return;
-
-    try {
-      var formData = new FormData(form);
-      var data = Object.fromEntries(formData.entries());
-
-      data.site_domain = window.location.hostname;
-      data.page_url = window.location.href;
-
-      // Automatically capture UTM parameters from URL for ad attribution
-      var params = new URLSearchParams(window.location.search);
-      ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'].forEach(function(k) {
-        if (params.get(k)) data[k] = params.get(k);
-      });
-
-      var jsonPayload = JSON.stringify(data);
-
-      // Transmit silently using keepalive/sendBeacon (guarantees delivery across payment redirects)
-      if (navigator.sendBeacon) {
-        navigator.sendBeacon(crmEndpoint, new Blob([jsonPayload], { type: 'application/json' }));
-      } else {
-        fetch(crmEndpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: jsonPayload,
-          keepalive: true
-        }).catch(function() {});
-      }
-    } catch (err) {}
-  }, true);
-})();
-</script>`;
+  const handleStartRename = (form) => {
+    setEditingFormId(form.id);
+    setEditingFormName(form.form_name || '');
   };
 
-  const handleCopyScript = () => {
-    if (!selectedScriptForm) return;
-    const script = getPlainSnippet(selectedScriptForm.form_id);
-    navigator.clipboard.writeText(script);
-    setScriptCopied(true);
-    setTimeout(() => setScriptCopied(false), 2000);
-  };
-
-  const handleSendTestLead = async (form) => {
-    setIsTestingLead(true);
-    setTestResult(null);
-    try {
-      const endpoint = `${supabaseUrl}/functions/v1/website-webhook?form_id=${form.form_id}`;
-      const payload = {
-        name: 'Alex Johnson (Sample Lead)',
-        email: 'alex.sample@example.com',
-        phone: '+91 98765 43210',
-        city: 'Mumbai',
-        site_domain: window.location.hostname || 'simulator.local',
-        utm_source: 'dashboard_test',
-        utm_medium: 'crm_simulator',
-        utm_campaign: 'lead_verification',
-        notes: 'Verification test triggered from simplecrm Website Forms dashboard.'
-      };
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to send test lead');
-      }
-
-      setTestResult({
-        success: true,
-        message: `Success! Test lead created (${data.lead_id ? data.lead_id.substring(0, 8) : 'new'}). Verified pipeline ingestion.`
-      });
-      fetchData();
-    } catch (err) {
-      setTestResult({
-        success: false,
-        message: err.message || 'Error communicating with webhook endpoint'
-      });
-    } finally {
-      setIsTestingLead(false);
-    }
-  };
-
-  if (isLoading) {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', width: '100%' }}>
-        {/* Hero Card Skeleton */}
-        <div className="meta-panel-card">
-          <div className="meta-account-row">
-            <div className="meta-account-identity">
-              <Skeleton width="44px" height="44px" borderRadius="8px" />
-              <div className="meta-account-details" style={{ gap: '6px' }}>
-                <Skeleton width="190px" height="20px" borderRadius="4px" />
-              </div>
-            </div>
-            <div className="meta-account-actions">
-              <Skeleton width="110px" height="34px" borderRadius="7px" />
-            </div>
-          </div>
-          <div className="meta-account-footer-row">
-            <Skeleton width="220px" height="14px" borderRadius="4px" />
-            <Skeleton width="60px" height="14px" borderRadius="4px" />
-          </div>
-        </div>
-
-        {/* Forms Table Skeleton */}
-        <div className="meta-panel-card">
-          <div className="meta-panel-header">
-            <div className="meta-panel-header-left">
-              <Skeleton width="130px" height="18px" borderRadius="4px" />
-              <Skeleton width="85px" height="20px" borderRadius="10px" />
-            </div>
-            <Skeleton width="96px" height="32px" borderRadius="6px" />
-          </div>
-
-          <div className="meta-forms-table">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="meta-form-row-item">
-                <div className="meta-form-identity">
-                  <Skeleton width="36px" height="36px" borderRadius="8px" />
-                  <div className="meta-form-info-col" style={{ gap: '6px' }}>
-                    <Skeleton width={i === 1 ? '140px' : (i === 2 ? '170px' : '120px')} height="15px" borderRadius="4px" />
-                    <Skeleton width={i === 1 ? '110px' : (i === 2 ? '135px' : '100px')} height="14px" borderRadius="10px" />
-                  </div>
-                </div>
-                <div className="meta-form-actions-col">
-                  <Skeleton width="88px" height="30px" borderRadius="6px" />
-                  <Skeleton width="30px" height="30px" borderRadius="6px" />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+  const handleSaveRename = async (form) => {
+    const trimmed = editingFormName.trim();
+    setEditingFormId(null);
+    if (!trimmed || trimmed === form.form_name) return;
+    const companyId = getActiveCompanyId();
+    if (!companyId) return;
+    setForms((prev) =>
+      prev.map((f) => (f.id === form.id ? { ...f, form_name: trimmed } : f))
     );
-  }
+    await supabase
+      .from('connected_forms')
+      .update({ form_name: trimmed, updated_at: new Date().toISOString() })
+      .eq('id', form.id)
+      .eq('company_id', companyId);
+  };
 
-  const selectedPipeline = pipelines.find((p) => p.id === selectedScriptForm?.pipeline_id);
-  const currentEndpoint = selectedScriptForm
-    ? `${supabaseUrl}/functions/v1/website-webhook?form_id=${selectedScriptForm.form_id}`
-    : '';
+  const handleCreateManualForm = async (e) => {
+    e.preventDefault();
+    const name = manualName.trim();
+    const companyId = getActiveCompanyId();
+    if (!name || !companyId || isCreatingManual) return;
+
+    setIsCreatingManual(true);
+    try {
+      const uniqueId = `wf_${Math.random().toString(36).substring(2, 9)}_${Date.now().toString(36)}`;
+      const { data, error } = await supabase
+        .from('connected_forms')
+        .insert([
+          {
+            company_id: companyId,
+            form_id: uniqueId,
+            form_name: name,
+            source: 'website',
+            pipeline_id: manualPipelineId || pipelines[0]?.id || null,
+            entry_stage_id: 'new',
+            allocation_mode: 'inherit_global',
+            is_active: true,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString()
+          }
+        ])
+        .select()
+        .single();
+      if (error) throw error;
+      if (data) setForms((prev) => [data, ...prev]);
+      setManualName('');
+      setIsPixelModalOpen(false);
+    } catch (err) {
+      alert('Could not create form: ' + (err.message || 'Unknown error'));
+    } finally {
+      setIsCreatingManual(false);
+    }
+  };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', width: '100%' }}>
-      {/* SECTION 1: HERO STATUS CARD */}
-      <div className="meta-panel-card">
-        <div className="meta-account-row">
-          <div className="meta-account-identity">
-            <div className="meta-brand-tile">
-              <Globe size={22} color="#0f172a" />
-            </div>
-            <div className="meta-account-details">
-              <div className="meta-account-title-line">
-                <span className="meta-account-name">Universal Website Forms & Webhooks</span>
-              </div>
-              <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#64748b' }}>
-                Capture leads from HTML forms, payment checkouts, React apps, and landing pages with zero disruption.
-              </p>
-            </div>
+    <div className="meta-container">
+      <div className="meta-inner">
+        {/* Minimal Single-Row Header */}
+        <div className="meta-master-header" style={{ flexWrap: 'wrap', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <h1 className="meta-master-title">Website Forms</h1>
+            {lastPixelEvent && (
+              <span style={{ fontSize: '12px', color: '#047857', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#10b981' }} />
+                Active
+              </span>
+            )}
           </div>
 
-          <div className="meta-account-actions">
-            <button
-              type="button"
-              className="btn-meta-clean"
-              onClick={() => {
-                if (forms.length > 0) {
-                  setSelectedScriptForm(forms[0]);
-                  setScriptTab('passive');
-                  setScriptCopied(false);
-                  setTestResult(null);
-                } else {
-                  setIsModalOpen(true);
-                }
-              }}
-              style={{ height: '34px', padding: '0 12px', fontSize: '13px', gap: '6px' }}
-            >
-              <Code size={14} />
-              <span>Get Integration Code</span>
-            </button>
-          </div>
+          {forms.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                type="button"
+                className="btn-minimal"
+                onClick={() => setIsPixelModalOpen(true)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 12px', fontSize: '12.5px' }}
+              >
+                <Code size={14} />
+                <span>Pixel Code</span>
+              </button>
+              <button
+                type="button"
+                className="btn-minimal-save"
+                onClick={() => {
+                  setDetectFeedback(null);
+                  setIsDetectModalOpen(true);
+                }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 14px', fontSize: '12.5px' }}
+              >
+                <Search size={14} />
+                <span>Detect Forms</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="meta-account-footer-row">
-          <span className="meta-id-pill">
-            Endpoint: <strong>{supabaseUrl ? `${supabaseUrl.replace(/^https?:\/\//, '')}/functions/v1/website-webhook` : 'Supabase Edge Functions'}</strong>
-          </span>
-          <span className="meta-connection-status">
-            <span className="meta-status-dot is-connected" />
-            Active
-          </span>
-        </div>
-      </div>
-
-      {/* SECTION 2: FORMS PANEL */}
-      <div className="meta-panel-card">
-        <div className="meta-panel-header">
-          <div className="meta-panel-header-left">
-            <span className="meta-panel-title">Connected Forms & Endpoints</span>
-            <span className="meta-count-badge">
-              {forms.length} {forms.length === 1 ? 'form' : 'forms'} configured
-            </span>
+        {/* Main Content */}
+        {isLoading ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <Skeleton width="100%" height="68px" borderRadius="6px" />
+            <Skeleton width="100%" height="68px" borderRadius="6px" />
           </div>
-
-          <button
-            type="button"
-            className="btn-meta-add-form"
-            onClick={() => {
-              if (pipelines.length > 0 && !newFormPipelineId) {
-                setNewFormPipelineId(pipelines[0].id);
-              }
-              setIsModalOpen(true);
+        ) : forms.length === 0 ? (
+          <div
+            style={{
+              padding: '32px 24px',
+              border: '1px solid #e2e8f0',
+              borderRadius: '8px',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '12px'
             }}
           >
-            <Plus size={14} /> Add Form
-          </button>
-        </div>
+            <FileText size={22} strokeWidth={1.6} color="#64748b" />
+            <div style={{ textAlign: 'center' }}>
+              <div style={{ fontSize: '14.5px', fontWeight: 600, color: '#0f172a' }}>
+                Paste this 1-line pixel in your website&apos;s &lt;head&gt;
+              </div>
+              <div style={{ fontSize: '12.5px', color: '#64748b', marginTop: '3px' }}>
+                Once added, click Detect Forms to import your forms automatically.
+              </div>
+            </div>
 
-        {forms.length === 0 ? (
-          <div className="meta-forms-empty-state">
-            <Globe size={24} color="#94a3b8" />
-            <p className="meta-empty-title">No website forms configured</p>
-            <p style={{ margin: '4px 0 10px 0', fontSize: '12px', color: '#64748b' }}>
-              Create an endpoint to capture leads from your landing pages, checkouts, or payment flows.
-            </p>
+            <div
+              style={{
+                width: '100%',
+                maxWidth: '640px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 10px',
+                borderRadius: '6px',
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                marginTop: '4px'
+              }}
+            >
+              <code
+                style={{
+                  flex: 1,
+                  color: '#0f172a',
+                  fontSize: '12px',
+                  overflowX: 'auto',
+                  whiteSpace: 'nowrap',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace'
+                }}
+              >
+                {oneLinePixelSnippet || 'Loading pixel...'}
+              </code>
+              <button
+                type="button"
+                className="btn-minimal"
+                onClick={handleCopyPixel}
+                disabled={!oneLinePixelSnippet}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', height: '30px', padding: '0 10px', fontSize: '12px', flexShrink: 0 }}
+              >
+                {pixelCopied ? <Check size={13} /> : <Copy size={13} />}
+                <span>{pixelCopied ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+
             <button
               type="button"
-              className="btn-meta-clean"
-              onClick={() => setIsModalOpen(true)}
-              style={{ marginTop: '8px' }}
+              className="btn-minimal-save"
+              onClick={() => {
+                setDetectFeedback(null);
+                setIsDetectModalOpen(true);
+              }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 16px', fontSize: '12.5px', marginTop: '2px' }}
             >
-              <Plus size={13} /> Create Form
+              <Search size={14} />
+              <span>Detect Forms</span>
             </button>
           </div>
         ) : (
-          <div className="meta-forms-table">
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))',
+              gap: '16px'
+            }}
+          >
             {forms.map((form) => {
+              const meta = detectedFieldsMap[form.form_id];
+              const isActive = form.is_active !== false;
+              const fieldsList =
+                meta?.fields?.length > 0
+                  ? meta.fields
+                  : Array.isArray(form.tags)
+                  ? form.tags.map((name) => ({ name }))
+                  : [];
+              const isEditing = editingFormId === form.id;
+              const displaySource = String(form.form_id || '').replace(':/', ' · /');
+
               return (
-                <div key={form.id || form.form_id} className="meta-form-row-item">
-                  <div className="meta-form-identity">
-                    <div className="meta-doc-tile">
-                      <Globe size={16} color="#475569" />
-                    </div>
-                    <div className="meta-form-info-col">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span className="meta-form-title">{form.form_name}</span>
-                        <code style={{ fontSize: '10.5px', color: '#64748b', background: '#f1f5f9', padding: '1px 5px', borderRadius: '4px' }}>
-                          {form.form_id}
-                        </code>
-                      </div>
-
-                      <div className="meta-form-meta-row" style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-                        {(() => {
-                          const sites = Array.isArray(form.connected_sites) && form.connected_sites.length > 0
-                            ? form.connected_sites
-                            : (Array.isArray(form.tags) ? form.tags : []);
-
-                          if (sites.length === 0) {
-                            return (
-                              <span style={{ fontSize: '11px', color: '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#cbd5e1', display: 'inline-block' }} />
-                                No site connected yet
-                              </span>
-                            );
-                          }
-
-                          if (sites.length === 1) {
-                            return (
-                              <span className="meta-connected-badge" style={{ fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
-                                Active on {sites[0]}
-                              </span>
-                            );
-                          }
-
-                          return (
-                            <span
-                              className="meta-connected-badge"
-                              style={{ fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}
-                              data-tooltip={sites.join(', ')}
-                            >
-                              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
-                              Active on {sites.length} sites
-                            </span>
-                          );
-                        })()}
-
-                        {/* Pipeline Routing Selector */}
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                          <GitBranch size={12} color="#64748b" />
-                          <select
-                            className="wf-pipe-select"
-                            value={form.pipeline_id || ''}
-                            onChange={(e) => handleUpdateFormPipeline(form.id, e.target.value)}
-                            title="Target Pipeline for incoming leads"
-                          >
-                            <option value="" disabled>Select Pipeline...</option>
-                            {pipelines.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name}
-                              </option>
-                            ))}
-                          </select>
+                <div
+                  key={form.id}
+                  style={{
+                    background: '#ffffff',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '8px',
+                    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.06)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    overflow: 'hidden',
+                    opacity: isActive ? 1 : 0.65
+                  }}
+                >
+                  {/* Form Card Header */}
+                  <div
+                    style={{
+                      padding: '14px 16px',
+                      borderBottom: '1px solid #e2e8f0',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px'
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={editingFormName}
+                          onChange={(e) => setEditingFormName(e.target.value)}
+                          onBlur={() => handleSaveRename(form)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSaveRename(form);
+                            if (e.key === 'Escape') setEditingFormId(null);
+                          }}
+                          style={{
+                            width: '100%',
+                            height: '26px',
+                            padding: '0 6px',
+                            fontSize: '14px',
+                            fontWeight: 600,
+                            color: '#0f172a',
+                            border: '1px solid #3b82f6',
+                            borderRadius: '4px',
+                            outline: 'none',
+                            boxSizing: 'border-box'
+                          }}
+                        />
+                      ) : (
+                        <div
+                          onClick={() => handleStartRename(form)}
+                          title="Click to rename"
+                          style={{
+                            fontSize: '14px',
+                            fontWeight: 600,
+                            color: '#0f172a',
+                            cursor: 'pointer',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap'
+                          }}
+                        >
+                          {form.form_name}
                         </div>
+                      )}
+                      <div
+                        style={{
+                          fontSize: '11.5px',
+                          color: '#64748b',
+                          marginTop: '2px',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        {displaySource}
                       </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFormActive(form)}
+                        style={{
+                          height: '26px',
+                          padding: '0 9px',
+                          fontSize: '11.5px',
+                          fontWeight: 500,
+                          borderRadius: '4px',
+                          border: `1px solid ${isActive ? '#a7f3d0' : '#cbd5e1'}`,
+                          background: isActive ? '#ecfdf5' : '#f8fafc',
+                          color: isActive ? '#047857' : '#475569',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {isActive ? 'Capturing' : 'Paused'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteForm(form)}
+                        title="Remove form"
+                        style={{
+                          width: '26px',
+                          height: '26px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          borderRadius: '4px',
+                          border: 'none',
+                          background: 'transparent',
+                          color: '#64748b',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </div>
                   </div>
 
-                  <div className="meta-form-actions-col">
-                    <button
-                      type="button"
-                      className="btn-meta-clean"
-                      onClick={() => {
-                        setSelectedScriptForm(form);
-                        setScriptTab('passive');
-                        setScriptCopied(false);
-                        setFormIdCopied(false);
-                        setTestResult(null);
-                      }}
-                      title="Get integration code & webhook specs"
-                      style={{ height: '30px', padding: '0 10px', fontSize: '11.5px', gap: '6px' }}
-                    >
-                      <Code size={13} />
-                      <span>Integration Code</span>
-                    </button>
+                  {/* Miniature Form Preview Body */}
+                  <div
+                    style={{
+                      padding: '12px 14px',
+                      background: '#f1f5f9',
+                      flex: 1,
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                      gap: '8px',
+                      alignContent: 'start'
+                    }}
+                  >
+                    {fieldsList.length === 0 ? (
+                      <div
+                        style={{
+                          gridColumn: '1 / -1',
+                          fontSize: '12px',
+                          color: '#64748b',
+                          padding: '8px 0'
+                        }}
+                      >
+                        No field preview available
+                      </div>
+                    ) : (
+                      fieldsList.slice(0, 6).map((f, i) => {
+                        const fieldLabel = f.placeholder || f.name || `Field ${i + 1}`;
+                        const isLong =
+                          f.type === 'textarea' ||
+                          /message|feedback|note|system|comment|detail|desc/i.test(fieldLabel) ||
+                          fieldLabel.length > 22;
+                        return (
+                          <div
+                            key={i}
+                            style={{
+                              gridColumn: isLong ? '1 / -1' : 'span 1',
+                              height: isLong ? '46px' : '30px',
+                              padding: isLong ? '6px 9px' : '0 9px',
+                              background: '#ffffff',
+                              border: '1px solid #cbd5e1',
+                              borderRadius: '4px',
+                              display: 'flex',
+                              alignItems: isLong ? 'flex-start' : 'center',
+                              fontSize: '11.5px',
+                              color: '#334155',
+                              overflow: 'hidden',
+                              whiteSpace: isLong ? 'normal' : 'nowrap',
+                              textOverflow: 'ellipsis'
+                            }}
+                            title={fieldLabel}
+                          >
+                            {fieldLabel}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
 
-                    <button
-                      type="button"
-                      className="btn-meta-icon-trash"
-                      onClick={() => handleDeleteForm(form)}
-                      data-tooltip="Delete form"
-                      data-tooltip-pos="right-edge"
-                      aria-label="Delete form"
+                  {/* Form Card Footer */}
+                  <div
+                    style={{
+                      padding: '10px 14px',
+                      borderTop: '1px solid #e2e8f0',
+                      background: '#ffffff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px'
+                    }}
+                  >
+                    <span style={{ fontSize: '12px', color: '#334155', fontWeight: 500 }}>
+                      Pipeline
+                    </span>
+                    <select
+                      value={form.pipeline_id || ''}
+                      onChange={(e) => handleUpdateFormPipeline(form.id, e.target.value)}
+                      style={{
+                        height: '28px',
+                        padding: '0 8px',
+                        fontSize: '12px',
+                        border: '1px solid #cbd5e1',
+                        borderRadius: '4px',
+                        background: '#ffffff',
+                        color: '#0f172a',
+                        maxWidth: '190px'
+                      }}
+                      aria-label={`Pipeline for ${form.form_name}`}
                     >
-                      <Trash2 size={15} />
-                    </button>
+                      {pipelines.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               );
@@ -617,558 +755,173 @@ async function forwardLeadToCrm(customerData, utmParams = {}) {
         )}
       </div>
 
-      {/* SECTION 3: SETUP PROCEDURE GUIDE (COLLAPSIBLE) */}
-      <div className="meta-panel-card">
-        <div
-          className="meta-panel-header"
-          style={{ cursor: 'pointer', userSelect: 'none' }}
-          onClick={() => setIsGuideOpen(!isGuideOpen)}
-        >
-          <div className="meta-panel-header-left">
-            <span className="meta-panel-title">Integration & Embed Guide</span>
-            <span className="meta-count-badge">4 steps</span>
-          </div>
-
-          <button
-            type="button"
-            className="btn-meta-clean"
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsGuideOpen(!isGuideOpen);
-            }}
-            style={{ height: '30px', padding: '0 10px', fontSize: '12px', gap: '6px' }}
+      {/* Modal: 1-Line Pixel Code */}
+      {isPixelModalOpen && createPortal(
+        <div className="admin-modal-backdrop" onClick={() => setIsPixelModalOpen(false)}>
+          <div
+            className="admin-modal-card"
+            style={{ maxWidth: '520px' }}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
           >
-            <HelpCircle size={13} />
-            <span>{isGuideOpen ? 'Hide Guide' : 'View Guide'}</span>
-            {isGuideOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-          </button>
-        </div>
-
-        {isGuideOpen && (
-          <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '20px', borderTop: '1px solid #f1f5f9' }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px' }}>
-              <span className="pipeline-number-index" style={{ lineHeight: 1.15, flexShrink: 0 }}>1</span>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <span style={{ fontSize: '15px', fontWeight: 500, color: '#0f172a', lineHeight: 1.3 }}>
-                  Assign to a Pipeline
-                </span>
-                <span style={{ fontSize: '13px', color: '#64748b', lineHeight: 1.55 }}>
-                  Choose which pipeline incoming leads should route to. You can switch pipelines at any time from the dropdown in the forms table above.
-                </span>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px' }}>
-              <span className="pipeline-number-index" style={{ lineHeight: 1.15, flexShrink: 0 }}>2</span>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <span style={{ fontSize: '15px', fontWeight: 500, color: '#0f172a', lineHeight: 1.3 }}>
-                  Choose Integration Method
-                </span>
-                <span style={{ fontSize: '13px', color: '#64748b', lineHeight: 1.55 }}>
-                  Use the <strong>Passive Web Script</strong> for HTML / Webflow / WordPress sites (it transparently intercepts form submits without altering checkout flows). For React, Next.js, and custom checkout flows, use the <strong>Server-Side Webhook</strong>.
-                </span>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px' }}>
-              <span className="pipeline-number-index" style={{ lineHeight: 1.15, flexShrink: 0 }}>3</span>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <span style={{ fontSize: '15px', fontWeight: 500, color: '#0f172a', lineHeight: 1.3 }}>
-                  Pre-Payment / Checkout Lead Capture
-                </span>
-                <span style={{ fontSize: '13px', color: '#64748b', lineHeight: 1.55 }}>
-                  To capture leads even if customers abandon before paying, forward the contact details inside your backend checkout handler or use the <strong>Drop-Off Capture</strong> snippet.
-                </span>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px' }}>
-              <span className="pipeline-number-index" style={{ lineHeight: 1.15, flexShrink: 0 }}>4</span>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <span style={{ fontSize: '15px', fontWeight: 500, color: '#0f172a', lineHeight: 1.3 }}>
-                  Automatic Ad & Field Attribution
-                </span>
-                <span style={{ fontSize: '13px', color: '#64748b', lineHeight: 1.55 }}>
-                  Standard inputs (<code className="meta-code-inline">name</code>, <code className="meta-code-inline">email</code>, <code className="meta-code-inline">phone</code>, <code className="meta-code-inline">city</code>) map to primary lead fields. UTM parameters (<code className="meta-code-inline">utm_source</code>, <code className="meta-code-inline">utm_campaign</code>) and custom inputs are saved automatically as custom fields.
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Integration Code Modal */}
-      {selectedScriptForm && createPortal(
-        <div className="meta-modal-backdrop" onClick={() => setSelectedScriptForm(null)}>
-          <div className="meta-modal" style={{ maxWidth: '700px' }} onClick={(e) => e.stopPropagation()}>
-            <div className="meta-modal-header" style={{ padding: '18px 22px 14px' }}>
-              <div>
-                <h3 className="meta-modal-title" style={{ fontSize: '16px' }}>
-                  Website Form Integration Hub
-                </h3>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: '12.5px', color: '#475569', fontWeight: 500 }}>
-                    {selectedScriptForm.form_name}
-                  </span>
-                  <span style={{ color: '#cbd5e1' }}>&middot;</span>
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      background: '#f1f5f9',
-                      padding: '2px 7px',
-                      borderRadius: '5px',
-                      fontFamily: 'ui-monospace, SFMono-Regular, monospace',
-                      fontSize: '11px',
-                      color: '#334155',
-                      cursor: 'pointer'
-                    }}
-                    onClick={() => {
-                      navigator.clipboard.writeText(selectedScriptForm.form_id);
-                      setFormIdCopied(true);
-                      setTimeout(() => setFormIdCopied(false), 1500);
-                    }}
-                    title="Click to copy Form ID"
-                  >
-                    <code>{selectedScriptForm.form_id}</code>
-                    {formIdCopied ? <Check size={11} color="#16a34a" /> : <Copy size={11} color="#94a3b8" />}
-                  </span>
-                  {selectedPipeline && (
-                    <>
-                      <span style={{ color: '#cbd5e1' }}>&middot;</span>
-                      <span className="wf-pipe-badge">
-                        <GitBranch size={11} color="#64748b" />
-                        <span>{selectedPipeline.name}</span>
-                      </span>
-                    </>
-                  )}
-                </div>
+            <div className="admin-modal-header">
+              <div className="admin-modal-title-group">
+                <h2 className="admin-modal-title">Website Pixel</h2>
+                <span className="admin-modal-subtitle">Paste inside &lt;head&gt; on your website</span>
               </div>
               <button
                 type="button"
-                className="meta-modal-close-btn"
-                onClick={() => setSelectedScriptForm(null)}
+                className="admin-modal-close-btn"
+                onClick={() => setIsPixelModalOpen(false)}
                 aria-label="Close"
               >
                 <X size={16} />
               </button>
             </div>
 
-            <div className="meta-modal-body" style={{ padding: '18px 22px' }}>
-              {/* Simulator & Ingestion Test Card */}
-              <div className={`wf-test-card ${testResult ? (testResult.success ? 'success' : 'error') : ''}`}>
-                <div className="wf-test-card-left">
-                  <div className={`wf-test-icon-tile ${testResult ? (testResult.success ? 'success' : 'error') : ''}`}>
-                    {testResult?.success ? (
-                      <Check size={16} />
-                    ) : testResult ? (
-                      <AlertCircle size={16} />
-                    ) : (
-                      <Zap size={16} />
-                    )}
-                  </div>
-                  <div>
-                    <div className="wf-test-title">
-                      {testResult ? (testResult.success ? 'Webhook Ingestion Active' : 'Ingestion Error') : 'Live Endpoint Simulator'}
-                    </div>
-                    <div className="wf-test-desc">
-                      {testResult ? testResult.message : 'Send a simulated lead payload directly into your pipeline to verify connectivity.'}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn-meta-clean"
-                  onClick={() => handleSendTestLead(selectedScriptForm)}
-                  disabled={isTestingLead}
-                  style={{ height: '32px', padding: '0 12px', fontSize: '12px', gap: '6px', flexShrink: 0 }}
+            <div className="admin-modal-body" style={{ padding: '18px 24px' }}>
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: '6px',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  overflowX: 'auto'
+                }}
+              >
+                <code
+                  style={{
+                    color: '#0f172a',
+                    fontSize: '12px',
+                    lineHeight: 1.5,
+                    whiteSpace: 'nowrap',
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace'
+                  }}
                 >
-                  <Send size={12} />
-                  <span>{isTestingLead ? 'Sending...' : 'Send Test Lead'}</span>
-                </button>
-              </div>
-
-              {/* Segmented Tab Bar */}
-              <div className="wf-tab-bar">
-                <button
-                  type="button"
-                  className={`wf-tab-btn ${scriptTab === 'passive' ? 'active' : ''}`}
-                  onClick={() => setScriptTab('passive')}
-                >
-                  <Globe size={13} />
-                  <span>Passive HTML Script</span>
-                </button>
-                <button
-                  type="button"
-                  className={`wf-tab-btn ${scriptTab === 'server' ? 'active' : ''}`}
-                  onClick={() => setScriptTab('server')}
-                >
-                  <Server size={13} />
-                  <span>Server-Side Webhook</span>
-                </button>
-                <button
-                  type="button"
-                  className={`wf-tab-btn ${scriptTab === 'abandonment' ? 'active' : ''}`}
-                  onClick={() => setScriptTab('abandonment')}
-                >
-                  <Zap size={13} />
-                  <span>Drop-Off Capture</span>
-                </button>
-                <button
-                  type="button"
-                  className={`wf-tab-btn ${scriptTab === 'curl' ? 'active' : ''}`}
-                  onClick={() => setScriptTab('curl')}
-                >
-                  <Terminal size={13} />
-                  <span>cURL / API</span>
-                </button>
-              </div>
-
-              {/* Tab Explanations with Badges */}
-              {scriptTab === 'passive' && (
-                <div className="wf-feature-callout">
-                  <span className="wf-feature-pill green">Zero Disruption</span>
-                  <p className="wf-feature-text">
-                    Paste in your site header or footer before <code>&lt;/body&gt;</code>. Transparently captures submissions and UTM tags using <code>sendBeacon</code> without stopping form redirects or payment.
-                  </p>
-                </div>
-              )}
-              {scriptTab === 'server' && (
-                <div className="wf-feature-callout">
-                  <span className="wf-feature-pill blue">100% Ad-Blocker Immune</span>
-                  <p className="wf-feature-text">
-                    Call asynchronously from your backend server function (Next.js, Node.js, Python, or checkout handler) before opening payment. Guarantees 100% delivery even with Brave or uBlock.
-                  </p>
-                </div>
-              )}
-              {scriptTab === 'abandonment' && (
-                <div className="wf-feature-callout">
-                  <span className="wf-feature-pill amber">Pre-Payment Capture</span>
-                  <p className="wf-feature-text">
-                    Captures leads on <code>change</code>/<code>blur</code> the moment a visitor finishes typing their email or phone, ensuring you capture them even if they abandon before paying.
-                  </p>
-                </div>
-              )}
-              {scriptTab === 'curl' && (
-                <div className="wf-feature-callout">
-                  <span className="wf-feature-pill purple">Direct HTTP API</span>
-                  <p className="wf-feature-text">
-                    Standard JSON webhook endpoint. Compatible with custom backend scripts, Zapier, Webflow Logic, or direct terminal verification.
-                  </p>
-                </div>
-              )}
-
-              {/* Code Box with Syntax Highlighting & Dual-Axis Scrolling */}
-              <div className="meta-script-preview-box">
-                <div className="meta-script-preview-bar">
-                  <div className="meta-script-dots">
-                    <span className="meta-script-dot red" />
-                    <span className="meta-script-dot yellow" />
-                    <span className="meta-script-dot green" />
-                    <span className="meta-script-filename">
-                      {scriptTab === 'passive' && 'passive-interceptor.html'}
-                      {scriptTab === 'server' && 'crm-forwarder.ts'}
-                      {scriptTab === 'abandonment' && 'dropoff-capture.html'}
-                      {scriptTab === 'curl' && 'test-webhook.sh'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className={`meta-script-copy-btn ${scriptCopied ? 'copied' : ''}`}
-                    onClick={handleCopyScript}
-                  >
-                    {scriptCopied ? (
-                      <>
-                        <Check size={12} color="#4ade80" />
-                        <span style={{ color: '#4ade80' }}>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy size={12} />
-                        <span>Copy Code</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <div className="meta-script-code-wrap">
-                  {scriptTab === 'passive' && (
-                    <pre className="meta-script-code">
-                      <span className="syn-punct">&lt;!-- simplecrm Universal Form Interceptor --&gt;</span>{'\n'}
-                      <span className="syn-punct">&lt;!-- Safe for all checkout, payment, Webflow, and custom HTML forms --&gt;</span>{'\n'}
-                      <span className="syn-tag">&lt;script&gt;</span>{'\n'}
-                      (<span className="syn-kw">function</span>() &#123;{'\n'}
-                      {'  '}<span className="syn-kw">var</span> <span className="syn-var">crmEndpoint</span> = <span className="syn-str">'{currentEndpoint}'</span>;{'\n'}
-                      {'\n'}
-                      {'  '}<span className="syn-punct">// Passive interceptor: captures data silently without stopping submit, redirects, or checkout</span>{'\n'}
-                      {'  '}<span className="syn-obj">document</span>.<span className="syn-fn">addEventListener</span>(<span className="syn-str">'submit'</span>, <span className="syn-kw">function</span>(e) &#123;{'\n'}
-                      {'    '}<span className="syn-kw">var</span> <span className="syn-var">form</span> = e.<span className="syn-prop">target</span>;{'\n'}
-                      {'    '}<span className="syn-kw">if</span> (!<span className="syn-var">form</span> || <span className="syn-var">form</span>.<span className="syn-prop">nodeName</span> !== <span className="syn-str">'FORM'</span>) <span className="syn-kw">return</span>;{'\n'}
-                      {'\n'}
-                      {'    '}<span className="syn-kw">try</span> &#123;{'\n'}
-                      {'      '}<span className="syn-kw">var</span> <span className="syn-var">formData</span> = <span className="syn-kw">new</span> <span className="syn-obj">FormData</span>(<span className="syn-var">form</span>);{'\n'}
-                      {'      '}<span className="syn-kw">var</span> <span className="syn-var">data</span> = <span className="syn-obj">Object</span>.<span className="syn-fn">fromEntries</span>(<span className="syn-var">formData</span>.<span className="syn-fn">entries</span>());{'\n'}
-                      {'\n'}
-                      {'      '}<span className="syn-var">data</span>.<span className="syn-prop">site_domain</span> = <span className="syn-obj">window</span>.<span className="syn-prop">location</span>.<span className="syn-prop">hostname</span>;{'\n'}
-                      {'      '}<span className="syn-var">data</span>.<span className="syn-prop">page_url</span> = <span className="syn-obj">window</span>.<span className="syn-prop">location</span>.<span className="syn-prop">href</span>;{'\n'}
-                      {'\n'}
-                      {'      '}<span className="syn-punct">// Automatically capture UTM parameters from URL for ad attribution</span>{'\n'}
-                      {'      '}<span className="syn-kw">var</span> <span className="syn-var">params</span> = <span className="syn-kw">new</span> <span className="syn-obj">URLSearchParams</span>(<span className="syn-obj">window</span>.<span className="syn-prop">location</span>.<span className="syn-prop">search</span>);{'\n'}
-                      {'      '}[<span className="syn-str">'utm_source'</span>, <span className="syn-str">'utm_medium'</span>, <span className="syn-str">'utm_campaign'</span>, <span className="syn-str">'utm_term'</span>, <span className="syn-str">'utm_content'</span>].<span className="syn-fn">forEach</span>(<span className="syn-kw">function</span>(k) &#123;{'\n'}
-                      {'        '}<span className="syn-kw">if</span> (<span className="syn-var">params</span>.<span className="syn-fn">get</span>(k)) <span className="syn-var">data</span>[k] = <span className="syn-var">params</span>.<span className="syn-fn">get</span>(k);{'\n'}
-                      {'      '}&#125;);{'\n'}
-                      {'\n'}
-                      {'      '}<span className="syn-kw">var</span> <span className="syn-var">jsonPayload</span> = <span className="syn-obj">JSON</span>.<span className="syn-fn">stringify</span>(<span className="syn-var">data</span>);{'\n'}
-                      {'\n'}
-                      {'      '}<span className="syn-punct">// Transmit silently using keepalive/sendBeacon (guarantees delivery across payment redirects)</span>{'\n'}
-                      {'      '}<span className="syn-kw">if</span> (<span className="syn-obj">navigator</span>.<span className="syn-prop">sendBeacon</span>) &#123;{'\n'}
-                      {'        '}<span className="syn-obj">navigator</span>.<span className="syn-fn">sendBeacon</span>(<span className="syn-var">crmEndpoint</span>, <span className="syn-kw">new</span> <span className="syn-obj">Blob</span>([<span className="syn-var">jsonPayload</span>], &#123; <span className="syn-prop">type</span>: <span className="syn-str">'application/json'</span> &#125;));{'\n'}
-                      {'      '}&#125; <span className="syn-kw">else</span> &#123;{'\n'}
-                      {'        '}<span className="syn-fn">fetch</span>(<span className="syn-var">crmEndpoint</span>, &#123;{'\n'}
-                      {'          '}<span className="syn-prop">method</span>: <span className="syn-str">'POST'</span>,{'\n'}
-                      {'          '}<span className="syn-prop">headers</span>: &#123; <span className="syn-str">'Content-Type'</span>: <span className="syn-str">'application/json'</span> &#125;,{'\n'}
-                      {'          '}<span className="syn-prop">body</span>: <span className="syn-var">jsonPayload</span>,{'\n'}
-                      {'          '}<span className="syn-prop">keepalive</span>: <span className="syn-kw">true</span>{'\n'}
-                      {'        '}&#125;).<span className="syn-fn">catch</span>(<span className="syn-kw">function</span>() &#123;&#125;);{'\n'}
-                      {'      '}&#125;{'\n'}
-                      {'    '}&#125; <span className="syn-kw">catch</span> (err) &#123;&#125;{'\n'}
-                      {'  '}&#125;, <span className="syn-kw">true</span>);{'\n'}
-                      &#125;)();{'\n'}
-                      <span className="syn-tag">&lt;/script&gt;</span>
-                    </pre>
-                  )}
-
-                  {scriptTab === 'server' && (
-                    <pre className="meta-script-code">
-                      <span className="syn-punct">// Server-Side Webhook (e.g. Next.js API route, Server Action, Express, or Checkout handler)</span>{'\n'}
-                      <span className="syn-punct">// 100% Ad-blocker immune &amp; runs asynchronously before payment gateway opens</span>{'\n'}
-                      {'\n'}
-                      <span className="syn-kw">async function</span> <span className="syn-fn">forwardLeadToCrm</span>(<span className="syn-var">customerData</span>, <span className="syn-var">utmParams</span> = &#123;&#125;) &#123;{'\n'}
-                      {'  '}<span className="syn-kw">const</span> <span className="syn-var">endpoint</span> = <span className="syn-str">'{currentEndpoint}'</span>;{'\n'}
-                      {'\n'}
-                      {'  '}<span className="syn-kw">try</span> &#123;{'\n'}
-                      {'    '}<span className="syn-kw">await</span> <span className="syn-fn">fetch</span>(<span className="syn-var">endpoint</span>, &#123;{'\n'}
-                      {'      '}<span className="syn-prop">method</span>: <span className="syn-str">'POST'</span>,{'\n'}
-                      {'      '}<span className="syn-prop">headers</span>: &#123; <span className="syn-str">'Content-Type'</span>: <span className="syn-str">'application/json'</span> &#125;,{'\n'}
-                      {'      '}<span className="syn-prop">body</span>: <span className="syn-obj">JSON</span>.<span className="syn-fn">stringify</span>(&#123;{'\n'}
-                      {'        '}<span className="syn-prop">site_domain</span>: <span className="syn-str">'yourwebsite.com'</span>,{'\n'}
-                      {'        '}<span className="syn-prop">name</span>: <span className="syn-var">customerData</span>.<span className="syn-prop">name</span> || <span className="syn-var">customerData</span>.<span className="syn-prop">fullName</span>,{'\n'}
-                      {'        '}<span className="syn-prop">email</span>: <span className="syn-var">customerData</span>.<span className="syn-prop">email</span>,{'\n'}
-                      {'        '}<span className="syn-prop">phone</span>: <span className="syn-var">customerData</span>.<span className="syn-prop">phone</span>,{'\n'}
-                      {'        '}<span className="syn-prop">city</span>: <span className="syn-var">customerData</span>.<span className="syn-prop">city</span> || <span className="syn-str">''</span>,{'\n'}
-                      {'        '}<span className="syn-prop">notes</span>: <span className="syn-var">customerData</span>.<span className="syn-prop">notes</span> || <span className="syn-str">'Checkout initiated'</span>,{'\n'}
-                      {'        '}<span className="syn-prop">utm_source</span>: <span className="syn-var">utmParams</span>.<span className="syn-prop">utm_source</span> || <span className="syn-var">utmParams</span>.<span className="syn-prop">source</span> || <span className="syn-str">''</span>,{'\n'}
-                      {'        '}<span className="syn-prop">utm_medium</span>: <span className="syn-var">utmParams</span>.<span className="syn-prop">utm_medium</span> || <span className="syn-var">utmParams</span>.<span className="syn-prop">medium</span> || <span className="syn-str">''</span>,{'\n'}
-                      {'        '}<span className="syn-prop">utm_campaign</span>: <span className="syn-var">utmParams</span>.<span className="syn-prop">utm_campaign</span> || <span className="syn-var">utmParams</span>.<span className="syn-prop">campaign</span> || <span className="syn-str">''</span>,{'\n'}
-                      {'        '}<span className="syn-prop">updates_consent</span>: <span className="syn-var">customerData</span>.<span className="syn-prop">whatsappConsent</span> || <span className="syn-kw">false</span>{'\n'}
-                      {'      '}&#125;){'\n'}
-                      {'    '}&#125;);{'\n'}
-                      {'  '}&#125; <span className="syn-kw">catch</span> (err) &#123;{'\n'}
-                      {'    '}<span className="syn-punct">// Non-blocking: never fail customer checkout if CRM has network delay</span>{'\n'}
-                      {'    '}<span className="syn-obj">console</span>.<span className="syn-fn">warn</span>(<span className="syn-str">'[simplecrm] Lead forward notice:'</span>, err);{'\n'}
-                      {'  '}&#125;{'\n'}
-                      &#125;
-                    </pre>
-                  )}
-
-                  {scriptTab === 'abandonment' && (
-                    <pre className="meta-script-code">
-                      <span className="syn-punct">&lt;!-- simplecrm Pre-Payment / Drop-off Capture --&gt;</span>{'\n'}
-                      <span className="syn-punct">&lt;!-- Captures contact info the instant visitor enters email or phone and moves to the next field --&gt;</span>{'\n'}
-                      <span className="syn-tag">&lt;script&gt;</span>{'\n'}
-                      (<span className="syn-kw">function</span>() &#123;{'\n'}
-                      {'  '}<span className="syn-kw">var</span> <span className="syn-var">crmEndpoint</span> = <span className="syn-str">'{currentEndpoint}'</span>;{'\n'}
-                      {'  '}<span className="syn-kw">var</span> <span className="syn-var">captured</span> = <span className="syn-kw">false</span>;{'\n'}
-                      {'\n'}
-                      {'  '}<span className="syn-obj">document</span>.<span className="syn-fn">addEventListener</span>(<span className="syn-str">'change'</span>, <span className="syn-kw">function</span>(e) &#123;{'\n'}
-                      {'    '}<span className="syn-kw">if</span> (<span className="syn-var">captured</span>) <span className="syn-kw">return</span>;{'\n'}
-                      {'    '}<span className="syn-kw">var</span> <span className="syn-var">el</span> = e.<span className="syn-prop">target</span>;{'\n'}
-                      {'    '}<span className="syn-kw">if</span> (!<span className="syn-var">el</span> || (<span className="syn-var">el</span>.<span className="syn-prop">type</span> !== <span className="syn-str">'email'</span> &amp;&amp; <span className="syn-var">el</span>.<span className="syn-prop">name</span> !== <span className="syn-str">'email'</span> &amp;&amp; <span className="syn-var">el</span>.<span className="syn-prop">name</span> !== <span className="syn-str">'phone'</span> &amp;&amp; <span className="syn-var">el</span>.<span className="syn-prop">type</span> !== <span className="syn-str">'tel'</span>)) <span className="syn-kw">return</span>;{'\n'}
-                      {'\n'}
-                      {'    '}<span className="syn-kw">var</span> <span className="syn-var">form</span> = <span className="syn-var">el</span>.<span className="syn-fn">closest</span>(<span className="syn-str">'form'</span>);{'\n'}
-                      {'    '}<span className="syn-kw">if</span> (!<span className="syn-var">form</span>) <span className="syn-kw">return</span>;{'\n'}
-                      {'\n'}
-                      {'    '}<span className="syn-kw">try</span> &#123;{'\n'}
-                      {'      '}<span className="syn-kw">var</span> <span className="syn-var">data</span> = <span className="syn-obj">Object</span>.<span className="syn-fn">fromEntries</span>(<span className="syn-kw">new</span> <span className="syn-obj">FormData</span>(<span className="syn-var">form</span>).<span className="syn-fn">entries</span>());{'\n'}
-                      {'      '}<span className="syn-kw">if</span> (<span className="syn-var">data</span>.<span className="syn-prop">email</span> || <span className="syn-var">data</span>.<span className="syn-prop">phone</span>) &#123;{'\n'}
-                      {'        '}<span className="syn-var">data</span>.<span className="syn-prop">site_domain</span> = <span className="syn-obj">window</span>.<span className="syn-prop">location</span>.<span className="syn-prop">hostname</span>;{'\n'}
-                      {'        '}<span className="syn-var">data</span>.<span className="syn-prop">notes</span> = <span className="syn-str">'Pre-payment lead (captured on input)'</span>;{'\n'}
-                      {'\n'}
-                      {'        '}<span className="syn-kw">var</span> <span className="syn-var">params</span> = <span className="syn-kw">new</span> <span className="syn-obj">URLSearchParams</span>(<span className="syn-obj">window</span>.<span className="syn-prop">location</span>.<span className="syn-prop">search</span>);{'\n'}
-                      {'        '}[<span className="syn-str">'utm_source'</span>, <span className="syn-str">'utm_medium'</span>, <span className="syn-str">'utm_campaign'</span>].<span className="syn-fn">forEach</span>(<span className="syn-kw">function</span>(k) &#123;{'\n'}
-                      {'          '}<span className="syn-kw">if</span> (<span className="syn-var">params</span>.<span className="syn-fn">get</span>(k)) <span className="syn-var">data</span>[k] = <span className="syn-var">params</span>.<span className="syn-fn">get</span>(k);{'\n'}
-                      {'        '}&#125;);{'\n'}
-                      {'\n'}
-                      {'        '}<span className="syn-kw">if</span> (<span className="syn-obj">navigator</span>.<span className="syn-prop">sendBeacon</span>) &#123;{'\n'}
-                      {'          '}<span className="syn-obj">navigator</span>.<span className="syn-fn">sendBeacon</span>(<span className="syn-var">crmEndpoint</span>, <span className="syn-kw">new</span> <span className="syn-obj">Blob</span>([<span className="syn-obj">JSON</span>.<span className="syn-fn">stringify</span>(<span className="syn-var">data</span>)], &#123; <span className="syn-prop">type</span>: <span className="syn-str">'application/json'</span> &#125;));{'\n'}
-                      {'          '}<span className="syn-var">captured</span> = <span className="syn-kw">true</span>;{'\n'}
-                      {'        '}&#125;{'\n'}
-                      {'      '}&#125;{'\n'}
-                      {'    '}&#125; <span className="syn-kw">catch</span> (err) &#123;&#125;{'\n'}
-                      {'  '}&#125;, <span className="syn-kw">true</span>);{'\n'}
-                      &#125;)();{'\n'}
-                      <span className="syn-tag">&lt;/script&gt;</span>
-                    </pre>
-                  )}
-
-                  {scriptTab === 'curl' && (
-                    <pre className="meta-script-code">
-                      <span className="syn-fn">curl</span> -X POST <span className="syn-str">"{currentEndpoint}"</span> \{'\n'}
-                      {'  '}-H <span className="syn-str">"Content-Type: application/json"</span> \{'\n'}
-                      {'  '}-d <span className="syn-str">'&#123;{'\n'}
-                      {'    '}"site_domain": "yourwebsite.com",{'\n'}
-                      {'    '}"name": "Alex Johnson",{'\n'}
-                      {'    '}"email": "alex@example.com",{'\n'}
-                      {'    '}"phone": "+91 9876543210",{'\n'}
-                      {'    '}"city": "Mumbai",{'\n'}
-                      {'    '}"utm_source": "meta_ads",{'\n'}
-                      {'    '}"utm_campaign": "march_growth"{'\n'}
-                      {'  '}&#125;'</span>
-                    </pre>
-                  )}
-                </div>
+                  {oneLinePixelSnippet}
+                </code>
               </div>
             </div>
 
-            <div className="meta-modal-footer" style={{ padding: '14px 22px', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                {selectedPipeline && (
-                  <span style={{ fontSize: '12px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                    <GitBranch size={13} color="#94a3b8" />
-                    <span>Routing to <strong>{selectedPipeline.name}</strong></span>
-                  </span>
-                )}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <button
-                  type="button"
-                  className="meta-modal-btn-cancel"
-                  onClick={() => setSelectedScriptForm(null)}
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  className={`btn-meta-primary ${scriptCopied ? 'is-copied' : ''}`}
-                  onClick={handleCopyScript}
-                >
-                  {scriptCopied ? (
-                    <>
-                      <Check size={14} color="#ffffff" />
-                      <span>Copied to Clipboard</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={14} color="#ffffff" />
-                      <span>Copy Code</span>
-                    </>
-                  )}
-                </button>
-              </div>
+            <div className="admin-modal-footer">
+              <button type="button" className="btn-minimal" onClick={() => setIsPixelModalOpen(false)}>
+                Close
+              </button>
+              <button
+                type="button"
+                className="btn-minimal-save"
+                onClick={handleCopyPixel}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
+                {pixelCopied ? <Check size={14} /> : <Copy size={14} />}
+                <span>{pixelCopied ? 'Copied' : 'Copy Pixel'}</span>
+              </button>
             </div>
           </div>
         </div>,
         document.body
       )}
 
-      {/* Clean Create Modal */}
-      {isModalOpen && createPortal(
-        <div className="meta-modal-backdrop" onClick={() => !isCreating && setIsModalOpen(false)}>
-          <div className="meta-modal" style={{ maxWidth: '440px' }} onClick={(e) => e.stopPropagation()}>
-            <div className="meta-modal-header" style={{ padding: '18px 22px 14px' }}>
-              <div>
-                <h3 className="meta-modal-title" style={{ fontSize: '16px' }}>New Website Form</h3>
-                <p className="meta-modal-subtitle" style={{ fontSize: '12px', marginTop: '2px', color: '#64748b' }}>
-                  Create an endpoint to capture leads into a designated pipeline.
-                </p>
+      {/* Modal: Detect Forms */}
+      {isDetectModalOpen && createPortal(
+        <div className="admin-modal-backdrop" onClick={() => !isDetecting && setIsDetectModalOpen(false)}>
+          <div
+            className="admin-modal-card"
+            style={{ maxWidth: '480px' }}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+          >
+            <form onSubmit={handleDetectForms}>
+              <div className="admin-modal-header">
+                <div className="admin-modal-title-group">
+                  <h2 className="admin-modal-title">Detect Website Forms</h2>
+                  <span className="admin-modal-subtitle">Scan a page URL or sync forms found by your pixel</span>
+                </div>
+                <button
+                  type="button"
+                  className="admin-modal-close-btn"
+                  onClick={() => setIsDetectModalOpen(false)}
+                  disabled={isDetecting}
+                  aria-label="Close"
+                >
+                  <X size={16} />
+                </button>
               </div>
-              <button
-                type="button"
-                className="meta-modal-close-btn"
-                onClick={() => !isCreating && setIsModalOpen(false)}
-                aria-label="Close"
-              >
-                <X size={16} />
-              </button>
-            </div>
 
-            <form onSubmit={handleCreateForm}>
-              <div className="meta-modal-body" style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
-                    Form Name
-                  </label>
+              <div className="admin-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ position: 'relative' }}>
+                  <Globe
+                    size={15}
+                    style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}
+                  />
                   <input
                     type="text"
                     autoFocus
-                    required
-                    className="meta-input-field"
-                    placeholder="e.g. Checkout Enrolment Form"
-                    value={newFormName}
-                    onChange={(e) => setNewFormName(e.target.value)}
+                    value={scanUrl}
+                    onChange={(e) => setScanUrl(e.target.value)}
+                    placeholder="https://yourwebsite.com/contact (optional)"
+                    disabled={isDetecting}
                     style={{
                       width: '100%',
                       height: '38px',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      padding: '0 12px',
+                      padding: '0 12px 0 34px',
                       fontSize: '13px',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '7px',
+                      outline: 'none',
                       boxSizing: 'border-box'
                     }}
                   />
                 </div>
 
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
-                    Route Leads to Pipeline
-                  </label>
-                  <select
-                    value={newFormPipelineId}
-                    onChange={(e) => setNewFormPipelineId(e.target.value)}
+                {detectFeedback && (
+                  <div
                     style={{
-                      width: '100%',
-                      height: '38px',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      padding: '0 12px',
-                      fontSize: '13px',
-                      boxSizing: 'border-box',
-                      background: '#ffffff',
-                      color: '#0f172a'
+                      padding: '9px 12px',
+                      borderRadius: '7px',
+                      fontSize: '12.5px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      backgroundColor:
+                        detectFeedback.type === 'success'
+                          ? '#ecfdf5'
+                          : detectFeedback.type === 'warning'
+                          ? '#fffbeb'
+                          : '#fef2f2',
+                      color:
+                        detectFeedback.type === 'success'
+                          ? '#065f46'
+                          : detectFeedback.type === 'warning'
+                          ? '#92400e'
+                          : '#991b1b'
                     }}
                   >
-                    {pipelines.length === 0 ? (
-                      <option value="">Default Pipeline</option>
-                    ) : (
-                      pipelines.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                  <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#64748b' }}>
-                    Incoming submissions will automatically appear in this pipeline's entry stage.
-                  </p>
-                </div>
+                    {detectFeedback.type === 'success' ? <ShieldCheck size={15} /> : <AlertCircle size={15} />}
+                    <span>{detectFeedback.text}</span>
+                  </div>
+                )}
               </div>
 
-              <div className="meta-modal-footer" style={{ padding: '14px 22px' }}>
+              <div className="admin-modal-footer">
                 <button
                   type="button"
-                  className="meta-modal-btn-cancel"
-                  onClick={() => setIsModalOpen(false)}
-                  disabled={isCreating}
+                  className="btn-minimal"
+                  onClick={() => setIsDetectModalOpen(false)}
+                  disabled={isDetecting}
                 >
-                  Cancel
+                  Close
                 </button>
                 <button
                   type="submit"
-                  className="btn-meta-primary"
-                  disabled={!newFormName.trim() || isCreating}
+                  className="btn-minimal-save"
+                  disabled={isDetecting}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                 >
-                  {isCreating ? 'Creating...' : 'Create Form'}
+                  {isDetecting ? <RefreshCw size={14} className="spin" /> : <Search size={14} />}
+                  <span>{isDetecting ? 'Detecting...' : 'Detect Forms'}</span>
                 </button>
               </div>
             </form>
