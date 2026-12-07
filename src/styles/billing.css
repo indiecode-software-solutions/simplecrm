@@ -1,7 +1,7 @@
 /* Billing, Seat Utilization & Day-15 Trial Expiration Paywall Styles */
 
 .billing-paywall-shell {
-  min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
   background: #fafafa;
   color: #09090b;
@@ -1197,7 +1197,7 @@
 
 /* Member Trial Feedback (Cardless Minimal Experience) */
 .billing-cardless-shell {
-  min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
   background-color: var(--bg-main, #fafafa);
   display: flex;

@@ -8,7 +8,7 @@
    ========================================================================== */
 .pricing-page-root {
   background-color: #FAFAFA;
-  min-height: 100vh;
+  min-height: 100dvh;
   color: #09090B;
   font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   overflow-x: hidden;

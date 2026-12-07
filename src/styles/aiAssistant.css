@@ -232,7 +232,7 @@
   width: 340px;
   height: 480px;
   max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 14px;

@@ -1,7 +1,7 @@
 /* Master Admin Login & Platform Console Styles */
 
 .master-login-page {
-  min-height: 100vh;
+  min-height: 100dvh;
   min-height: 100dvh;
   width: 100%;
   background-color: var(--color-white);

@@ -3579,7 +3579,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                         <rect x="1" y="1" width="calc(100% - 2px)" height="calc(100% - 2px)" rx="8" ry="8" />
                       </svg>
                       <div className="lead-card-header-handle" style={{ cursor: 'default' }}>
-                        <span className="lead-card-name" title={draggedLead.name}>{draggedLead.name}</span>
+                        <div className="lead-card-title-group">
+                          <span className="lead-card-name" title={draggedLead.name}>{draggedLead.name}</span>
+                        </div>
                         {resolveAssignee(draggedLead.assigned_to || draggedLead.assignedTo) && (
                           <div className="lead-card-assign-wrap" style={{ pointerEvents: 'none' }}>
                             <span className="lead-card-assignee-badge">
@@ -3591,19 +3593,19 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                       <div className="lead-card-contact-info">
                         {draggedLead.phone && (
                           <div className="lead-card-contact-row">
-                            <Phone size={13} strokeWidth={2} className="lead-contact-icon" />
+                            <span className="lead-card-field-label">Phone :</span>
                             <span>{formatPhoneNumber(draggedLead.phone)}</span>
                           </div>
                         )}
                         {draggedLead.email && (
                           <div className="lead-card-contact-row">
-                            <Mail size={13} strokeWidth={2} className="lead-contact-icon" />
+                            <span className="lead-card-field-label">Email :</span>
                             <span>{draggedLead.email}</span>
                           </div>
                         )}
                         {draggedLead.city && (
                           <div className="lead-card-contact-row">
-                            <MapPin size={13} strokeWidth={2} className="lead-contact-icon" />
+                            <span className="lead-card-field-label">City :</span>
                             <span>{draggedLead.city}</span>
                           </div>
                         )}

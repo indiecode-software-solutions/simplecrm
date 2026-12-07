@@ -2,8 +2,8 @@
 .dashboard-root {
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  max-height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
   width: 100vw;
   background-color: var(--bg-chrome); /* #f3f4f4 for chrome */
   color: var(--text-primary);
@@ -191,8 +191,8 @@
   flex: 1;
   min-height: 0; /* Ensures flex children can scroll */
   width: 100%;
-  height: calc(100vh - 64px);
-  max-height: calc(100vh - 64px);
+  height: calc(100dvh - 64px);
+  max-height: calc(100dvh - 64px);
   overflow: hidden;
   background-color: var(--bg-chrome);
 }
@@ -1363,8 +1363,8 @@
   }
 
   .dashboard-workspace {
-    height: calc(100vh - 56px - env(safe-area-inset-top, 0px));
-    max-height: calc(100vh - 56px - env(safe-area-inset-top, 0px));
+    height: calc(100dvh - 56px - env(safe-area-inset-top, 0px));
+    max-height: calc(100dvh - 56px - env(safe-area-inset-top, 0px));
     overflow-x: hidden;
     max-width: 100vw;
   }
@@ -2087,7 +2087,7 @@
   width: 52px;
   height: 52px;
   border-radius: 12px;
-  background: linear-gradient(135deg, #18181b 0%, #27272a 100%);
+  background: linear-gradient(135deg in oklch, #18181b 0%, #27272a 100%);
   color: #ffffff;
   display: flex;
   align-items: center;
