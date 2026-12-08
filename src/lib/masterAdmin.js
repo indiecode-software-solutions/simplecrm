@@ -165,6 +165,16 @@ export async function createMasterWorkspace(token, payload) {
   );
 }
 
+export async function deleteMasterCompany(token, companyId) {
+  return callMasterFunction(
+    {
+      action: 'delete_company',
+      companyId,
+    },
+    token
+  );
+}
+
 export async function updateMasterSupportTicket(token, ticketId, status, resolutionNote = '') {
   return callMasterFunction(
     {

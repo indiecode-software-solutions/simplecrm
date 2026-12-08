@@ -958,6 +958,54 @@ Deno.serve(async (req) => {
       });
     }
 
+    if (action === "delete_company") {
+      const companyId = String(body.companyId || "").trim();
+      if (!companyId) {
+        return masterJsonResponse({ success: false, error: "companyId is required." }, 400);
+      }
+      if (companyId === "00000000-0000-4000-8000-000000000001") {
+        return masterJsonResponse(
+          { success: false, error: "Primary platform workspace cannot be deleted." },
+          400
+        );
+      }
+
+      const { data: existing, error: fetchErr } = await adminClient
+        .from("companies")
+        .select("id, name, slug, is_billing_exempt, subscription_status")
+        .eq("id", companyId)
+        .maybeSingle();
+
+      if (fetchErr || !existing) {
+        return masterJsonResponse({ success: false, error: "Workspace not found." }, 404);
+      }
+
+      const { error: delErr } = await adminClient
+        .from("companies")
+        .delete()
+        .eq("id", companyId);
+
+      if (delErr) {
+        return masterJsonResponse(
+          { success: false, error: delErr.message || "Failed to delete workspace." },
+          500
+        );
+      }
+
+      await logPlatformAudit(adminClient, {
+        actor: session.admin,
+        action: "delete_company",
+        targetCompanyId: companyId,
+        details: {
+          company_name: existing.name,
+          slug: existing.slug,
+          subscription_status: existing.subscription_status,
+        },
+      });
+
+      return masterJsonResponse({ success: true, deletedId: companyId });
+    }
+
     if (action === "update_support_ticket") {
       const ticketId = String(body.ticketId || "").trim();
       const nextStatus = String(body.status || "").trim();
@@ -1098,6 +1146,54 @@ Deno.serve(async (req) => {
         adminUser: res.adminUser,
         tempPassword: res.tempPassword,
       });
+    }
+
+    if (action === "delete_company") {
+      const companyId = String(body.companyId || "").trim();
+      if (!companyId) {
+        return masterJsonResponse({ success: false, error: "companyId is required." }, 400);
+      }
+      if (companyId === "00000000-0000-4000-8000-000000000001") {
+        return masterJsonResponse(
+          { success: false, error: "Primary platform workspace cannot be deleted." },
+          400
+        );
+      }
+
+      const { data: existing, error: fetchErr } = await adminClient
+        .from("companies")
+        .select("id, name, slug, is_billing_exempt, subscription_status")
+        .eq("id", companyId)
+        .maybeSingle();
+
+      if (fetchErr || !existing) {
+        return masterJsonResponse({ success: false, error: "Workspace not found." }, 404);
+      }
+
+      const { error: delErr } = await adminClient
+        .from("companies")
+        .delete()
+        .eq("id", companyId);
+
+      if (delErr) {
+        return masterJsonResponse(
+          { success: false, error: delErr.message || "Failed to delete workspace." },
+          500
+        );
+      }
+
+      await logPlatformAudit(adminClient, {
+        actor: session.admin,
+        action: "delete_company",
+        targetCompanyId: companyId,
+        details: {
+          company_name: existing.name,
+          slug: existing.slug,
+          subscription_status: existing.subscription_status,
+        },
+      });
+
+      return masterJsonResponse({ success: true, deletedId: companyId });
     }
 
     if (action === "reset_crm_user_password") {

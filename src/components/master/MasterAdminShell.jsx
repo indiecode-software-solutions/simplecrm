@@ -14,11 +14,13 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
   Users,
 } from 'lucide-react';
 import {
   changeMasterPassword,
   createPlatformAdmin,
+  deleteMasterCompany,
   fetchMasterOverview,
   provisionMasterEnrollment,
   togglePlatformAdmin,
@@ -101,6 +103,7 @@ export default function MasterAdminShell({ session, onLogout }) {
   const [statusFilter, setStatusFilter] = useState('all');
   const [ticketFilter, setTicketFilter] = useState('open');
   const [selectedCompany, setSelectedCompany] = useState(null);
+  const [deletingCompanyId, setDeletingCompanyId] = useState(null);
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [busyId, setBusyId] = useState('');
@@ -142,6 +145,24 @@ export default function MasterAdminShell({ session, onLogout }) {
       platformAdmins: res.platformAdmins || [],
     }));
     setIsLoading(false);
+  };
+
+  const handleDeleteWorkspace = async (comp) => {
+    if (!comp?.id || deletingCompanyId) return;
+    const confirmed = window.confirm(
+      `Permanently delete workspace "${comp.name}" and all its users, leads, and data? This cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    setDeletingCompanyId(comp.id);
+    const res = await deleteMasterCompany(token, comp.id);
+    setDeletingCompanyId(null);
+    if (!res?.success) {
+      window.alert(res?.error || 'Failed to delete workspace.');
+      return;
+    }
+    if (selectedCompany?.id === comp.id) setSelectedCompany(null);
+    loadData();
   };
 
   useEffect(() => {
@@ -610,13 +631,31 @@ export default function MasterAdminShell({ session, onLogout }) {
                                     ₹{Number(comp.price_per_seat_inr || 999).toLocaleString('en-IN')}
                                   </td>
                                   <td style={{ textAlign: 'right' }}>
-                                    <button
-                                      type="button"
-                                      className="master-manage-btn"
-                                      onClick={() => setSelectedCompany(comp)}
-                                    >
-                                      Manage
-                                    </button>
+                                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                      <button
+                                        type="button"
+                                        className="master-manage-btn"
+                                        onClick={() => setSelectedCompany(comp)}
+                                      >
+                                        Manage
+                                      </button>
+                                      {!comp.is_billing_exempt && (
+                                        <button
+                                          type="button"
+                                          className="master-manage-btn"
+                                          style={{ color: '#dc2626', borderColor: '#fecaca', padding: '5px 8px' }}
+                                          title={`Delete ${comp.name}`}
+                                          disabled={deletingCompanyId === comp.id}
+                                          onClick={() => handleDeleteWorkspace(comp)}
+                                        >
+                                          {deletingCompanyId === comp.id ? (
+                                            <Loader2 size={13} className="spin" />
+                                          ) : (
+                                            <Trash2 size={13} />
+                                          )}
+                                        </button>
+                                      )}
+                                    </div>
                                   </td>
                                 </tr>
                               );
