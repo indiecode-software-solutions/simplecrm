@@ -663,6 +663,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
                           </label>
                           <input
                             type="text"
+                            name="name"
                             placeholder="e.g. Rahul Sharma"
                             value={leadFormData.name}
                             onChange={(e) => {
@@ -683,6 +684,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
                           </label>
                           <input
                             type="email"
+                            name="email"
                             placeholder="name@company.com"
                             value={leadFormData.workEmail}
                             onChange={(e) => {
@@ -703,6 +705,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
                           </label>
                           <input
                             type="tel"
+                            name="phone"
                             placeholder="+91 98765 43210"
                             value={leadFormData.phone}
                             onChange={(e) => {
@@ -724,6 +727,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
                           <div className="pricing-team-size-wrap">
                             <input
                               type="text"
+                              name="seats"
                               value={seatsInput}
                               onFocus={(e) => {
                                 if (seatsInput.includes('Enterprise') || seatsInput.includes('25+')) {
