@@ -801,6 +801,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
                           </label>
                           <input
                             type="text"
+                            name="company"
                             placeholder="e.g. Acme Growth Studio"
                             value={leadFormData.companyName}
                             onChange={(e) => {
