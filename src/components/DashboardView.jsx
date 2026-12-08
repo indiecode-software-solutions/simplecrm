@@ -253,30 +253,6 @@ export default function DashboardView({
 
   const [isWrappedOpen, setIsWrappedOpen] = useState(false);
   const rewindLive = isRewindLiveWindow();
-
-  useEffect(() => {
-    if (!rewindLive || !user) return;
-    const key = getRewindSeenStorageKey(user, activeCompanyId);
-    try {
-      if (!localStorage.getItem(key)) {
-        setIsWrappedOpen(true);
-      }
-    } catch (e) {
-      // ignore storage errors
-    }
-  }, [rewindLive, user?.id, activeCompanyId]);
-
-  const handleCloseWrapped = () => {
-    if (user) {
-      const key = getRewindSeenStorageKey(user, activeCompanyId);
-      try {
-        localStorage.setItem(key, '1');
-      } catch (e) {
-        // ignore storage errors
-      }
-    }
-    setIsWrappedOpen(false);
-  };
   const [isPipelineConfiguring, setIsPipelineConfiguring] = useState(false);
   const [laterOnPrefill, setLaterOnPrefill] = useState(null);
   const [hasVisitedLaterOn, setHasVisitedLaterOn] = useState(validInitialTab === 'LaterOn');
@@ -607,6 +583,30 @@ export default function DashboardView({
 
   // Fetch live leads & deals & users & pipelines from Supabase + subscribe to realtime
   const activeCompanyId = getActiveCompanyId() || user?.company_id || null;
+
+  useEffect(() => {
+    if (!rewindLive || !user) return;
+    const key = getRewindSeenStorageKey(user, activeCompanyId);
+    try {
+      if (!localStorage.getItem(key)) {
+        setIsWrappedOpen(true);
+      }
+    } catch (e) {
+      // ignore storage errors
+    }
+  }, [rewindLive, user?.id, activeCompanyId]);
+
+  const handleCloseWrapped = () => {
+    if (user) {
+      const key = getRewindSeenStorageKey(user, activeCompanyId);
+      try {
+        localStorage.setItem(key, '1');
+      } catch (e) {
+        // ignore storage errors
+      }
+    }
+    setIsWrappedOpen(false);
+  };
 
   useEffect(() => {
     let isMounted = true;
