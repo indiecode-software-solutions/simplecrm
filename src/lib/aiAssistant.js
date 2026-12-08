@@ -526,10 +526,18 @@ export function queryLocalCrmEngine(userQuery, { leads = [], deals = [], pipelin
     return q.includes(rLower) || (firstWord.length > 2 && q.includes(firstWord));
   });
 
-  // Multi-turn conversational context resolution: resolve pronouns like "he", "she", "him", "his", "her"
-  if (!matchedRep && chatHistory && chatHistory.length > 0) {
+  // Multi-turn conversational context resolution: ONLY resolve pronouns like "he", "she", "him", "his", "her"
+  // and never match rep names from the assistant's own generic help/welcome message.
+  const hasRepPronoun = /\b(he|him|his|she|her|they|them|their)\b/i.test(q);
+  if (!matchedRep && hasRepPronoun && chatHistory && chatHistory.length > 0) {
     for (let i = chatHistory.length - 1; i >= 0; i--) {
       const prevText = (chatHistory[i].text || '').toLowerCase();
+      if (
+        prevText.includes('i am your crm ai assistant') ||
+        prevText.includes('here are things you can ask me')
+      ) {
+        continue;
+      }
       const prevRep = repNames.find((r) => {
         const rLower = r.toLowerCase();
         const firstWord = rLower.split(' ')[0];
@@ -620,34 +628,49 @@ export function queryLocalCrmEngine(userQuery, { leads = [], deals = [], pipelin
   const isAskingYesterday = /\b(yesterday|yesterday's)\b/i.test(q);
   const isAskingThisWeek = /\b(this week|past week|past 7 days|last 7 days|weekly)\b/i.test(q);
   const isAskingDistribution = /\b(distribution|breakdown|split|ratio|by stage|spread|funnel)\b/i.test(q);
-  const isAskingInflowCount = /\b(how many|count|total|number of|inflow|came|arrived|received|incoming|new)\b/i.test(q) && /\b(lead|leads)\b/i.test(q);
+  const isAskingInbound = /\b(inbound|sales)\b/i.test(q);
+  const isAskingInflowCount =
+    (/\b(how many|count|total|number of|inflow|came|arrived|received|incoming|new|all)\b/i.test(q) && /\b(lead|leads)\b/i.test(q)) ||
+    q === 'all';
 
   if (
-    (isAskingToday || isAskingYesterday || isAskingThisWeek || isAskingDistribution) &&
-    (isAskingInflowCount || isAskingDistribution || /\b(lead|leads|came|new)\b/i.test(q))
+    isAskingInflowCount ||
+    ((isAskingToday || isAskingYesterday || isAskingThisWeek || isAskingDistribution) &&
+      (isAskingDistribution || /\b(lead|leads|came|new)\b/i.test(q)))
   ) {
+    const coldPipelineIds = new Set(
+      (pipelinesList || [])
+        .filter((p) => p.pipeline_type === 'cold')
+        .map((p) => p.id)
+    );
+    const basePool = isAskingInbound
+      ? scopedLeads.filter((l) => !l.pipeline_id || !coldPipelineIds.has(l.pipeline_id))
+      : scopedLeads;
+
     let targetLeads = [];
     let periodTitle = '';
     let periodSubtitle = '';
 
     if (isAskingToday) {
-      targetLeads = context.leadsToday || [];
-      periodTitle = "Today's Lead Inflow & Distribution";
+      targetLeads = (context.leadsToday || []).filter((l) => !isAskingInbound || !l.pipeline_id || !coldPipelineIds.has(l.pipeline_id));
+      periodTitle = isAskingInbound ? "Today's Inbound Lead Inflow" : "Today's Lead Inflow & Distribution";
       periodSubtitle = new Date().toLocaleDateString('en-IN', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
     } else if (isAskingYesterday) {
-      targetLeads = context.leadsYesterday || [];
-      periodTitle = "Yesterday's Lead Inflow & Distribution";
+      targetLeads = (context.leadsYesterday || []).filter((l) => !isAskingInbound || !l.pipeline_id || !coldPipelineIds.has(l.pipeline_id));
+      periodTitle = isAskingInbound ? "Yesterday's Inbound Lead Inflow" : "Yesterday's Lead Inflow & Distribution";
       const yDate = new Date(Date.now() - 24 * 60 * 60 * 1000);
       periodSubtitle = yDate.toLocaleDateString('en-IN', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
     } else if (isAskingThisWeek) {
-      targetLeads = context.leadsPast7Days || [];
-      periodTitle = "Past 7 Days Lead Inflow & Distribution";
+      targetLeads = (context.leadsPast7Days || []).filter((l) => !isAskingInbound || !l.pipeline_id || !coldPipelineIds.has(l.pipeline_id));
+      periodTitle = isAskingInbound ? "Past 7 Days Inbound Lead Inflow" : "Past 7 Days Lead Inflow & Distribution";
       periodSubtitle = "Rolling 7-day window";
     } else {
-      // General all-time distribution
-      targetLeads = scopedLeads;
-      periodTitle = "CRM Lead & Stage Distribution";
-      periodSubtitle = `All ${scopedLeads.length} accessible leads`;
+      // General all-time distribution / total count
+      targetLeads = basePool;
+      periodTitle = isAskingInbound ? "Total Inbound Leads" : "CRM Lead & Stage Distribution";
+      periodSubtitle = isAskingInbound
+        ? `${basePool.length} inbound leads (across ${scopedLeads.length} total CRM leads)`
+        : `All ${scopedLeads.length} accessible leads`;
     }
 
     const totalInPeriod = targetLeads.length;

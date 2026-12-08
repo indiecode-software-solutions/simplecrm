@@ -60,6 +60,7 @@ import BillingSeatsView from './billing/BillingSeatsView';
 import '../styles/billing.css';
 import { hasPermission, getDashboardScope, getAnalyticsScope, canUserManageBilling } from '../lib/permissions';
 import { getStoredActivities } from '../lib/activities';
+import { isRewindLiveWindow, getRewindSeenStorageKey } from '../lib/wrappedStats';
 import LeadsView from './LeadsView';
 import MessagesView from './MessagesView';
 import TodosView from './TodosView';
@@ -73,6 +74,7 @@ import AnalyticsView from './AnalyticsView';
 import NotificationDrawer from './NotificationDrawer';
 import SupportDrawer from './SupportDrawer';
 import AiAssistantWidget from './AiAssistantWidget';
+import WrappedModal from './WrappedModal';
 import { getStoredNotifications, clearAllNotifications, markAllNotificationsRead, addNotification } from '../lib/notifications';
 import { fetchAdAccountBudget } from '../lib/metaSdk';
 import { checkAndRunDailyAutoBackup } from '../lib/backups';
@@ -249,6 +251,32 @@ export default function DashboardView({
     initialLoc.operationsSub || 'overview'
   );
 
+  const [isWrappedOpen, setIsWrappedOpen] = useState(false);
+  const rewindLive = isRewindLiveWindow();
+
+  useEffect(() => {
+    if (!rewindLive || !user) return;
+    const key = getRewindSeenStorageKey(user, activeCompanyId);
+    try {
+      if (!localStorage.getItem(key)) {
+        setIsWrappedOpen(true);
+      }
+    } catch (e) {
+      // ignore storage errors
+    }
+  }, [rewindLive, user?.id, activeCompanyId]);
+
+  const handleCloseWrapped = () => {
+    if (user) {
+      const key = getRewindSeenStorageKey(user, activeCompanyId);
+      try {
+        localStorage.setItem(key, '1');
+      } catch (e) {
+        // ignore storage errors
+      }
+    }
+    setIsWrappedOpen(false);
+  };
   const [isPipelineConfiguring, setIsPipelineConfiguring] = useState(false);
   const [laterOnPrefill, setLaterOnPrefill] = useState(null);
   const [hasVisitedLaterOn, setHasVisitedLaterOn] = useState(validInitialTab === 'LaterOn');
@@ -1201,6 +1229,17 @@ export default function DashboardView({
         </div>
 
         <div className="header-right-cluster">
+          {rewindLive && (
+            <button
+              type="button"
+              className="header-wrapped-btn"
+              onClick={() => setIsWrappedOpen(true)}
+              title="Open Simply Rewind"
+            >
+              <TrendingUp size={13} strokeWidth={2.2} />
+              <span>Simply Rewind</span>
+            </button>
+          )}
           {(() => {
             const canSeeTrialChip = user?.role === 'admin' || canManageBilling;
             if (!canSeeTrialChip || activeTab === 'Billing') return null;
@@ -2185,6 +2224,18 @@ export default function DashboardView({
           </div>
         </div>
       )}
+
+      {/* CRM Wrapped Interactive Story Modal */}
+      <WrappedModal
+        isOpen={isWrappedOpen}
+        onClose={handleCloseWrapped}
+        leads={leads}
+        deals={deals}
+        activities={activities}
+        users={usersList}
+        companyName={activeCompanyMeta?.name || 'Your Workspace'}
+        currentUser={user}
+      />
 
       {/* Slide-in Notifications Drawer */}
       <NotificationDrawer
