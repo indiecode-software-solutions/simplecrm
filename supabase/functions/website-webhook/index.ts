@@ -476,11 +476,7 @@ Deno.serve(async (req) => {
         };
 
         const resolvedName =
-          (!existingLead.name ||
-            existingLead.name === "Website Lead" ||
-            existingLead.name === "Unknown") &&
-          finalName &&
-          finalName !== "Website Lead"
+          finalName && finalName !== "Website Lead" && finalName !== "Unknown"
             ? finalName
             : existingLead.name || finalName;
 
@@ -494,9 +490,9 @@ Deno.serve(async (req) => {
           time: timeStr,
         };
 
-        if (!existingLead.email && finalEmail) updatePayload.email = finalEmail;
-        if (!existingLead.phone && finalPhone) updatePayload.phone = finalPhone;
-        if (!existingLead.city && finalCity) updatePayload.city = finalCity;
+        if (finalEmail) updatePayload.email = finalEmail;
+        if (finalPhone) updatePayload.phone = finalPhone;
+        if (finalCity) updatePayload.city = finalCity;
 
         if (finalNotes) {
           updatePayload.notes = existingLead.notes
