@@ -487,7 +487,6 @@ Deno.serve(async (req) => {
           form_name: connectedForm.form_name || "Website Form",
           created_at: nowIso,
           date: dateStr,
-          time: timeStr,
         };
 
         if (finalEmail) updatePayload.email = finalEmail;
