@@ -406,11 +406,15 @@ Deno.serve(async (req) => {
       let existingLead: Record<string, any> | null = null;
 
       if (cleanEmail) {
-        const { data: leadByEmail } = await adminClient
+        let emailQuery = adminClient
           .from("leads")
           .select("*")
           .eq("company_id", companyId)
-          .ilike("email", cleanEmail)
+          .ilike("email", cleanEmail);
+        if (targetPipelineId) {
+          emailQuery = emailQuery.eq("pipeline_id", targetPipelineId);
+        }
+        const { data: leadByEmail } = await emailQuery
           .order("created_at", { ascending: false })
           .limit(1)
           .maybeSingle();
@@ -421,11 +425,15 @@ Deno.serve(async (req) => {
       }
 
       if (!existingLead && last10Phone) {
-        const { data: leadByPhone } = await adminClient
+        let phoneQuery = adminClient
           .from("leads")
           .select("*")
           .eq("company_id", companyId)
-          .ilike("phone", `%${last10Phone}`)
+          .ilike("phone", `%${last10Phone}`);
+        if (targetPipelineId) {
+          phoneQuery = phoneQuery.eq("pipeline_id", targetPipelineId);
+        }
+        const { data: leadByPhone } = await phoneQuery
           .order("created_at", { ascending: false })
           .limit(1)
           .maybeSingle();
@@ -481,6 +489,9 @@ Deno.serve(async (req) => {
           custom_fields: mergedCustomFields,
           form_id: connectedForm.form_id || String(formId),
           form_name: connectedForm.form_name || "Website Form",
+          created_at: nowIso,
+          date: dateStr,
+          time: timeStr,
         };
 
         if (!existingLead.email && finalEmail) updatePayload.email = finalEmail;
