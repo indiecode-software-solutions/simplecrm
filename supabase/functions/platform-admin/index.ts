@@ -992,11 +992,13 @@ Deno.serve(async (req) => {
         );
       }
 
-      await logPlatformAudit(adminClient, {
-        actor: session.admin,
-        action: "delete_company",
-        targetCompanyId: companyId,
+      await adminClient.from("platform_admin_audit_logs").insert({
+        admin_id: caller.id,
+        admin_email: caller.email,
+        company_id: null,
+        action: "workspace.delete",
         details: {
+          deleted_company_id: companyId,
           company_name: existing.name,
           slug: existing.slug,
           subscription_status: existing.subscription_status,
@@ -1182,11 +1184,13 @@ Deno.serve(async (req) => {
         );
       }
 
-      await logPlatformAudit(adminClient, {
-        actor: session.admin,
-        action: "delete_company",
-        targetCompanyId: companyId,
+      await adminClient.from("platform_admin_audit_logs").insert({
+        admin_id: caller.id,
+        admin_email: caller.email,
+        company_id: null,
+        action: "workspace.delete",
         details: {
+          deleted_company_id: companyId,
           company_name: existing.name,
           slug: existing.slug,
           subscription_status: existing.subscription_status,
