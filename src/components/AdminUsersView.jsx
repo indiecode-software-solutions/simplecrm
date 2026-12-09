@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Plus,
   Search,
-  Key,
+  KeyRound,
   Trash2,
   X,
   Check,
@@ -12,7 +12,7 @@ import {
   Sliders,
   ChevronRight,
   Lock,
-  Sparkles,
+  ShieldCheck,
   Mail,
   Copy,
   CheckCircle2
@@ -35,7 +35,6 @@ import {
   hashPassword,
   verifyUserCredentials,
   setUserPassword,
-  generateRandomPassword,
   generateHumanPassword,
   sendUserInviteEmail,
   validatePasswordStrength
@@ -79,10 +78,14 @@ export default function AdminUsersView({
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [userToDelete, setUserToDelete] = useState(null);
   const [selectedUser, setSelectedUser] = useState(null);
+
+  // Inline permissions editor state
+  const [expandedPermissionsUserId, setExpandedPermissionsUserId] = useState(null);
+  const [editingPermissionsUser, setEditingPermissionsUser] = useState(null);
+  const [isSavingPermissions, setIsSavingPermissions] = useState(false);
 
   // Add User Form state
   const [addName, setAddName] = useState('');
@@ -126,14 +129,6 @@ export default function AdminUsersView({
     }
   }, [isAddModalOpen]);
 
-  useEffect(() => {
-    if (isEditModalOpen) {
-      return registerBackHandler(() => {
-        setIsEditModalOpen(false);
-        return true;
-      });
-    }
-  }, [isEditModalOpen]);
 
   useEffect(() => {
     if (isPinModalOpen) {
@@ -415,16 +410,33 @@ export default function AdminUsersView({
     }
   };
 
+  const openPermissionsEditor = (user, { toggle = true } = {}) => {
+    const p = normalizePermissions(user);
+    setFormError('');
+    setEditingPermissionsUser({
+      ...user,
+      role: user.role || 'member',
+      permissions: p
+    });
+    setExpandedPermissionsUserId((prev) => (toggle && prev === user.id ? null : user.id));
+  };
+
+  const closePermissionsEditor = () => {
+    setExpandedPermissionsUserId(null);
+    setEditingPermissionsUser(null);
+    setFormError('');
+  };
+
   // Handle Edit Permissions
   const handleUpdatePermissions = async (e) => {
     e.preventDefault();
-    if (!selectedUser) return;
+    if (!editingPermissionsUser) return;
 
     setFormError('');
-    setIsSubmitting(true);
-    const updatedUserId = selectedUser.id;
-    const updatedPerms = selectedUser.permissions;
-    const updatedRole = selectedUser.role;
+    setIsSavingPermissions(true);
+    const updatedUserId = editingPermissionsUser.id;
+    const updatedPerms = editingPermissionsUser.permissions;
+    const updatedRole = editingPermissionsUser.role;
 
     try {
       const companyId = activeCompanyId || currentUser?.company_id;
@@ -453,12 +465,12 @@ export default function AdminUsersView({
         onCurrentUserUpdated({ permissions: updatedPerms, role: updatedRole });
       }
 
-      setIsEditModalOpen(false);
+      closePermissionsEditor();
     } catch (err) {
       console.warn('Error updating permissions:', err);
       setFormError(err?.message || 'Could not update user permissions.');
     } finally {
-      setIsSubmitting(false);
+      setIsSavingPermissions(false);
     }
   };
 
@@ -642,29 +654,17 @@ export default function AdminUsersView({
   return (
     <div className="admin-view-container">
       <div className="admin-view-inner">
-        {/* Master Header matching pipeline-master-header */}
         <div className="admin-master-header">
-          <div className="admin-master-title-group">
-            <h1 className="admin-master-title">Users</h1>
-            <span className="admin-master-count" style={{ minWidth: 26, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-              {isLoading ? <Skeleton width="18px" height="14px" borderRadius="4px" /> : users.length}
-            </span>
-            {!isLoading && (
-              <span className="billing-seat-pill">
-                {users.length} active {users.length === 1 ? 'user' : 'users'}
-              </span>
-            )}
-          </div>
-
           <div className="admin-actions-group">
             <div className="admin-search-wrapper">
               <Search size={15} strokeWidth={1.75} className="admin-search-icon" />
               <input
                 type="text"
                 className="admin-search-input"
-                placeholder="Search users..."
+                placeholder="Search users"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search users"
               />
             </div>
 
@@ -673,225 +673,273 @@ export default function AdminUsersView({
               className="admin-add-user-btn"
               title="Invite a new team member"
               onClick={() => {
-                    setFormError('');
-                    setAddRole('member');
-                    setAddPerms({
-                      ...DEFAULT_MEMBER_PERMISSIONS,
-                      analytics: { ...DEFAULT_MEMBER_PERMISSIONS.analytics, include_in_leaderboard: true }
-                    });
-                    setIsAddModalOpen(true);
-                  }}
-                >
-                  <Plus size={15} strokeWidth={2} />
-                  <span>Add User</span>
-                </button>
-              </div>
-            </div>
+                setFormError('');
+                setAddRole('member');
+                setAddPerms({
+                  ...DEFAULT_MEMBER_PERMISSIONS,
+                  analytics: { ...DEFAULT_MEMBER_PERMISSIONS.analytics, include_in_leaderboard: true }
+                });
+                setIsAddModalOpen(true);
+              }}
+            >
+              <Plus size={15} strokeWidth={2} />
+              <span>Add user</span>
+            </button>
+          </div>
+        </div>
 
-        {/* Users Numbered List */}
-        <div className="admin-users-numbered-list">
-          {isLoading ? (
-            [1, 2, 3, 4].map((i) => (
-              <div key={i} className="admin-user-numbered-item" style={{ pointerEvents: 'none' }}>
-                <span className="pipeline-number-index" style={{ opacity: 0.35 }}>{i}</span>
-                <div className="admin-user-details-col">
-                  <Skeleton width={i === 1 ? '140px' : i === 2 ? '175px' : i === 3 ? '125px' : '155px'} height="17px" borderRadius="4px" />
-                  <Skeleton width={i === 1 ? '165px' : i === 2 ? '195px' : i === 3 ? '145px' : '175px'} height="12px" borderRadius="3px" style={{ marginTop: 4 }} />
-                </div>
-                <div className="admin-col-role">
-                  <Skeleton width="58px" height="22px" borderRadius="999px" />
-                </div>
-                <div className="admin-col-pin">
-                  <Skeleton width="82px" height="26px" borderRadius="6px" />
-                </div>
-                <div className="admin-col-perm">
-                  <Skeleton width="110px" height="24px" borderRadius="6px" />
-                </div>
-                <div className="admin-col-actions" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Skeleton width="28px" height="28px" borderRadius="6px" />
-                  <Skeleton width="28px" height="28px" borderRadius="6px" />
-                </div>
-                <ChevronRight size={18} strokeWidth={1.75} className="admin-mobile-chevron" />
-              </div>
-            ))
-          ) : filteredUsers.length > 0 ? (
-            filteredUsers.map((user, idx) => {
-              const isMasked = !showPins[user.id];
-              const p = normalizePermissions(user);
-              const userHasBilling = canUserManageBilling(user, effectiveCompany);
-              const userIsOwner = isWorkspaceBillingOwner(user, effectiveCompany);
-              const canEditRow = callerIsAdmin || user.role !== 'admin';
-              const activeModules = [
-                p.leads.view && `Leads (${p.leads.scope === 'all' ? 'All' : 'Assigned'})`,
-                p.pipeline.view && 'Pipeline',
-                p.dashboard.view && `Dashboard (${p.dashboard.scope === 'all' ? 'All' : 'Assigned'})`,
-                p.analytics?.view !== false && `Analytics (${p.analytics?.scope === 'all' ? 'All' : 'Assigned'})`,
-                (p.admin.manage_users || p.admin.manage_routing || p.admin.manage_meta || p.admin.view_ad_budget) && 'Admin',
-                userHasBilling && 'Billing'
-              ].filter(Boolean);
+        <div className="admin-users-panel">
+          <div className="admin-list-head" aria-hidden="true">
+            <span className="admin-list-head-cell">Member</span>
+            <span className="admin-list-head-cell">Access</span>
+            <span className="admin-list-head-cell admin-list-head-cell-actions">Actions</span>
+          </div>
 
-              return (
-                <div
-                  key={user.id}
-                  className="admin-user-numbered-item"
-                  onClick={() => {
-                    haptic.light();
-                    setActiveMobileUser(user);
-                  }}
-                >
-                  {/* Col 1: Index Number */}
-                  <span className="pipeline-number-index">{idx + 1}</span>
-
-                  {/* Col 2: Member Info (Name & Email) */}
-                  <div className="admin-user-details-col">
-                    <span className="admin-user-title">{user.name}</span>
-                    <span className="admin-user-subtext">{user.email}</span>
-                  </div>
-
-                  {/* Col 3: Role Pill */}
-                  <div className="admin-col-role">
-                    {user.role === 'admin' ? (
-                      <span className="admin-role-pill admin">
-                        {isUserInSalesLeaderboard(user) ? 'Admin • Rep' : 'Admin'}
-                      </span>
-                    ) : (
-                      <span className="admin-role-pill member">
-                        {isUserInSalesLeaderboard(user) ? 'Sales Rep' : 'Member'}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Col 4: Authentication Security Badge */}
-                  <div className="admin-col-pin">
-                    {user.password_hash ? (
-                      <div
-                        className="admin-auth-badge is-secured"
-                        title="Secured with password. Click to reset."
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedUser(user);
-                          setNewPassword('');
-                          setFormError('');
-                          setIsPinModalOpen(true);
-                        }}
-                      >
-                        <Lock size={12} strokeWidth={2.2} />
-                        <span>Secured</span>
+          <div className="admin-users-numbered-list">
+            {isLoading ? (
+              [1, 2, 3, 4].map((i) => (
+                <div key={i} className="admin-user-row-wrap" style={{ pointerEvents: 'none' }}>
+                  <div className="admin-user-numbered-item">
+                    <div className="admin-user-details-col">
+                      <div className="admin-user-main">
+                        <Skeleton width="36px" height="36px" borderRadius="10px" />
+                        <div className="admin-user-text" style={{ width: '100%' }}>
+                          <Skeleton width={i === 1 ? '150px' : i === 2 ? '180px' : i === 3 ? '130px' : '160px'} height="15px" borderRadius="4px" />
+                          <Skeleton width={i === 1 ? '200px' : i === 2 ? '230px' : i === 3 ? '170px' : '210px'} height="12px" borderRadius="3px" style={{ marginTop: 6 }} />
+                        </div>
                       </div>
-                    ) : (
-                      <div
-                        className="admin-auth-badge is-legacy"
-                        title="Using legacy 4-digit PIN. Click to upgrade to password."
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedUser(user);
-                          setNewPassword('');
-                          setFormError('');
-                          setIsPinModalOpen(true);
-                        }}
-                      >
-                        <Key size={12} strokeWidth={2.2} />
-                        <span>PIN: {isMasked ? '••••' : user.pin}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Col 5: Permissions Badge */}
-                  <div className="admin-col-perm">
-                    {user.role === 'admin' ? (
-                      <span
-                        className="admin-perm-pill admin"
-                        title={userHasBilling ? 'Full Admin Access + Billing' : 'Admin Access (Billing Restricted)'}
-                      >
-                        {userHasBilling ? 'Full + Billing' : 'Admin Access'}
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="admin-perm-pill member"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (!canEditRow) return;
-                          setFormError('');
-                          setSelectedUser({
-                            ...user,
-                            permissions: p
-                          });
-                          setIsEditModalOpen(true);
-                        }}
-                        data-tooltip={activeModules.length > 0 ? activeModules.join(' · ') : 'Restricted'}
-                      >
-                        {userHasBilling ? 'Custom · Billing' : 'Custom Access'}
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Col 6: Actions: Set Password, Edit Permissions, Delete User */}
-                  <div className="admin-col-actions">
-                    <div className="admin-action-icons-cluster">
-                      <button
-                        type="button"
-                        className="btn-admin-action"
-                        data-tooltip={user.password_hash ? 'Reset Password' : 'Set Password'}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedUser(user);
-                          setNewPassword('');
-                          setFormError('');
-                          setIsPinModalOpen(true);
-                        }}
-                        aria-label="Set or Reset Password"
-                      >
-                        <Key size={15} strokeWidth={1.75} />
-                      </button>
-
-                      {canEditRow && (
-                        <button
-                          type="button"
-                          className="btn-admin-action"
-                          data-tooltip="Edit Permissions"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setFormError('');
-                            setSelectedUser({
-                              ...user,
-                              permissions: p
-                            });
-                            setIsEditModalOpen(true);
-                          }}
-                          aria-label="Edit Permissions"
-                        >
-                          <Sliders size={15} strokeWidth={1.75} />
-                        </button>
-                      )}
-
-                      {users.length > 1 && callerIsAdmin && !userIsOwner && (
-                        <button
-                          type="button"
-                          className="btn-admin-action danger"
-                          data-tooltip="Delete User"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handlePromptDelete(user);
-                          }}
-                          aria-label="Delete User"
-                        >
-                          <Trash2 size={15} strokeWidth={1.75} />
-                        </button>
-                      )}
                     </div>
+                    <div className="admin-col-perm">
+                      <Skeleton width="170px" height="14px" borderRadius="4px" />
+                    </div>
+                    <div className="admin-col-actions" style={{ display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'flex-end' }}>
+                      <Skeleton width="32px" height="32px" borderRadius="8px" />
+                      <Skeleton width="32px" height="32px" borderRadius="8px" />
+                      <Skeleton width="32px" height="32px" borderRadius="8px" />
+                    </div>
+                    <ChevronRight size={18} strokeWidth={1.75} className="admin-mobile-chevron" />
                   </div>
-
-                  {/* Mobile Chevron */}
-                  <ChevronRight size={18} strokeWidth={1.75} className="admin-mobile-chevron" />
                 </div>
-              );
-            })
-          ) : (
-            <div className="admin-empty-wrap">
-              <span className="admin-empty-text">No users found matching "{searchQuery}"</span>
-            </div>
-          )}
+              ))
+            ) : filteredUsers.length > 0 ? (
+              filteredUsers.map((user) => {
+                const p = normalizePermissions(user);
+                const userHasBilling = canUserManageBilling(user, effectiveCompany);
+                const userIsOwner = isWorkspaceBillingOwner(user, effectiveCompany);
+                const canEditRow = callerIsAdmin || user.role !== 'admin';
+                const activeModules = [
+                  p.leads.view && `Leads (${p.leads.scope === 'all' ? 'All' : 'Assigned'})`,
+                  p.pipeline.view && 'Pipeline',
+                  p.dashboard.view && `Dashboard (${p.dashboard.scope === 'all' ? 'All' : 'Assigned'})`,
+                  p.analytics?.view !== false && `Analytics (${p.analytics?.scope === 'all' ? 'All' : 'Assigned'})`,
+                  (p.admin.manage_users || p.admin.manage_routing || p.admin.manage_meta || p.admin.view_ad_budget) && 'Admin',
+                  userHasBilling && 'Billing'
+                ].filter(Boolean);
+
+                const displayName = (user.name || '').trim() || 'Unnamed user';
+                const initials = displayName
+                  .split(/\s+/)
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((part) => part[0]?.toUpperCase() || '')
+                  .join('') || 'U';
+
+                const accessLabel = user.role === 'admin'
+                  ? (userHasBilling ? 'Admin access · Billing' : 'Admin access')
+                  : (userHasBilling ? 'Custom access · Billing' : 'Custom access');
+
+                const isPermissionsExpanded = expandedPermissionsUserId === user.id;
+                const isEditingThisUser = isPermissionsExpanded && editingPermissionsUser?.id === user.id;
+
+                return (
+                  <div key={user.id} className={`admin-user-row-wrap ${isPermissionsExpanded ? 'is-expanded' : ''}`}>
+                    <div
+                      className="admin-user-numbered-item"
+                      onClick={() => {
+                        haptic.light();
+                        setActiveMobileUser(user);
+                      }}
+                    >
+                      <div className="admin-user-details-col">
+                        <div className="admin-user-main">
+                          <div className="admin-user-avatar" aria-hidden="true">{initials}</div>
+                          <div className="admin-user-text">
+                            <div className="admin-user-name-row">
+                              <span className="admin-user-title">{displayName}</span>
+                            </div>
+                            <span className="admin-user-subtext">{user.email || 'No email'}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="admin-col-perm">
+                        {user.role === 'admin' ? (
+                          <span className="admin-access-primary">{accessLabel}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="admin-access-primary admin-access-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!canEditRow) return;
+                              openPermissionsEditor(user);
+                            }}
+                            title={activeModules.length > 0 ? activeModules.join(' · ') : 'Restricted access'}
+                          >
+                            {accessLabel}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="admin-col-actions">
+                        <div className="admin-action-icons-cluster">
+                          <button
+                            type="button"
+                            className="btn-admin-action"
+                            data-tooltip={user.password_hash ? 'Reset password' : 'Set password'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedUser(user);
+                              setNewPassword('');
+                              setFormError('');
+                              setIsPinModalOpen(true);
+                            }}
+                            aria-label="Set or reset password"
+                          >
+                            <KeyRound size={15} strokeWidth={1.75} />
+                          </button>
+
+                          {canEditRow && (
+                            <button
+                              type="button"
+                              className={`btn-admin-action ${isPermissionsExpanded ? 'is-active' : ''}`}
+                              data-tooltip={isPermissionsExpanded ? 'Close permissions' : 'Edit permissions'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openPermissionsEditor(user);
+                              }}
+                              aria-label="Edit permissions"
+                              aria-expanded={isPermissionsExpanded ? 'true' : 'false'}
+                            >
+                              <Sliders size={15} strokeWidth={1.75} />
+                            </button>
+                          )}
+
+                          {users.length > 1 && callerIsAdmin && (
+                            <button
+                              type="button"
+                              className="btn-admin-action danger"
+                              data-tooltip={userIsOwner ? 'Workspace owner cannot be deleted' : 'Delete user'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (userIsOwner) return;
+                                handlePromptDelete(user);
+                              }}
+                              aria-label={userIsOwner ? 'Workspace owner cannot be deleted' : 'Delete user'}
+                              aria-disabled={userIsOwner ? 'true' : undefined}
+                            >
+                              <Trash2 size={15} strokeWidth={1.75} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <ChevronRight size={18} strokeWidth={1.75} className="admin-mobile-chevron" />
+                    </div>
+
+                    {isEditingThisUser && (
+                      <div className="admin-inline-permissions">
+                        <form className="admin-inline-permissions-form" onSubmit={handleUpdatePermissions}>
+                          {formError && (
+                            <div className="admin-inline-permissions-error">
+                              <div className="admin-modal-error-banner">
+                                <span>{formError}</span>
+                              </div>
+                            </div>
+                          )}
+
+                          <PermissionsEditor
+                            permissions={editingPermissionsUser.permissions}
+                            onChange={(updated) =>
+                              setEditingPermissionsUser({ ...editingPermissionsUser, permissions: updated })
+                            }
+                            role={editingPermissionsUser.role || 'member'}
+                            canGrantBilling={callerCanManageBilling}
+                            isBillingOwner={isWorkspaceBillingOwner(editingPermissionsUser, effectiveCompany)}
+                            showRoleRow
+                            roleValue={editingPermissionsUser.role || 'member'}
+                            roleOptions={availableRoleOptions}
+                            onRoleChange={(newRole) => {
+                              const prevBilling = Boolean(editingPermissionsUser.permissions?.admin?.manage_billing);
+                              const base = newRole === 'admin' ? DEFAULT_ADMIN_PERMISSIONS : DEFAULT_MEMBER_PERMISSIONS;
+                              setEditingPermissionsUser({
+                                ...editingPermissionsUser,
+                                role: newRole,
+                                permissions: {
+                                  ...base,
+                                  analytics: {
+                                    ...base.analytics,
+                                    include_in_leaderboard: newRole !== 'admin'
+                                  },
+                                  admin: {
+                                    ...base.admin,
+                                    manage_billing: prevBilling
+                                  }
+                                }
+                              });
+                            }}
+                            showSalesRepRow
+                            salesRepValue={isUserInSalesLeaderboard(editingPermissionsUser)}
+                            onSalesRepChange={(nextVal) => {
+                              const currentPerms = editingPermissionsUser.permissions || {};
+                              setEditingPermissionsUser({
+                                ...editingPermissionsUser,
+                                permissions: {
+                                  ...currentPerms,
+                                  analytics: {
+                                    ...(currentPerms.analytics || {}),
+                                    include_in_leaderboard: nextVal
+                                  }
+                                }
+                              });
+                            }}
+                          />
+
+                          <div className="admin-inline-permissions-footer">
+                            <button
+                              type="button"
+                              className="btn-minimal"
+                              onClick={closePermissionsEditor}
+                              disabled={isSavingPermissions}
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              className="btn-minimal-save"
+                              disabled={isSavingPermissions}
+                            >
+                              {isSavingPermissions ? 'Saving...' : 'Save permissions'}
+                            </button>
+                          </div>
+                        </form>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            ) : (
+              <div className="admin-empty-wrap">
+                <div className="admin-empty-icon">
+                  <Search size={18} strokeWidth={1.6} />
+                </div>
+                <span className="admin-empty-title">{searchQuery ? 'No matching users' : 'No team members yet'}</span>
+                <span className="admin-empty-text">
+                  {searchQuery ? `Nothing matched "${searchQuery}". Try a different name, email, or role.` : 'Invite your first teammate to get started.'}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -955,17 +1003,18 @@ export default function AdminUsersView({
                 </div>
 
                 {/* Automated Initial Password Note */}
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '14px 16px', marginTop: '14px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '13px', fontWeight: 600, color: '#0f172a', marginBottom: '4px' }}>
-                    <Sparkles size={14} color="#2563eb" />
-                    <span>Automated Secure Onboarding</span>
+                <div className="admin-onboarding-note">
+                  <div className="admin-onboarding-note-header">
+                    <ShieldCheck size={15} strokeWidth={1.8} />
+                    <span>Automated secure onboarding</span>
                   </div>
-                  <p style={{ fontSize: '12.5px', color: '#475569', margin: '0 0 6px', lineHeight: 1.5 }}>
-                    A human-friendly temporary password based on their name (e.g. <strong>{generateHumanPassword(addName || 'Rahul')}</strong>) will be generated and dispatched to their email address.
+                  <p className="admin-onboarding-note-body">
+                    A temporary password based on their name (e.g. <strong>{generateHumanPassword(addName || 'Rahul')}</strong>) will be generated and emailed to them.
                   </p>
-                  <span style={{ fontSize: '11.5px', color: '#64748b', display: 'block' }}>
-                    🔒 <em>The user will be required to choose a new permanent password on their first sign-in.</em>
-                  </span>
+                  <p className="admin-onboarding-note-foot">
+                    <Lock size={12} strokeWidth={1.8} />
+                    <span>They’ll be asked to set a permanent password on first sign-in.</span>
+                  </p>
                 </div>
 
                 {/* Role Dropdown */}
@@ -1090,13 +1139,13 @@ export default function AdminUsersView({
             <div className="admin-modal-body" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '16px' }}>
                 <div style={{ marginBottom: '12px' }}>
-                  <span style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', fontWeight: 600, display: 'block' }}>Member</span>
+                  <span style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 500, display: 'block' }}>Member</span>
                   <strong style={{ fontSize: '14.5px', color: '#0f172a' }}>{createdInviteInfo.name}</strong>
                   <span style={{ fontSize: '12.5px', color: '#475569', display: 'block' }}>{createdInviteInfo.email}</span>
                 </div>
 
                 <div>
-                  <span style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', fontWeight: 600, display: 'block', marginBottom: '4px' }}>Temporary Initial Password</span>
+                  <span style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 500, display: 'block', marginBottom: '4px' }}>Temporary Initial Password</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <code style={{ fontSize: '16px', fontWeight: 700, color: '#2563eb', background: '#eff6ff', padding: '6px 10px', borderRadius: '6px', border: '1px solid #dbeafe', letterSpacing: '0.04em' }}>
                       {createdInviteInfo.tempPassword}
@@ -1161,13 +1210,11 @@ export default function AdminUsersView({
             <div className="admin-modal-header">
               <div className="admin-modal-title-group">
                 <h2 className="admin-modal-title">
-                  {selectedUser.password_hash ? 'Reset Password' : 'Set Password (Upgrade)'}
+                  {selectedUser.password_hash ? 'Reset password' : 'Set password'}
                 </h2>
-                <div className="admin-modal-user-pill">
-                  <span className="admin-modal-user-name">{selectedUser.name}</span>
-                  <span className="admin-modal-user-dot">·</span>
-                  <span className="admin-modal-user-email">{selectedUser.email}</span>
-                </div>
+                {selectedUser.email ? (
+                  <p className="admin-modal-subtitle">{selectedUser.email}</p>
+                ) : null}
               </div>
               <button
                 type="button"
@@ -1187,14 +1234,15 @@ export default function AdminUsersView({
                   </div>
                 )}
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px 0' }}>
-                  <label className="admin-field-label">New Password</label>
-                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <div className="admin-password-field">
+                  <label className="admin-field-label" htmlFor="admin-new-password">New password</label>
+
+                  <div className="admin-password-input-wrap">
                     <input
+                      id="admin-new-password"
                       type={showNewPassword ? 'text' : 'password'}
-                      className="admin-field-input"
-                      style={{ paddingRight: '40px' }}
-                      placeholder="Enter at least 6 characters"
+                      className="admin-field-input admin-password-input"
+                      placeholder="Enter new password"
                       value={newPassword}
                       onChange={(e) => {
                         setNewPassword(e.target.value);
@@ -1202,40 +1250,44 @@ export default function AdminUsersView({
                       }}
                       autoFocus
                       required
+                      autoComplete="new-password"
                     />
                     <button
                       type="button"
-                      className="admin-pin-toggle-btn"
-                      style={{ position: 'absolute', right: '10px' }}
+                      className="admin-password-toggle-btn"
                       onClick={() => setShowNewPassword(!showNewPassword)}
                       aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                      title={showNewPassword ? 'Hide password' : 'Show password'}
                     >
-                      {showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      {showNewPassword ? <EyeOff size={16} strokeWidth={1.75} /> : <Eye size={16} strokeWidth={1.75} />}
                     </button>
                   </div>
 
                   <div className="admin-pwd-generator-row">
+                    <span className="admin-field-helper">Use at least 6 characters.</span>
                     <button
                       type="button"
                       className="admin-pwd-generate-btn"
                       onClick={() => {
-                        const gen = generateRandomPassword(12);
+                        const gen = generateHumanPassword(selectedUser?.name || '');
                         setNewPassword(gen);
                         setShowNewPassword(true);
                       }}
                     >
-                      <Sparkles size={12} />
-                      <span>Generate Strong Password</span>
+                      <KeyRound size={13} strokeWidth={1.75} />
+                      <span>Generate password</span>
                     </button>
-                    <span className="admin-field-helper">Min 6 characters</span>
                   </div>
-
-                  {!selectedUser.password_hash && selectedUser.pin && (
-                    <span style={{ fontSize: '12px', color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', padding: '8px 10px', borderRadius: '6px', marginTop: '6px', lineHeight: 1.4 }}>
-                      This member is currently using a legacy 4-digit PIN ({selectedUser.pin}). Setting a password will immediately upgrade their account to password security.
-                    </span>
-                  )}
                 </div>
+
+                {!selectedUser.password_hash && selectedUser.pin && (
+                  <div className="admin-password-note">
+                    <span className="admin-password-note-title">Legacy PIN account</span>
+                    <span className="admin-password-note-text">
+                      This member currently signs in with a 4-digit PIN. Saving a password will upgrade their account.
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="admin-modal-footer">
@@ -1252,7 +1304,7 @@ export default function AdminUsersView({
                   className="btn-minimal-save"
                   disabled={isSubmitting || !newPassword}
                 >
-                  {isSubmitting ? 'Saving...' : selectedUser.password_hash ? 'Update Password' : 'Save & Upgrade to Password'}
+                  {isSubmitting ? 'Saving...' : selectedUser.password_hash ? 'Update password' : 'Set password'}
                 </button>
               </div>
             </form>
@@ -1261,136 +1313,7 @@ export default function AdminUsersView({
         document.body
       )}
 
-      {/* 3. Modal: Edit Permissions */}
-      {isEditModalOpen && selectedUser && createPortal(
-        <div className="admin-modal-backdrop" onClick={() => setIsEditModalOpen(false)}>
-          <div
-            className="admin-modal-card admin-modal-perms"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="admin-modal-header">
-              <div className="admin-modal-title-group">
-                <h2 className="admin-modal-title">Edit Permissions</h2>
-                <div className="admin-modal-user-pill">
-                  <span className="admin-modal-user-name">{selectedUser.name}</span>
-                  <span className={`admin-role-pill ${selectedUser.role || 'member'}`}>
-                    {selectedUser.role === 'admin' ? 'Admin' : 'Member'}
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="admin-modal-close-btn"
-                onClick={() => setIsEditModalOpen(false)}
-                aria-label="Close"
-              >
-                <X size={16} strokeWidth={1.8} />
-              </button>
-            </div>
 
-            <form onSubmit={handleUpdatePermissions}>
-              <div className="admin-modal-body">
-                {formError && (
-                  <div className="admin-modal-error-banner" style={{ marginBottom: 12 }}>
-                    <span>{formError}</span>
-                  </div>
-                )}
-
-                {/* Role Dropdown */}
-                <div className="admin-modal-role-row">
-                  <span className="admin-modal-role-label">Member Role</span>
-                  <CustomSelect
-                    value={selectedUser.role || 'member'}
-                    onChange={(newRole) => {
-                      const prevBilling = Boolean(selectedUser.permissions?.admin?.manage_billing);
-                      const base = newRole === 'admin' ? DEFAULT_ADMIN_PERMISSIONS : DEFAULT_MEMBER_PERMISSIONS;
-                      setSelectedUser({
-                        ...selectedUser,
-                        role: newRole,
-                        permissions: {
-                          ...base,
-                          analytics: {
-                            ...base.analytics,
-                            include_in_leaderboard: newRole !== 'admin'
-                          },
-                          admin: {
-                            ...base.admin,
-                            manage_billing: prevBilling
-                          }
-                        }
-                      });
-                    }}
-                    options={availableRoleOptions}
-                    className="admin-role-select"
-                  />
-                </div>
-
-                {/* Sales Representative Setting */}
-                <div className="admin-modal-toggle-row">
-                  <div className="admin-modal-toggle-left">
-                    <span className="admin-modal-toggle-title">Sales Representative</span>
-                    <span className="admin-modal-toggle-desc">
-                      Include in Sales Leaderboard, SLA metrics, and Team Allocation.
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className={`admin-switch-btn ${isUserInSalesLeaderboard(selectedUser) ? 'active' : ''}`}
-                    onClick={() => {
-                      const currentVal = isUserInSalesLeaderboard(selectedUser);
-                      const currentPerms = selectedUser.permissions || {};
-                      setSelectedUser({
-                        ...selectedUser,
-                        permissions: {
-                          ...currentPerms,
-                          analytics: {
-                            ...(currentPerms.analytics || {}),
-                            include_in_leaderboard: !currentVal
-                          }
-                        }
-                      });
-                    }}
-                    aria-label="Toggle Sales Representative"
-                  >
-                    <span className="admin-switch-thumb" />
-                  </button>
-                </div>
-
-                <PermissionsEditor
-                  permissions={selectedUser.permissions}
-                  onChange={(updated) =>
-                    setSelectedUser({ ...selectedUser, permissions: updated })
-                  }
-                  role={selectedUser.role || 'member'}
-                  canGrantBilling={callerCanManageBilling}
-                  isBillingOwner={isWorkspaceBillingOwner(selectedUser, effectiveCompany)}
-                />
-              </div>
-
-              <div className="admin-modal-footer">
-                <button
-                  type="button"
-                  className="btn-minimal"
-                  onClick={() => setIsEditModalOpen(false)}
-                  disabled={isSubmitting}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-minimal-save"
-                  disabled={isSubmitting}
-                >
-                  {isSubmitting ? 'Saving...' : 'Save Permissions'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>,
-        document.body
-      )}
 
       {/* 4. Modal: Delete User Confirmation */}
       {isDeleteModalOpen && userToDelete && createPortal(
@@ -1433,12 +1356,7 @@ export default function AdminUsersView({
 
                 <div className="admin-delete-user-card">
                   <div className="admin-user-details-col">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span className="admin-user-title" style={{ fontSize: '15px' }}>{userToDelete.name}</span>
-                      <span className={`admin-role-pill ${userToDelete.role || 'member'}`}>
-                        {userToDelete.role === 'admin' ? 'Admin' : 'Member'}
-                      </span>
-                    </div>
+                    <span className="admin-user-title" style={{ fontSize: '14px', fontWeight: 500 }}>{userToDelete.name}</span>
                     <span className="admin-user-subtext">{userToDelete.email}</span>
                   </div>
                 </div>
@@ -1599,7 +1517,7 @@ export default function AdminUsersView({
                         if (deleteSecretError) setDeleteSecretError('');
                       }}
                       className={`admin-delete-pin-input ${deleteSecretError ? 'has-error' : ''}`}
-                      style={{ width: '220px', fontFamily: 'inherit', letterSpacing: '0.04em', fontSize: '14px' }}
+                      style={{ width: '220px', fontFamily: 'inherit', fontSize: '14px' }}
                       disabled={isSubmitting}
                       autoComplete="current-password"
                     />
@@ -1638,7 +1556,6 @@ export default function AdminUsersView({
       {/* 5. Mobile Bottom Sheet: Member Details & Quick Management */}
       {activeMobileUser && (() => {
         const currentUserData = users.find((u) => u.id === activeMobileUser.id) || activeMobileUser;
-        const isMasked = !showPins[currentUserData.id];
         const p = normalizePermissions(currentUserData);
         const mobileUserHasBilling = canUserManageBilling(currentUserData, effectiveCompany);
         const mobileUserIsOwner = isWorkspaceBillingOwner(currentUserData, effectiveCompany);
@@ -1651,6 +1568,9 @@ export default function AdminUsersView({
           (p.admin?.manage_users || p.admin?.manage_routing || p.admin?.manage_meta || p.admin?.view_ad_budget) && 'Admin',
           mobileUserHasBilling && 'Billing'
         ].filter(Boolean);
+        const accessLabel = currentUserData.role === 'admin'
+          ? (mobileUserHasBilling ? 'Admin access · Billing' : 'Admin access')
+          : (activeModules.length > 0 ? activeModules.join(' · ') : 'Restricted access');
 
         return createPortal(
           <div className="admin-mobile-sheet-backdrop" onClick={() => setActiveMobileUser(null)}>
@@ -1668,9 +1588,6 @@ export default function AdminUsersView({
                 <div className="admin-sheet-user-info">
                   <div className="admin-sheet-title-row">
                     <h3 className="admin-sheet-user-name">{currentUserData.name}</h3>
-                    <span className={`admin-role-pill ${currentUserData.role || 'member'}`}>
-                      {currentUserData.role === 'admin' ? 'Admin' : 'Member'}
-                    </span>
                   </div>
                   <p className="admin-sheet-user-email">{currentUserData.email}</p>
                 </div>
@@ -1685,31 +1602,14 @@ export default function AdminUsersView({
               </div>
 
               <div className="admin-sheet-body">
-                {/* Account Security Card */}
                 <div className="admin-sheet-tile">
                   <div className="admin-sheet-tile-left">
-                    <span className="admin-sheet-tile-label">Account Security</span>
-                    {currentUserData.password_hash ? (
-                      <div className="admin-auth-badge is-secured" style={{ width: 'fit-content', marginTop: 4 }}>
-                        <Lock size={12} strokeWidth={2.2} />
-                        <span>Password Protected</span>
-                      </div>
-                    ) : (
-                      <div className="admin-sheet-pin-display">
-                        <span className="admin-sheet-pin-value">
-                          Legacy PIN: {isMasked ? '••••' : currentUserData.pin}
-                        </span>
-                        <button
-                          type="button"
-                          className="admin-pin-toggle-btn"
-                          onClick={() => toggleShowPin(currentUserData.id)}
-                          aria-label={isMasked ? 'Reveal PIN' : 'Hide PIN'}
-                        >
-                          {isMasked ? <Eye size={14} /> : <EyeOff size={14} />}
-                        </button>
-                      </div>
-                    )}
+                    <span className="admin-sheet-tile-label">Access</span>
+                    <span className="admin-sheet-perm-status">{accessLabel}</span>
                   </div>
+                </div>
+
+                <div className="admin-sheet-actions">
                   <button
                     type="button"
                     className="admin-sheet-tile-btn"
@@ -1721,60 +1621,41 @@ export default function AdminUsersView({
                       setActiveMobileUser(null);
                     }}
                   >
-                    <Key size={14} strokeWidth={2} />
-                    <span>{currentUserData.password_hash ? 'Reset Password' : 'Set Password'}</span>
+                    <KeyRound size={14} strokeWidth={2} />
+                    <span>{currentUserData.password_hash ? 'Reset password' : 'Set password'}</span>
                   </button>
-                </div>
 
-                {/* Access Level Card */}
-                <div className="admin-sheet-tile">
-                  <div className="admin-sheet-tile-left">
-                    <span className="admin-sheet-tile-label">Access Level</span>
-                    <span className="admin-sheet-perm-status">
-                      {currentUserData.role === 'admin'
-                        ? (mobileUserHasBilling ? 'Full Administrator · Billing' : 'Administrator (Billing Restricted)')
-                        : activeModules.length > 0
-                        ? activeModules.join(' · ')
-                        : 'Restricted Access'}
-                    </span>
-                  </div>
                   {canEditMobileRow && (
                     <button
                       type="button"
                       className="admin-sheet-tile-btn"
                       onClick={() => {
-                        setFormError('');
-                        setSelectedUser({
-                          ...currentUserData,
-                          permissions: p
-                        });
-                        setIsEditModalOpen(true);
                         setActiveMobileUser(null);
+                        openPermissionsEditor(currentUserData, { toggle: false });
                       }}
                     >
                       <Sliders size={14} strokeWidth={2} />
-                      <span>Configure</span>
+                      <span>Edit access</span>
                     </button>
                   )}
-                </div>
 
-                {/* Delete Member Option */}
-                {users.length > 1 && callerIsAdmin && !mobileUserIsOwner && (
-                  <div className="admin-sheet-danger-section">
+                  {users.length > 1 && callerIsAdmin && (
                     <button
                       type="button"
-                      className="admin-sheet-delete-btn"
+                      className="admin-sheet-tile-btn is-danger"
+                      aria-disabled={mobileUserIsOwner ? 'true' : undefined}
                       onClick={() => {
+                        if (mobileUserIsOwner) return;
                         const userToDel = currentUserData;
                         setActiveMobileUser(null);
                         handlePromptDelete(userToDel);
                       }}
                     >
-                      <Trash2 size={16} strokeWidth={1.8} />
-                      <span>Delete Member</span>
+                      <Trash2 size={14} strokeWidth={2} />
+                      <span>{mobileUserIsOwner ? 'Workspace owner' : 'Delete user'}</span>
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             </div>
           </div>,

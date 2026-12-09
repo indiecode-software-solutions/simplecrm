@@ -246,6 +246,8 @@ export default function MetaIntegrationView({ currentUser }) {
 
   // 1-Click Facebook OAuth States
   const [isConnectingFb, setIsConnectingFb] = useState(false);
+  const [showSystemTokenBox, setShowSystemTokenBox] = useState(false);
+  const [systemTokenInput, setSystemTokenInput] = useState('');
   const [fbConnectError, setFbConnectError] = useState('');
   const [fbSuccessBanner, setFbSuccessBanner] = useState('');
 
@@ -987,18 +989,17 @@ export default function MetaIntegrationView({ currentUser }) {
     }
   };
 
-  const handleConnectWithFacebook = async () => {
+  const completeMetaConnectionWithToken = async (rawToken, { skipLongLivedExchange = false } = {}) => {
     setIsConnectingFb(true);
     setFbConnectError('');
     setFbSuccessBanner('');
 
     try {
       const targetAppId = config.app_id?.trim() || import.meta.env.VITE_META_APP_ID || '977193864751819';
-      const auth = await loginWithMeta(targetAppId);
-      const userToken = auth.accessToken;
+      const effectiveUserToken = skipLongLivedExchange
+        ? rawToken
+        : await exchangeForLongLivedUserToken(rawToken, targetAppId, config.app_secret);
 
-      // Exchange short-lived login token for long-lived token if app secret available
-      const effectiveUserToken = await exchangeForLongLivedUserToken(userToken, targetAppId, config.app_secret);
       setFbUserToken(effectiveUserToken);
       writeTenantString('crm_meta_user_token', effectiveUserToken, activeCompanyId);
 
@@ -1009,14 +1010,14 @@ export default function MetaIntegrationView({ currentUser }) {
       ]);
 
       if (!pages || pages.length === 0) {
-        throw new Error('No Facebook Pages found. Make sure your Facebook account has Admin access to your Business Page.');
+        throw new Error('No Facebook Pages found. Make sure the token has access to at least one Business Page.');
       }
 
       setIsScanningPages(true);
       const formsMap = {};
       const scanResults = await Promise.allSettled(
         pages.map(async (page) => {
-          const pageToken = page.access_token || userToken;
+          const pageToken = page.access_token || rawToken;
           const pForms = await fetchPageLeadForms(page.id, pageToken).catch(() => []);
           return { pageId: page.id, forms: pForms };
         })
@@ -1051,7 +1052,8 @@ export default function MetaIntegrationView({ currentUser }) {
       setDiscoveredForms(initialForms);
       setSelectedFormIds([]);
 
-      // Open asset selector modal
+      setShowSystemTokenBox(false);
+      setSystemTokenInput('');
       setIsModalOpen(true);
     } catch (err) {
       console.error('Facebook connect error:', err);
@@ -1061,6 +1063,32 @@ export default function MetaIntegrationView({ currentUser }) {
       setIsScanningPages(false);
       setIsLoadingForms(false);
     }
+  };
+
+  const handleConnectWithFacebook = async () => {
+    setIsConnectingFb(true);
+    setFbConnectError('');
+    setFbSuccessBanner('');
+
+    try {
+      const targetAppId = config.app_id?.trim() || import.meta.env.VITE_META_APP_ID || '977193864751819';
+      const auth = await loginWithMeta(targetAppId);
+      await completeMetaConnectionWithToken(auth.accessToken);
+    } catch (err) {
+      console.error('Facebook connect error:', err);
+      setFbConnectError(err.message || 'Failed to connect with Facebook.');
+      setIsConnectingFb(false);
+    }
+  };
+
+  const handleConnectWithSystemToken = async (e) => {
+    e?.preventDefault();
+    const cleaned = systemTokenInput.trim();
+    if (!cleaned) {
+      setFbConnectError('Please paste a Meta System User Token.');
+      return;
+    }
+    await completeMetaConnectionWithToken(cleaned, { skipLongLivedExchange: true });
   };
 
   const handleSelectPageChange = (newPageId) => {
@@ -2009,29 +2037,67 @@ export default function MetaIntegrationView({ currentUser }) {
                     )}
                   </>
                 ) : (
-                  <div className="meta-disconnected-row">
-                    <div className="meta-account-identity">
-                      <div className="meta-brand-tile muted">
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="#94a3b8">
+                  <>
+                    <div className="meta-disconnected-row">
+                      <div className="meta-account-identity">
+                        <div className="meta-brand-tile muted">
+                          <svg width="24" height="24" viewBox="0 0 24 24" fill="#94a3b8">
+                            <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
+                          </svg>
+                        </div>
+                        <div className="meta-account-details">
+                          <span className="meta-account-name">Connect with Facebook</span>
+                          <button
+                            type="button"
+                            className="meta-token-toggle-link"
+                            onClick={() => {
+                              setShowSystemTokenBox((v) => !v);
+                              setFbConnectError('');
+                            }}
+                          >
+                            {showSystemTokenBox ? 'Hide System User Token' : 'Or connect using System User Token'}
+                          </button>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-meta-facebook-connect"
+                        onClick={handleConnectWithFacebook}
+                        disabled={isConnectingFb}
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
                           <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
                         </svg>
-                      </div>
-                      <div className="meta-account-details">
-                        <span className="meta-account-name">Connect with Facebook</span>
-                      </div>
+                        {isConnectingFb ? 'Connecting...' : 'Connect Facebook'}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className="btn-meta-facebook-connect"
-                      onClick={handleConnectWithFacebook}
-                      disabled={isConnectingFb}
-                    >
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
-                        <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-                      </svg>
-                      {isConnectingFb ? 'Connecting...' : 'Connect Facebook'}
-                    </button>
-                  </div>
+
+                    {showSystemTokenBox && (
+                      <form className="meta-token-fallback-form" onSubmit={handleConnectWithSystemToken}>
+                        <div className="meta-token-fallback-row">
+                          <input
+                            type="password"
+                            className="meta-input meta-token-fallback-input"
+                            placeholder="Paste Meta System User Token (EAA...)"
+                            value={systemTokenInput}
+                            onChange={(e) => setSystemTokenInput(e.target.value)}
+                            disabled={isConnectingFb}
+                            autoComplete="off"
+                          />
+                          <button
+                            type="submit"
+                            className="meta-save-btn"
+                            disabled={isConnectingFb || !systemTokenInput.trim()}
+                          >
+                            {isConnectingFb ? 'Connecting...' : 'Connect'}
+                          </button>
+                        </div>
+                        <span className="meta-token-fallback-hint">
+                          Generate in Meta Business Settings → System Users with <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_ads</code>, and <code>leads_retrieval</code>.
+                        </span>
+                      </form>
+                    )}
+                  </>
                 )}
               </div>
             </div>
