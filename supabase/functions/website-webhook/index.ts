@@ -66,6 +66,36 @@ Deno.serve(async (req) => {
         return jsonResponse({ error: "Missing required 'form_id' or pixel 'tracking_id' + 'form_key'." }, 400);
       }
 
+      // Server-side security guard: never auto-register or ingest auth/login/password forms as leads
+      const isPasswordKey = (k: string) =>
+        /password|passcode|current[-_]?password|new[-_]?password|confirm[-_]?password/i.test(k);
+      const hasPasswordPayload = (() => {
+        const containers = [payload, payload.custom_fields, payload.fields, payload.data];
+        for (const obj of containers) {
+          if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+            if (Object.keys(obj).some((k) => isPasswordKey(k))) return true;
+          }
+        }
+        if (Array.isArray(payload.detected_fields)) {
+          if (payload.detected_fields.some((f: any) => isPasswordKey(String(f?.name || f?.key || f?.label || f || "")))) {
+            return true;
+          }
+        }
+        return false;
+      })();
+      const formHintText = [payload.form_name, payload.form_label, formKey].filter(Boolean).join(" ");
+      const pageUrlText = String(payload.page_url || payload.url || payload.source_url || "");
+      const isAuthFormHint = /\b(log\s*in|login|sign\s*in|signin|forgot\s*password|reset\s*password|master\s*sign\s*in|master\s*login|2fa|two[-_]?factor)\b/i.test(formHintText);
+      const isAuthPageUrl = /\/(login|signin|sign-in|auth|reset-password|forgot-password|master)(\/|$|\?|#)/i.test(pageUrlText);
+
+      if (hasPasswordPayload || isAuthFormHint || isAuthPageUrl) {
+        return jsonResponse({
+          success: true,
+          skipped: true,
+          reason: "Auth/password forms are never ingested as leads.",
+        }, 200);
+      }
+
       const { adminClient } = createServiceClients();
 
       let connectedForm: Record<string, any> | null = null;
