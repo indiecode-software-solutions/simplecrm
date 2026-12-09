@@ -2327,13 +2327,24 @@ export default function MetaIntegrationView({ currentUser }) {
                     <span className="meta-panel-title">Connected Lead Forms</span>
                     <span className="meta-count-badge">{forms.length} {forms.length === 1 ? 'form' : 'forms'} active</span>
                   </div>
-                  <button
-                    type="button"
-                    className="btn-meta-add-form"
-                    onClick={handleOpenAssetModal}
-                  >
-                    <Plus size={14} /> Add Form
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <a
+                      href="https://developers.facebook.com/tools/lead-ads-testing"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-meta-clean"
+                      title="Open Meta Lead Ads Testing Tool"
+                    >
+                      Test Lead Form <ArrowUpRight size={13} />
+                    </a>
+                    <button
+                      type="button"
+                      className="btn-meta-add-form"
+                      onClick={handleOpenAssetModal}
+                    >
+                      <Plus size={14} /> Add Form
+                    </button>
+                  </div>
                 </div>
 
                 {forms.length === 0 ? (
