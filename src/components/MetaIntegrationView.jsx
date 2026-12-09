@@ -247,6 +247,7 @@ export default function MetaIntegrationView({ currentUser }) {
   // 1-Click Facebook OAuth States
   const [isConnectingFb, setIsConnectingFb] = useState(false);
   const [showSystemTokenBox, setShowSystemTokenBox] = useState(false);
+  const [showTokenGuide, setShowTokenGuide] = useState(false);
   const [systemTokenInput, setSystemTokenInput] = useState('');
   const [fbConnectError, setFbConnectError] = useState('');
   const [fbSuccessBanner, setFbSuccessBanner] = useState('');
@@ -2077,7 +2078,7 @@ export default function MetaIntegrationView({ currentUser }) {
                         <div className="meta-token-fallback-row">
                           <input
                             type="password"
-                            className="meta-input meta-token-fallback-input"
+                            className="meta-token-fallback-input"
                             placeholder="Paste Meta System User Token (EAA...)"
                             value={systemTokenInput}
                             onChange={(e) => setSystemTokenInput(e.target.value)}
@@ -2092,11 +2093,22 @@ export default function MetaIntegrationView({ currentUser }) {
                             {isConnectingFb ? 'Connecting...' : 'Connect'}
                           </button>
                         </div>
-                        <ol className="meta-token-steps">
-                          <li>In <strong>Meta Business Settings → Accounts → Apps</strong>, connect your Meta App ID (<code>977193864751819</code> or your own Business app).</li>
-                          <li>Go to <strong>Users → System Users</strong>, create/select a System User, and click <strong>Assign assets</strong> to grant access to your <strong>Pages</strong> &amp; <strong>Ad accounts</strong>.</li>
-                          <li>Click <strong>Generate token</strong> → select the app → set expiry to <strong>Never</strong> → select <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_ads</code>, and <code>leads_retrieval</code>.</li>
-                        </ol>
+                        <div className="meta-token-guide-bar">
+                          <button
+                            type="button"
+                            className="meta-token-guide-toggle"
+                            onClick={() => setShowTokenGuide((v) => !v)}
+                          >
+                            {showTokenGuide ? 'Hide setup steps' : 'How to get a System User Token?'}
+                          </button>
+                        </div>
+                        {showTokenGuide && (
+                          <ol className="meta-token-steps">
+                            <li>Open Meta Business Settings → Accounts → Apps and connect App ID 977193864751819 (or your Business app).</li>
+                            <li>Go to Users → System Users and click Assign assets to grant access to your Pages &amp; Ad accounts.</li>
+                            <li>Click Generate token → Never expire → enable pages_show_list, pages_read_engagement, pages_manage_ads, and leads_retrieval.</li>
+                          </ol>
+                        )}
                       </form>
                     )}
                   </>
