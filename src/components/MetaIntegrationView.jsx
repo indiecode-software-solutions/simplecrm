@@ -249,6 +249,8 @@ export default function MetaIntegrationView({ currentUser }) {
   const [showSystemTokenBox, setShowSystemTokenBox] = useState(false);
   const [showTokenGuide, setShowTokenGuide] = useState(false);
   const [systemTokenInput, setSystemTokenInput] = useState('');
+  const [expandedRuleFormId, setExpandedRuleFormId] = useState(null);
+  const [savingFormRuleId, setSavingFormRuleId] = useState(null);
   const [fbConnectError, setFbConnectError] = useState('');
   const [fbSuccessBanner, setFbSuccessBanner] = useState('');
 
@@ -1283,6 +1285,60 @@ export default function MetaIntegrationView({ currentUser }) {
     });
   };
 
+  const persistFormCampaignRules = async (formIndex, nextRules) => {
+    const targetForm = forms[formIndex];
+    if (!targetForm) return;
+    const updatedForms = forms.map((f, idx) =>
+      idx === formIndex ? { ...f, campaign_rules: nextRules } : f
+    );
+    setForms(updatedForms);
+
+    if (!targetForm.id || !activeCompanyId) return;
+    setSavingFormRuleId(targetForm.id);
+    try {
+      await supabase
+        .from('connected_forms')
+        .update({ campaign_rules: nextRules, updated_at: new Date().toISOString() })
+        .eq('id', targetForm.id)
+        .eq('company_id', activeCompanyId);
+      writeTenantCache('crm_cached_connected_forms', updatedForms, activeCompanyId);
+    } catch (err) {
+      console.warn('Failed to save campaign rules:', err);
+    } finally {
+      setSavingFormRuleId(null);
+    }
+  };
+
+  const handleAddCampaignRule = (formIndex) => {
+    const targetForm = forms[formIndex];
+    const currentRules = Array.isArray(targetForm?.campaign_rules) ? targetForm.campaign_rules : [];
+    const defaultPipe = pipelines.find((p) => p.is_default) || pipelines[0];
+    const nextRules = [
+      ...currentRules,
+      {
+        id: `rule-${Date.now()}`,
+        match_type: 'contains',
+        pattern: '',
+        pipeline_id: defaultPipe?.id || targetForm?.pipeline_id || ''
+      }
+    ];
+    persistFormCampaignRules(formIndex, nextRules);
+  };
+
+  const handleUpdateCampaignRule = (formIndex, ruleIdx, patch) => {
+    const targetForm = forms[formIndex];
+    const currentRules = Array.isArray(targetForm?.campaign_rules) ? targetForm.campaign_rules : [];
+    const nextRules = currentRules.map((r, idx) => (idx === ruleIdx ? { ...r, ...patch } : r));
+    persistFormCampaignRules(formIndex, nextRules);
+  };
+
+  const handleDeleteCampaignRule = (formIndex, ruleIdx) => {
+    const targetForm = forms[formIndex];
+    const currentRules = Array.isArray(targetForm?.campaign_rules) ? targetForm.campaign_rules : [];
+    const nextRules = currentRules.filter((_, idx) => idx !== ruleIdx);
+    persistFormCampaignRules(formIndex, nextRules);
+  };
+
   const handleRemoveFormRow = async (index) => {
     const target = forms[index];
     const updated = forms.filter((_, i) => i !== index);
@@ -2295,34 +2351,120 @@ export default function MetaIntegrationView({ currentUser }) {
                   </div>
                 ) : (
                   <div className="meta-forms-table">
-                    {forms.map((form, index) => (
-                      <div key={form.id || form.form_id || `form-${index}`} className="meta-form-row-item">
-                        <div className="meta-form-identity">
-                          <div className="meta-doc-tile">
-                            <FileText size={16} color="#475569" />
-                          </div>
-                          <div className="meta-form-info-col">
-                            <span className="meta-form-title">{form.form_name || `Form ${form.form_id}`}</span>
-                            <div className="meta-form-meta-row">
-                              <span className="meta-id-tag">ID: {form.form_id}</span>
+                    {forms.map((form, index) => {
+                      const formKey = form.id || form.form_id || `form-${index}`;
+                      const campaignRules = Array.isArray(form.campaign_rules) ? form.campaign_rules : [];
+                      const isExpanded = expandedRuleFormId === formKey;
+                      return (
+                        <div key={formKey} className="meta-form-row-wrap">
+                          <div className="meta-form-row-item">
+                            <div className="meta-form-identity">
+                              <div className="meta-doc-tile">
+                                <FileText size={16} color="#475569" />
+                              </div>
+                              <div className="meta-form-info-col">
+                                <span className="meta-form-title">{form.form_name || `Form ${form.form_id}`}</span>
+                                <div className="meta-form-meta-row">
+                                  <span className="meta-id-tag">ID: {form.form_id}</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="meta-form-actions-col">
+                              {pipelines.length > 0 && (
+                                <button
+                                  type="button"
+                                  className={`meta-campaign-rule-toggle ${campaignRules.length > 0 ? 'has-rules' : ''}`}
+                                  onClick={() => setExpandedRuleFormId(isExpanded ? null : formKey)}
+                                >
+                                  {campaignRules.length > 0
+                                    ? `${campaignRules.length} Campaign ${campaignRules.length === 1 ? 'Rule' : 'Rules'}`
+                                    : 'Route by Campaign'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-meta-icon-trash"
+                                onClick={() => handleRemoveFormRow(index)}
+                                data-tooltip="Remove form"
+                                data-tooltip-pos="right-edge"
+                                aria-label="Remove form"
+                              >
+                                <Trash2 size={15} />
+                              </button>
                             </div>
                           </div>
-                        </div>
 
-                        <div className="meta-form-actions-col">
-                          <button
-                            type="button"
-                            className="btn-meta-icon-trash"
-                            onClick={() => handleRemoveFormRow(index)}
-                            data-tooltip="Remove form"
-                            data-tooltip-pos="right-edge"
-                            aria-label="Remove form"
-                          >
-                            <Trash2 size={15} />
-                          </button>
+                          {isExpanded && (
+                            <div className="meta-campaign-rules-panel">
+                              <div className="meta-campaign-rules-header">
+                                <span>
+                                  Route submissions from this form to different pipelines based on the Meta <strong>Campaign Name</strong> (or ID).
+                                </span>
+                                {savingFormRuleId === form.id && (
+                                  <span className="meta-campaign-saving">Saving…</span>
+                                )}
+                              </div>
+
+                              {campaignRules.map((rule, ruleIdx) => (
+                                <div key={rule.id || ruleIdx} className="meta-campaign-rule-row">
+                                  <span className="meta-campaign-rule-label">If campaign</span>
+                                  <select
+                                    className="meta-campaign-select"
+                                    value={rule.match_type || 'contains'}
+                                    onChange={(e) =>
+                                      handleUpdateCampaignRule(index, ruleIdx, { match_type: e.target.value })
+                                    }
+                                  >
+                                    <option value="contains">contains</option>
+                                    <option value="exact">equals</option>
+                                  </select>
+                                  <input
+                                    type="text"
+                                    className="meta-campaign-input"
+                                    placeholder="e.g. HRMS"
+                                    value={rule.pattern || ''}
+                                    onChange={(e) =>
+                                      handleUpdateCampaignRule(index, ruleIdx, { pattern: e.target.value })
+                                    }
+                                  />
+                                  <span className="meta-campaign-rule-label">→</span>
+                                  <select
+                                    className="meta-campaign-select"
+                                    value={rule.pipeline_id || ''}
+                                    onChange={(e) =>
+                                      handleUpdateCampaignRule(index, ruleIdx, { pipeline_id: e.target.value })
+                                    }
+                                  >
+                                    {pipelines.map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="button"
+                                    className="btn-meta-icon-trash"
+                                    onClick={() => handleDeleteCampaignRule(index, ruleIdx)}
+                                    title="Delete rule"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </div>
+                              ))}
+
+                              <button
+                                type="button"
+                                className="meta-campaign-add-btn"
+                                onClick={() => handleAddCampaignRule(index)}
+                              >
+                                + Add Campaign Rule
+                              </button>
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

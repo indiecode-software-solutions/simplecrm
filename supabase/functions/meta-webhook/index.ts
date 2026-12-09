@@ -280,11 +280,13 @@ Deno.serve(async (req) => {
           let leadPhone: string | null = null;
           let leadCity: string | null = null;
           let formName = connectedForm?.form_name || "Instant Form";
+          let campaignName = "";
+          let campaignId = "";
           const customFields: Record<string, string> = {};
 
           if (leadgenId) {
             try {
-              const graphUrl = `https://graph.facebook.com/v20.0/${encodeURIComponent(leadgenId)}?access_token=${encodeURIComponent(effectiveToken)}`;
+              const graphUrl = `https://graph.facebook.com/v20.0/${encodeURIComponent(leadgenId)}?fields=created_time,field_data,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name&access_token=${encodeURIComponent(effectiveToken)}`;
               const leadRes = await fetch(graphUrl);
               const leadData = await leadRes.json();
 
@@ -341,6 +343,18 @@ Deno.serve(async (req) => {
                 }
               }
 
+              if (leadData.campaign_name) {
+                campaignName = String(leadData.campaign_name).trim();
+                customFields["Campaign Name"] = campaignName;
+                customFields["utm_campaign"] = campaignName;
+              }
+              if (leadData.campaign_id) {
+                campaignId = String(leadData.campaign_id).trim();
+                customFields["Campaign ID"] = campaignId;
+              }
+              if (leadData.adset_name) customFields["Ad Set"] = String(leadData.adset_name).trim();
+              if (leadData.ad_name) customFields["Ad Name"] = String(leadData.ad_name).trim();
+
               if (!connectedForm?.form_name && formId) {
                 try {
                   const formRes = await fetch(
@@ -365,8 +379,27 @@ Deno.serve(async (req) => {
             continue;
           }
 
-          const targetPipelineId = connectedForm.pipeline_id;
-          const entryStage = connectedForm.entry_stage_id || "new";
+          // Check campaign-specific routing rules before falling back to form's default pipeline
+          const campaignRules = Array.isArray(connectedForm.campaign_rules)
+            ? connectedForm.campaign_rules
+            : [];
+          let matchedCampaignRule: Record<string, any> | null = null;
+          if (campaignRules.length > 0 && (campaignName || campaignId)) {
+            const cNameLower = campaignName.toLowerCase();
+            const cIdLower = campaignId.toLowerCase();
+            matchedCampaignRule =
+              campaignRules.find((r: any) => {
+                const pat = String(r?.pattern || "").trim().toLowerCase();
+                if (!pat || !r?.pipeline_id) return false;
+                if (r.match_type === "exact") {
+                  return cNameLower === pat || cIdLower === pat;
+                }
+                return cNameLower.includes(pat) || cIdLower === pat;
+              }) || null;
+          }
+
+          const targetPipelineId = matchedCampaignRule?.pipeline_id || connectedForm.pipeline_id;
+          let entryStage = matchedCampaignRule?.entry_stage_id || connectedForm.entry_stage_id || "new";
 
           const { data: targetPipe } = await adminClient
             .from("pipelines")
@@ -375,6 +408,11 @@ Deno.serve(async (req) => {
             .eq("company_id", companyId)
             .limit(1)
             .maybeSingle();
+
+          if (matchedCampaignRule && Array.isArray(targetPipe?.stages) && targetPipe.stages.length > 0) {
+            const hasEntryStage = targetPipe.stages.some((s: any) => s.id === entryStage);
+            if (!hasEntryStage) entryStage = targetPipe.stages[0].id;
+          }
 
           if (!targetPipe) {
             console.warn(
