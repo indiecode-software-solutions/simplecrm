@@ -2104,7 +2104,7 @@ export default function MetaIntegrationView({ currentUser }) {
                         </div>
                         {showTokenGuide && (
                           <ol className="meta-token-steps">
-                            <li>Open Meta Business Settings → Accounts → Apps and connect App ID 977193864751819 (or your Business app).</li>
+                            <li>Open Meta Business Settings → Accounts → Apps and connect SimpleCRM App ID 977193864751819.</li>
                             <li>Go to Users → System Users and click Assign assets to grant access to your Pages &amp; Ad accounts.</li>
                             <li>Click Generate token → Never expire → enable pages_show_list, pages_read_engagement, pages_manage_ads, and leads_retrieval.</li>
                           </ol>
