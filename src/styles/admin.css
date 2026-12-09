@@ -249,7 +249,7 @@ margin: 0;
   align-items: center;
   gap: 20px;
   padding: 12px 20px;
-  background: #dddddd;
+  background: var(--color-gray-200);
   border-bottom: 1px solid #d8e0e8;
   border-top-left-radius: 13px;
   border-top-right-radius: 13px;
@@ -2200,6 +2200,12 @@ user-select: none;
 /* ==========================================================================
    Admin Mobile Responsive Styles (<= 900px)
    ========================================================================== */
+@media (min-width: 901px) {
+  .admin-mobile-sheet-backdrop {
+    display: none;
+  }
+}
+
 @media (max-width: 900px) {
   /* 1. Main Workspace Two-Pane to Vertical Stack */
   .settings-workspace-layout {

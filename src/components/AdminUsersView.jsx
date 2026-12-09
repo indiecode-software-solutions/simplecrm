@@ -756,6 +756,7 @@ export default function AdminUsersView({
                     <div
                       className="admin-user-numbered-item"
                       onClick={() => {
+                        if (typeof window !== 'undefined' && window.innerWidth > 900) return;
                         haptic.light();
                         setActiveMobileUser(user);
                       }}
