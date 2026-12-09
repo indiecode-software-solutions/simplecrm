@@ -363,18 +363,30 @@ function buildUniversalPixelScript(pid: string, functionsBaseUrl: string): strin
     sendJson(PIXEL_EP, payload);
   }
 
+  function isAuthOrPasswordField(el){
+    if (!el) return false;
+    var t = (el.type || '').toLowerCase();
+    if (t === 'password') return true;
+    var meta = [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('autocomplete')].join(' ').toLowerCase();
+    return /password|passcode|current-password|new-password|\bpin\b/.test(meta);
+  }
+
   function isLeadForm(form){
     if (!form) return false;
     var role = (form.getAttribute('role') || '').toLowerCase();
     if (role === 'search') return false;
+    var path = (window.location.pathname || '').toLowerCase();
+    if (/\/(login|signin|sign-in|auth|reset-password|forgot-password|master)(\/|$)/.test(path)) return false;
     var inputs = form.querySelectorAll('input, textarea, select');
     var hasPass = false, leadFields = 0;
     for (var i = 0; i < inputs.length; i++) {
       var t = (inputs[i].type || '').toLowerCase();
-      if (t === 'password') hasPass = true;
+      if (isAuthOrPasswordField(inputs[i])) hasPass = true;
       if (t === 'email' || t === 'tel' || t === 'text' || inputs[i].tagName === 'TEXTAREA') leadFields++;
     }
-    if (hasPass && leadFields <= 1) return false;
+    if (hasPass) return false;
+    var formHint = [form.id, form.getAttribute('name'), form.getAttribute('data-name'), form.getAttribute('aria-label')].join(' ').toLowerCase();
+    if (/\b(login|sign[\s_-]*in|log[\s_-]*in|forgot[\s_-]*password|reset[\s_-]*password|otp|2fa)\b/.test(formHint)) return false;
     return leadFields > 0;
   }
 
@@ -448,6 +460,7 @@ function buildUniversalPixelScript(pid: string, functionsBaseUrl: string): strin
     try {
       var fd = new FormData(form);
       fd.forEach(function(val, k){
+        if (/password|passcode|current-password|new-password/i.test(String(k))) return;
         if (typeof val === 'string' && val.trim()) {
           data[k] = data[k] ? (data[k] + ', ' + val.trim()) : val.trim();
         }
@@ -457,7 +470,7 @@ function buildUniversalPixelScript(pid: string, functionsBaseUrl: string): strin
       for (var j = 0; j < els.length; j++) {
         var el = els[j];
         var t = (el.type || el.tagName || '').toLowerCase();
-        if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'reset') continue;
+        if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'reset' || isAuthOrPasswordField(el)) continue;
         if ((t === 'checkbox' || t === 'radio') && !el.checked) continue;
         if (el.name) continue;
         var rawVal = (el.value || '').trim();
@@ -580,7 +593,7 @@ async function scanWebsiteForForms(rawUrl: string, trackingId: string) {
         fields.push({ name, type, placeholder });
       }
 
-      if (!(hasPassword && leadFieldCount <= 1) && leadFieldCount > 0) {
+      if (!hasPassword && leadFieldCount > 0) {
         const idAttr = getAttr(formAttrs, "id");
         const nameAttr = getAttr(formAttrs, "name") || getAttr(formAttrs, "data-name") || getAttr(formAttrs, "aria-label");
         const path = parsed.pathname.replace(/\/+$/, "") || "/";
