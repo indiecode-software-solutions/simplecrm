@@ -1269,9 +1269,9 @@
   background: none;
   border: none;
   padding: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
-  color: #64748b;
+  color: #475569;
   cursor: pointer;
   transition: color 0.15s ease;
 }
@@ -1282,14 +1282,14 @@
 
 .meta-token-steps {
   margin: 0;
-  padding: 8px 0 0 18px;
+  padding: 10px 0 0 20px;
   border-top: 1px solid #e2e8f0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
-  color: #475569;
-  line-height: 1.5;
+  gap: 8px;
+  font-size: 13.5px;
+  color: #334155;
+  line-height: 1.6;
 }
 
 .meta-btn-secondary {
