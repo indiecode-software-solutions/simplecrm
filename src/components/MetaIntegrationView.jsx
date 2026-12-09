@@ -2092,9 +2092,11 @@ export default function MetaIntegrationView({ currentUser }) {
                             {isConnectingFb ? 'Connecting...' : 'Connect'}
                           </button>
                         </div>
-                        <span className="meta-token-fallback-hint">
-                          Generate in Meta Business Settings → System Users with <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_ads</code>, and <code>leads_retrieval</code>.
-                        </span>
+                        <ol className="meta-token-steps">
+                          <li>In <strong>Meta Business Settings → Accounts → Apps</strong>, connect your Meta App ID (<code>977193864751819</code> or your own Business app).</li>
+                          <li>Go to <strong>Users → System Users</strong>, create/select a System User, and click <strong>Assign assets</strong> to grant access to your <strong>Pages</strong> &amp; <strong>Ad accounts</strong>.</li>
+                          <li>Click <strong>Generate token</strong> → select the app → set expiry to <strong>Never</strong> → select <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_ads</code>, and <code>leads_retrieval</code>.</li>
+                        </ol>
                       </form>
                     )}
                   </>
