@@ -129,6 +129,34 @@ export default function App() {
     await clearAuthSessionStorage();
   };
 
+  // Load and enable the CRM Website Pixel ONLY on public marketing pages (Landing & Pricing),
+  // never inside the authenticated CRM app, /login, /master, or white-label portal domains.
+  useEffect(() => {
+    const publicMarketingPaths = new Set([
+      '/',
+      '/home',
+      '/landing',
+      '/pricing',
+      '/pricing/',
+      '/trial',
+      '/trial/',
+      '/free-trial',
+      '/free-trial/',
+    ]);
+    const isPublicMarketingPage =
+      !isPortalMode && !currentUser && publicMarketingPaths.has(currentPath);
+
+    window.__CRM_PIXEL_ENABLED = isPublicMarketingPage;
+
+    if (isPublicMarketingPage && !document.getElementById('crm-website-pixel-script')) {
+      const s = document.createElement('script');
+      s.id = 'crm-website-pixel-script';
+      s.src = 'https://xrnawvpypkggpjervppb.supabase.co/functions/v1/website-pixel?script=1&pid=px_1c8e45584f3440a3';
+      s.async = true;
+      document.head.appendChild(s);
+    }
+  }, [currentPath, currentUser, isPortalMode]);
+
   // If user is already logged in and visits /login or marketing route on portal domain, redirect to /dashboard
   useEffect(() => {
     if (currentUser) {

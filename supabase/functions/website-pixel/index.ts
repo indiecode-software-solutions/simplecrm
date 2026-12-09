@@ -373,6 +373,8 @@ function buildUniversalPixelScript(pid: string, functionsBaseUrl: string): strin
 
   function isLeadForm(form){
     if (!form) return false;
+    if (window.__CRM_PIXEL_ENABLED === false) return false;
+    if (form.closest && form.closest('[data-crm-pixel-ignore], [data-no-pixel]')) return false;
     var role = (form.getAttribute('role') || '').toLowerCase();
     if (role === 'search') return false;
     var path = (window.location.pathname || '').toLowerCase();
