@@ -7,6 +7,76 @@ import { getActiveCompanyId, readTenantString } from './tenant';
 
 const DEFAULT_APP_ID = import.meta.env.VITE_META_APP_ID || '977193864751819';
 const API_VERSION = 'v20.0';
+const OAUTH_BROKER_ORIGIN = import.meta.env.VITE_META_OAUTH_ORIGIN || 'https://crm.indiecode.in';
+
+const getOAuthBrokerOrigin = () => {
+  if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    return window.location.origin;
+  }
+  return OAUTH_BROKER_ORIGIN;
+};
+
+const openMetaOAuthPopup = ({ appId = DEFAULT_APP_ID, scope }) => {
+  return new Promise((resolve, reject) => {
+    const brokerOrigin = getOAuthBrokerOrigin();
+    const redirectUri = `${brokerOrigin}/meta-oauth-callback.html`;
+    const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const state = btoa(JSON.stringify({ origin: window.location.origin, nonce }));
+
+    const authUrl =
+      `https://www.facebook.com/${API_VERSION}/dialog/oauth` +
+      `?client_id=${encodeURIComponent(appId || DEFAULT_APP_ID)}` +
+      `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+      `&response_type=token` +
+      `&scope=${encodeURIComponent(scope)}` +
+      `&state=${encodeURIComponent(state)}`;
+
+    const width = 600;
+    const height = 700;
+    const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
+    const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
+
+    const popup = window.open(
+      authUrl,
+      'meta_oauth_popup',
+      `width=${width},height=${height},left=${left},top=${top},scrollbars=yes,resizable=yes`
+    );
+
+    if (!popup) {
+      reject(new Error('Popup blocked. Please allow popups for this site and try again.'));
+      return;
+    }
+
+    let settled = false;
+    const cleanup = () => {
+      window.removeEventListener('message', onMessage);
+      clearInterval(closeTimer);
+    };
+
+    const onMessage = (event) => {
+      if (event.origin !== brokerOrigin) return;
+      const data = event.data;
+      if (!data || data.type !== 'META_OAUTH_RESULT' || data.nonce !== nonce) return;
+      settled = true;
+      cleanup();
+      if (data.accessToken) {
+        resolve({ accessToken: data.accessToken, expiresIn: data.expiresIn });
+      } else {
+        reject(new Error(data.errorDescription || data.error || 'Facebook login was cancelled.'));
+      }
+    };
+
+    const closeTimer = setInterval(() => {
+      if (popup.closed && !settled) {
+        settled = true;
+        cleanup();
+        reject(new Error('Facebook login was cancelled.'));
+      }
+    }, 400);
+
+    window.addEventListener('message', onMessage);
+  });
+};
 
 let isSdkLoading = false;
 let sdkPromise = null;
@@ -48,27 +118,13 @@ export const loadMetaSdk = (appId = DEFAULT_APP_ID) => {
 };
 
 /**
- * Trigger Facebook Login for Business dialog requesting lead retrieval permissions
+ * Trigger Facebook Login for Business dialog requesting lead retrieval permissions.
+ * Uses central OAuth redirect broker so white-labeled custom domains work without per-domain Meta whitelist.
  */
 export const loginWithMeta = async (appId = DEFAULT_APP_ID) => {
-  const FB = await loadMetaSdk(appId);
-  return new Promise((resolve, reject) => {
-    FB.login(
-      (response) => {
-        if (response.authResponse) {
-          resolve(response.authResponse);
-        } else {
-          const msg = response.status === 'not_authorized'
-            ? 'Login was not authorized by Meta.'
-            : 'Facebook login was cancelled.';
-          reject(new Error(msg));
-        }
-      },
-      {
-        scope: 'pages_show_list,pages_read_engagement,pages_manage_ads,leads_retrieval,pages_manage_metadata,ads_read',
-        return_scopes: true
-      }
-    );
+  return openMetaOAuthPopup({
+    appId,
+    scope: 'pages_show_list,pages_read_engagement,pages_manage_ads,leads_retrieval,pages_manage_metadata,ads_read'
   });
 };
 
@@ -213,53 +269,15 @@ export const exchangeForLongLivedUserToken = async (shortUserToken, appId = DEFA
  * (WhatsApp Embedded Signup / Onboarding flow)
  */
 export const loginWithWhatsApp = async (appId = DEFAULT_APP_ID) => {
-  const FB = await loadMetaSdk(appId);
-
-  return new Promise((resolve, reject) => {
-    let embeddedSignupData = null;
-
-    // Listen for Meta Embedded Signup message events (if using embedded signup popup)
-    const messageListener = (event) => {
-      if (
-        event.origin !== 'https://www.facebook.com' &&
-        event.origin !== 'https://web.facebook.com'
-      ) {
-        return;
-      }
-      try {
-        const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-        if (data && (data.type === 'WA_EMBEDDED_SIGNUP' || data.event === 'WA_EMBEDDED_SIGNUP')) {
-          embeddedSignupData = data.data || data;
-        }
-      } catch (e) { }
-    };
-
-    window.addEventListener('message', messageListener);
-
-    FB.login(
-      (response) => {
-        window.removeEventListener('message', messageListener);
-
-        if (response.authResponse) {
-          resolve({
-            authResponse: response.authResponse,
-            accessToken: response.authResponse.accessToken,
-            embeddedData: embeddedSignupData
-          });
-        } else {
-          const msg =
-            response.status === 'not_authorized'
-              ? 'WhatsApp access was not authorized by Meta.'
-              : 'WhatsApp connection was cancelled.';
-          reject(new Error(msg));
-        }
-      },
-      {
-        scope: 'whatsapp_business_management,whatsapp_business_messaging',
-        return_scopes: true
-      }
-    );
+  const auth = await openMetaOAuthPopup({
+    appId,
+    scope: 'whatsapp_business_management,whatsapp_business_messaging'
   });
+  return {
+    authResponse: auth,
+    accessToken: auth.accessToken,
+    embeddedData: null
+  };
 };
 
 /**

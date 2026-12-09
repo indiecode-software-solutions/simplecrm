@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Connecting Meta…</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: #0f172a;
+        color: #f8fafc;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        text-align: center;
+      }
+      .box {
+        padding: 24px 32px;
+        max-width: 360px;
+      }
+      p {
+        color: #94a3b8;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="box">
+      <h3>Finishing Meta connection…</h3>
+      <p id="status">You can close this window if it does not close automatically.</p>
+    </div>
+    <script>
+      (function () {
+        function parseParams(raw) {
+          var out = {};
+          if (!raw) return out;
+          var clean = raw.replace(/^[?#]/, '');
+          if (!clean) return out;
+          var pairs = clean.split('&');
+          for (var i = 0; i < pairs.length; i++) {
+            var idx = pairs[i].indexOf('=');
+            if (idx === -1) continue;
+            var k = decodeURIComponent(pairs[i].slice(0, idx));
+            var v = decodeURIComponent(pairs[i].slice(idx + 1).replace(/\+/g, ' '));
+            out[k] = v;
+          }
+          return out;
+        }
+
+        var hashParams = parseParams(window.location.hash);
+        var queryParams = parseParams(window.location.search);
+        var stateRaw = hashParams.state || queryParams.state || '';
+        var state = {};
+        try {
+          state = JSON.parse(atob(stateRaw));
+        } catch (e) {
+          try {
+            state = JSON.parse(stateRaw);
+          } catch (e2) {}
+        }
+
+        var targetOrigin = state && typeof state.origin === 'string' && /^https?:\/\/.+/.test(state.origin)
+          ? state.origin
+          : '*';
+
+        var payload = {
+          type: 'META_OAUTH_RESULT',
+          nonce: state.nonce || null,
+          accessToken: hashParams.access_token || null,
+          expiresIn: hashParams.expires_in ? Number(hashParams.expires_in) : null,
+          error: queryParams.error || hashParams.error || null,
+          errorDescription: queryParams.error_description || hashParams.error_description || null
+        };
+
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(payload, targetOrigin);
+          window.close();
+        } else {
+          document.getElementById('status').textContent = payload.error
+            ? payload.errorDescription || payload.error
+            : 'Connection complete. Please return to your CRM tab.';
+        }
+      })();
+    </script>
+  </body>
+</html>
