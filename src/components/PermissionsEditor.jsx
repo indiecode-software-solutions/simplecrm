@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   UserCheck,
   GitFork,
@@ -7,10 +8,100 @@ import {
   Shield,
   Info,
   Check,
-  MessageSquare
+  ChevronDown,
+  MessageSquare,
+  UserCog,
+  Award
 } from 'lucide-react';
 import { normalizePermissions } from '../lib/permissions';
 import CustomSelect from './common/CustomSelect';
+
+function PermCheck({ label, checked, onChange, disabled = false, title, className = '', compact = false }) {
+  return (
+    <label
+      className={`perm-check ${checked ? 'is-checked' : ''} ${disabled ? 'is-disabled' : ''} ${compact ? 'perm-check-compact' : ''} ${className}`.trim()}
+      title={title}
+    >
+      <input
+        type="checkbox"
+        className="perm-check-input"
+        checked={Boolean(checked)}
+        onChange={(e) => onChange(e.target.checked)}
+        disabled={disabled}
+      />
+      <span className="perm-check-box" aria-hidden="true">
+        <Check size={10} strokeWidth={2.4} />
+      </span>
+      <span className="perm-check-label">{label}</span>
+    </label>
+  );
+}
+
+function PermissionActionsDropdown({ items = [], disabled = false, className = '' }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const wrapRef = useRef(null);
+  const enabledItems = items.filter((item) => !item.disabled);
+  const selectedCount = enabledItems.filter((item) => item.checked).length;
+  const totalCount = enabledItems.length;
+  const summary = totalCount === 0
+    ? 'No permissions'
+    : selectedCount === 0
+      ? 'No access'
+      : selectedCount === totalCount
+        ? 'All selected'
+        : `${selectedCount} of ${totalCount} selected`;
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const handleOutsideClick = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setIsOpen(false);
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen]);
+
+  return (
+    <div ref={wrapRef} className={`perm-actions-dropdown ${isOpen ? 'is-open' : ''} ${className}`.trim()}>
+      <button
+        type="button"
+        className={`perm-actions-trigger ${isOpen ? 'active' : ''} ${disabled ? 'disabled' : ''}`}
+        onClick={() => !disabled && setIsOpen((prev) => !prev)}
+        disabled={disabled}
+        aria-haspopup="true"
+        aria-expanded={isOpen}
+      >
+        <span className="perm-actions-trigger-label">{summary}</span>
+        <ChevronDown size={14} strokeWidth={1.8} className={`perm-actions-trigger-chevron ${isOpen ? 'open' : ''}`} />
+      </button>
+
+      {isOpen && (
+        <div className="perm-actions-menu" role="menu" aria-label="Permissions">
+          {items.map((item) => (
+            <PermCheck
+              key={item.key}
+              label={item.label}
+              checked={item.checked}
+              disabled={Boolean(item.disabled)}
+              title={item.title}
+              className={item.className || ''}
+              compact
+              onChange={(next) => {
+                if (item.onChange) item.onChange(next);
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const LEADS_SCOPE_OPTIONS = [
   { value: 'assigned', label: 'Only Assigned' },
@@ -42,7 +133,14 @@ export default function PermissionsEditor({
   onChange,
   role = 'member',
   canGrantBilling = true,
-  isBillingOwner = false
+  isBillingOwner = false,
+  showRoleRow = false,
+  roleValue,
+  roleOptions = [],
+  onRoleChange,
+  showSalesRepRow = false,
+  salesRepValue = false,
+  onSalesRepChange
 }) {
   const isAdmin = role === 'admin';
   const perms = normalizePermissions({ role, permissions });
@@ -82,15 +180,27 @@ export default function PermissionsEditor({
         </div>
       )}
 
-      {/* 3-Column Header */}
-      <div className="perm-grid-head">
-        <span>Section</span>
-        <span>Scope</span>
-        <span style={{ textAlign: 'right' }}>Permissions</span>
-      </div>
-
       <div className={`perm-sections-stack ${isAdmin ? 'disabled-view' : ''}`}>
-        {/* Row 1: Leads */}
+        {showRoleRow && (
+          <div className="perm-section-row">
+            <div className="perm-col-module">
+              <UserCog size={15} strokeWidth={1.8} className="perm-section-icon" />
+              <span className="perm-section-name">Role</span>
+            </div>
+            <div className="perm-col-scope">
+              <CustomSelect
+                value={roleValue || role || 'member'}
+                onChange={(val) => onRoleChange && onRoleChange(val)}
+                options={roleOptions}
+                className="admin-scope-select perm-role-select perm-always-enabled"
+              />
+            </div>
+            <div className="perm-col-actions perm-col-actions-note">
+              <span className="perm-inline-note">Sets the default access level</span>
+            </div>
+          </div>
+        )}
+
         <div className="perm-section-row">
           <div className="perm-col-module">
             <UserCheck size={15} strokeWidth={1.8} className="perm-section-icon" />
@@ -106,37 +216,17 @@ export default function PermissionsEditor({
             />
           </div>
           <div className="perm-col-actions">
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.leads.view ? 'active' : ''}`}
-              onClick={() => updateSection('leads', { view: !perms.leads.view })}
+            <PermissionActionsDropdown
               disabled={isAdmin}
-            >
-              {perms.leads.view && <Check size={11} strokeWidth={2.5} />}
-              <span>View</span>
-            </button>
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.leads.edit ? 'active' : ''}`}
-              onClick={() => updateSection('leads', { edit: !perms.leads.edit })}
-              disabled={isAdmin}
-            >
-              {perms.leads.edit && <Check size={11} strokeWidth={2.5} />}
-              <span>Edit</span>
-            </button>
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.leads.delete ? 'active' : ''}`}
-              onClick={() => updateSection('leads', { delete: !perms.leads.delete })}
-              disabled={isAdmin}
-            >
-              {perms.leads.delete && <Check size={11} strokeWidth={2.5} />}
-              <span>Delete</span>
-            </button>
+              items={[
+                { key: 'view', label: 'View', checked: perms.leads.view, onChange: (v) => updateSection('leads', { view: v }) },
+                { key: 'edit', label: 'Edit', checked: perms.leads.edit, onChange: (v) => updateSection('leads', { edit: v }) },
+                { key: 'delete', label: 'Delete', checked: perms.leads.delete, onChange: (v) => updateSection('leads', { delete: v }) }
+              ]}
+            />
           </div>
         </div>
 
-        {/* Row 2: Messages */}
         <div className="perm-section-row">
           <div className="perm-col-module">
             <MessageSquare size={15} strokeWidth={1.8} className="perm-section-icon" />
@@ -152,19 +242,15 @@ export default function PermissionsEditor({
             />
           </div>
           <div className="perm-col-actions">
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.messages?.view ? 'active' : ''}`}
-              onClick={() => updateSection('messages', { view: !perms.messages?.view })}
+            <PermissionActionsDropdown
               disabled={isAdmin}
-            >
-              {perms.messages?.view && <Check size={11} strokeWidth={2.5} />}
-              <span>View</span>
-            </button>
+              items={[
+                { key: 'view', label: 'View', checked: perms.messages?.view, onChange: (v) => updateSection('messages', { view: v }) }
+              ]}
+            />
           </div>
         </div>
 
-        {/* Row 3: Pipelines */}
         <div className="perm-section-row">
           <div className="perm-col-module">
             <GitFork size={15} strokeWidth={1.8} className="perm-section-icon" />
@@ -174,37 +260,17 @@ export default function PermissionsEditor({
             <span className="perm-scope-na">—</span>
           </div>
           <div className="perm-col-actions">
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.pipeline.view ? 'active' : ''}`}
-              onClick={() => updateSection('pipeline', { view: !perms.pipeline.view })}
+            <PermissionActionsDropdown
               disabled={isAdmin}
-            >
-              {perms.pipeline.view && <Check size={11} strokeWidth={2.5} />}
-              <span>View</span>
-            </button>
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.pipeline.edit ? 'active' : ''}`}
-              onClick={() => updateSection('pipeline', { edit: !perms.pipeline.edit })}
-              disabled={isAdmin}
-            >
-              {perms.pipeline.edit && <Check size={11} strokeWidth={2.5} />}
-              <span>Edit</span>
-            </button>
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.pipeline.delete ? 'active' : ''}`}
-              onClick={() => updateSection('pipeline', { delete: !perms.pipeline.delete })}
-              disabled={isAdmin}
-            >
-              {perms.pipeline.delete && <Check size={11} strokeWidth={2.5} />}
-              <span>Delete</span>
-            </button>
+              items={[
+                { key: 'view', label: 'View', checked: perms.pipeline.view, onChange: (v) => updateSection('pipeline', { view: v }) },
+                { key: 'edit', label: 'Edit', checked: perms.pipeline.edit, onChange: (v) => updateSection('pipeline', { edit: v }) },
+                { key: 'delete', label: 'Delete', checked: perms.pipeline.delete, onChange: (v) => updateSection('pipeline', { delete: v }) }
+              ]}
+            />
           </div>
         </div>
 
-        {/* Row 3: Dashboard */}
         <div className="perm-section-row">
           <div className="perm-col-module">
             <LayoutDashboard size={15} strokeWidth={1.8} className="perm-section-icon" />
@@ -220,37 +286,17 @@ export default function PermissionsEditor({
             />
           </div>
           <div className="perm-col-actions">
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.dashboard.view ? 'active' : ''}`}
-              onClick={() => updateSection('dashboard', { view: !perms.dashboard.view })}
+            <PermissionActionsDropdown
               disabled={isAdmin}
-            >
-              {perms.dashboard.view && <Check size={11} strokeWidth={2.5} />}
-              <span>View</span>
-            </button>
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.dashboard.view_deals !== false ? 'active' : ''}`}
-              onClick={() => updateSection('dashboard', { view_deals: !(perms.dashboard.view_deals !== false) })}
-              disabled={isAdmin}
-            >
-              {perms.dashboard.view_deals !== false && <Check size={11} strokeWidth={2.5} />}
-              <span>Deals</span>
-            </button>
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.dashboard.view_activity !== false ? 'active' : ''}`}
-              onClick={() => updateSection('dashboard', { view_activity: !(perms.dashboard.view_activity !== false) })}
-              disabled={isAdmin}
-            >
-              {perms.dashboard.view_activity !== false && <Check size={11} strokeWidth={2.5} />}
-              <span>Activity</span>
-            </button>
+              items={[
+                { key: 'view', label: 'View', checked: perms.dashboard.view, onChange: (v) => updateSection('dashboard', { view: v }) },
+                { key: 'deals', label: 'Deals', checked: perms.dashboard.view_deals !== false, onChange: (v) => updateSection('dashboard', { view_deals: v }) },
+                { key: 'activity', label: 'Activity', checked: perms.dashboard.view_activity !== false, onChange: (v) => updateSection('dashboard', { view_activity: v }) }
+              ]}
+            />
           </div>
         </div>
 
-        {/* Row: Analytics */}
         <div className="perm-section-row">
           <div className="perm-col-module">
             <BarChart3 size={15} strokeWidth={1.8} className="perm-section-icon" />
@@ -266,28 +312,16 @@ export default function PermissionsEditor({
             />
           </div>
           <div className="perm-col-actions">
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.analytics?.view !== false ? 'active' : ''}`}
-              onClick={() => updateSection('analytics', { view: !(perms.analytics?.view !== false) })}
-              disabled={isAdmin}
-            >
-              {perms.analytics?.view !== false && <Check size={11} strokeWidth={2.5} />}
-              <span>View</span>
-            </button>
-            <button
-              type="button"
-              className={`perm-pill-toggle perm-leaderboard-btn ${perms.analytics?.include_in_leaderboard ? 'active' : ''}`}
-              onClick={() => updateSection('analytics', { include_in_leaderboard: !perms.analytics?.include_in_leaderboard })}
-              title="Include in Sales Leaderboard, SLA metrics, and Team Allocation"
-            >
-              {perms.analytics?.include_in_leaderboard && <Check size={11} strokeWidth={2.5} />}
-              <span>Leaderboard</span>
-            </button>
+            <PermissionActionsDropdown
+              disabled={false}
+              items={[
+                { key: 'view', label: 'View', checked: perms.analytics?.view !== false, onChange: (v) => updateSection('analytics', { view: v }), disabled: isAdmin },
+                { key: 'leaderboard', label: 'Leaderboard', checked: perms.analytics?.include_in_leaderboard, onChange: (v) => updateSection('analytics', { include_in_leaderboard: v }), className: 'perm-leaderboard-btn perm-always-enabled', title: 'Include in Sales Leaderboard, SLA metrics, and Team Allocation' }
+              ]}
+            />
           </div>
         </div>
 
-        {/* Row 4: Follow-ups */}
         <div className="perm-section-row">
           <div className="perm-col-module">
             <CalendarClock size={15} strokeWidth={1.8} className="perm-section-icon" />
@@ -303,28 +337,16 @@ export default function PermissionsEditor({
             />
           </div>
           <div className="perm-col-actions">
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.followups?.view !== false ? 'active' : ''}`}
-              onClick={() => updateSection('followups', { view: !(perms.followups?.view !== false) })}
+            <PermissionActionsDropdown
               disabled={isAdmin}
-            >
-              {perms.followups?.view !== false && <Check size={11} strokeWidth={2.5} />}
-              <span>View</span>
-            </button>
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.followups?.delete !== false ? 'active' : ''}`}
-              onClick={() => updateSection('followups', { delete: !(perms.followups?.delete !== false) })}
-              disabled={isAdmin}
-            >
-              {perms.followups?.delete !== false && <Check size={11} strokeWidth={2.5} />}
-              <span>Delete</span>
-            </button>
+              items={[
+                { key: 'view', label: 'View', checked: perms.followups?.view !== false, onChange: (v) => updateSection('followups', { view: v }) },
+                { key: 'delete', label: 'Delete', checked: perms.followups?.delete !== false, onChange: (v) => updateSection('followups', { delete: v }) }
+              ]}
+            />
           </div>
         </div>
 
-        {/* Row 5: Admin */}
         <div className="perm-section-row">
           <div className="perm-col-module">
             <Shield size={15} strokeWidth={1.8} className="perm-section-icon" />
@@ -334,61 +356,37 @@ export default function PermissionsEditor({
             <span className="perm-scope-na">—</span>
           </div>
           <div className="perm-col-actions">
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.admin.manage_users ? 'active' : ''}`}
-              onClick={() => updateAdminField('manage_users', !perms.admin.manage_users)}
-              disabled={isAdmin}
-            >
-              {perms.admin.manage_users && <Check size={11} strokeWidth={2.5} />}
-              <span>Users</span>
-            </button>
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.admin.manage_routing ? 'active' : ''}`}
-              onClick={() => updateAdminField('manage_routing', !perms.admin.manage_routing)}
-              disabled={isAdmin}
-            >
-              {perms.admin.manage_routing && <Check size={11} strokeWidth={2.5} />}
-              <span>Routing</span>
-            </button>
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.admin.manage_meta ? 'active' : ''}`}
-              onClick={() => updateAdminField('manage_meta', !perms.admin.manage_meta)}
-              disabled={isAdmin}
-            >
-              {perms.admin.manage_meta && <Check size={11} strokeWidth={2.5} />}
-              <span>Meta Ads</span>
-            </button>
-            <button
-              type="button"
-              className={`perm-pill-toggle ${perms.admin.view_ad_budget ? 'active' : ''}`}
-              onClick={() => updateAdminField('view_ad_budget', !perms.admin.view_ad_budget)}
-              disabled={isAdmin}
-              title="Allow viewing Meta ad budget and spend metrics"
-            >
-              {perms.admin.view_ad_budget && <Check size={11} strokeWidth={2.5} />}
-              <span>Ad Budget</span>
-            </button>
-            <button
-              type="button"
-              className={`perm-pill-toggle perm-billing-btn ${perms.admin.manage_billing ? 'active' : ''}`}
-              onClick={() => updateAdminField('manage_billing', !perms.admin.manage_billing)}
-              disabled={!canGrantBilling || isBillingOwner}
-              title={
-                isBillingOwner
-                  ? 'Workspace owner always retains billing access'
-                  : !canGrantBilling
-                  ? 'Only billing managers can grant or revoke billing access'
-                  : 'Allow managing workspace seats, Razorpay billing, and granting billing access'
-              }
-            >
-              {perms.admin.manage_billing && <Check size={11} strokeWidth={2.5} />}
-              <span>Billing</span>
-            </button>
+            <PermissionActionsDropdown
+              disabled={false}
+              items={[
+                { key: 'users', label: 'Users', checked: perms.admin.manage_users, onChange: (v) => updateAdminField('manage_users', v), disabled: isAdmin },
+                { key: 'routing', label: 'Routing', checked: perms.admin.manage_routing, onChange: (v) => updateAdminField('manage_routing', v), disabled: isAdmin },
+                { key: 'meta', label: 'Meta Ads', checked: perms.admin.manage_meta, onChange: (v) => updateAdminField('manage_meta', v), disabled: isAdmin },
+                { key: 'ad_budget', label: 'Ad Budget', checked: perms.admin.view_ad_budget, onChange: (v) => updateAdminField('view_ad_budget', v), disabled: isAdmin, title: 'Allow viewing Meta ad budget and spend metrics' },
+                { key: 'billing', label: 'Billing', checked: perms.admin.manage_billing, onChange: (v) => updateAdminField('manage_billing', v), disabled: !canGrantBilling || isBillingOwner, className: 'perm-billing-btn perm-always-enabled', title: isBillingOwner ? 'Workspace owner always retains billing access' : !canGrantBilling ? 'Only billing managers can grant or revoke billing access' : 'Allow managing workspace seats, Razorpay billing, and granting billing access' }
+              ]}
+            />
           </div>
         </div>
+
+        {showSalesRepRow && (
+          <div className="perm-section-row">
+            <div className="perm-col-module">
+              <Award size={15} strokeWidth={1.8} className="perm-section-icon" />
+              <span className="perm-section-name">Sales representative</span>
+            </div>
+            <div className="perm-col-scope perm-scope-empty">
+              <span className="perm-scope-na">—</span>
+            </div>
+            <div className="perm-col-actions">
+              <PermissionActionsDropdown
+                items={[
+                  { key: 'included', label: 'Included', checked: salesRepValue, onChange: (v) => onSalesRepChange && onSalesRepChange(v), className: 'perm-always-enabled', title: 'Include in leaderboard, SLA metrics, and team allocation' }
+                ]}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

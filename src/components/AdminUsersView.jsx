@@ -850,75 +850,13 @@ export default function AdminUsersView({
                     {isEditingThisUser && (
                       <div className="admin-inline-permissions">
                         <form className="admin-inline-permissions-form" onSubmit={handleUpdatePermissions}>
-                          <div className="admin-inline-permissions-top">
-                            <div className="admin-inline-permissions-heading">
-                              <span className="admin-inline-permissions-title">Permissions</span>
-                            </div>
-                          </div>
-
                           {formError && (
-                            <div className="admin-modal-error-banner">
-                              <span>{formError}</span>
+                            <div className="admin-inline-permissions-error">
+                              <div className="admin-modal-error-banner">
+                                <span>{formError}</span>
+                              </div>
                             </div>
                           )}
-
-                          <div className="admin-inline-permissions-controls">
-                            <div className="admin-modal-role-row">
-                              <span className="admin-modal-role-label">Role</span>
-                              <CustomSelect
-                                value={editingPermissionsUser.role || 'member'}
-                                onChange={(newRole) => {
-                                  const prevBilling = Boolean(editingPermissionsUser.permissions?.admin?.manage_billing);
-                                  const base = newRole === 'admin' ? DEFAULT_ADMIN_PERMISSIONS : DEFAULT_MEMBER_PERMISSIONS;
-                                  setEditingPermissionsUser({
-                                    ...editingPermissionsUser,
-                                    role: newRole,
-                                    permissions: {
-                                      ...base,
-                                      analytics: {
-                                        ...base.analytics,
-                                        include_in_leaderboard: newRole !== 'admin'
-                                      },
-                                      admin: {
-                                        ...base.admin,
-                                        manage_billing: prevBilling
-                                      }
-                                    }
-                                  });
-                                }}
-                                options={availableRoleOptions}
-                                className="admin-role-select"
-                              />
-                            </div>
-
-                            <div className="admin-modal-toggle-row">
-                              <div className="admin-modal-toggle-left">
-                                <span className="admin-modal-toggle-title">Sales representative</span>
-                                <span className="admin-modal-toggle-desc">Include in leaderboard, SLA metrics, and team allocation.</span>
-                              </div>
-                              <button
-                                type="button"
-                                className={`admin-switch-btn ${isUserInSalesLeaderboard(editingPermissionsUser) ? 'active' : ''}`}
-                                onClick={() => {
-                                  const currentVal = isUserInSalesLeaderboard(editingPermissionsUser);
-                                  const currentPerms = editingPermissionsUser.permissions || {};
-                                  setEditingPermissionsUser({
-                                    ...editingPermissionsUser,
-                                    permissions: {
-                                      ...currentPerms,
-                                      analytics: {
-                                        ...(currentPerms.analytics || {}),
-                                        include_in_leaderboard: !currentVal
-                                      }
-                                    }
-                                  });
-                                }}
-                                aria-label="Toggle Sales Representative"
-                              >
-                                <span className="admin-switch-thumb" />
-                              </button>
-                            </div>
-                          </div>
 
                           <PermissionsEditor
                             permissions={editingPermissionsUser.permissions}
@@ -928,6 +866,43 @@ export default function AdminUsersView({
                             role={editingPermissionsUser.role || 'member'}
                             canGrantBilling={callerCanManageBilling}
                             isBillingOwner={isWorkspaceBillingOwner(editingPermissionsUser, effectiveCompany)}
+                            showRoleRow
+                            roleValue={editingPermissionsUser.role || 'member'}
+                            roleOptions={availableRoleOptions}
+                            onRoleChange={(newRole) => {
+                              const prevBilling = Boolean(editingPermissionsUser.permissions?.admin?.manage_billing);
+                              const base = newRole === 'admin' ? DEFAULT_ADMIN_PERMISSIONS : DEFAULT_MEMBER_PERMISSIONS;
+                              setEditingPermissionsUser({
+                                ...editingPermissionsUser,
+                                role: newRole,
+                                permissions: {
+                                  ...base,
+                                  analytics: {
+                                    ...base.analytics,
+                                    include_in_leaderboard: newRole !== 'admin'
+                                  },
+                                  admin: {
+                                    ...base.admin,
+                                    manage_billing: prevBilling
+                                  }
+                                }
+                              });
+                            }}
+                            showSalesRepRow
+                            salesRepValue={isUserInSalesLeaderboard(editingPermissionsUser)}
+                            onSalesRepChange={(nextVal) => {
+                              const currentPerms = editingPermissionsUser.permissions || {};
+                              setEditingPermissionsUser({
+                                ...editingPermissionsUser,
+                                permissions: {
+                                  ...currentPerms,
+                                  analytics: {
+                                    ...(currentPerms.analytics || {}),
+                                    include_in_leaderboard: nextVal
+                                  }
+                                }
+                              });
+                            }}
                           />
 
                           <div className="admin-inline-permissions-footer">
