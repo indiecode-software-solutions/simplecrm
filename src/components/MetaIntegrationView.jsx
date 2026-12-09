@@ -2104,9 +2104,13 @@ export default function MetaIntegrationView({ currentUser }) {
                         </div>
                         {showTokenGuide && (
                           <ol className="meta-token-steps">
-                            <li>Open Meta Business Settings → Accounts → Apps → Add → Create a new app ID, select &ldquo;Create &amp; manage ads with Marketing API&rdquo; (or &ldquo;Other → Business&rdquo;), link your Business portfolio, and create the app.</li>
-                            <li>Go to Users → System Users, create an Admin System User, and click Assign assets to grant Full Control to your Pages, Ad accounts, and the app.</li>
-                            <li>Click Generate token → select your app → set expiry to Never → enable pages_show_list, pages_read_engagement, pages_manage_ads, and leads_retrieval, then paste it above.</li>
+                            <li>Open Meta Business Settings (business.facebook.com/settings) and select your Business portfolio in the top-left.</li>
+                            <li>In the left sidebar, go to Accounts → Apps → Add → Create a new app ID.</li>
+                            <li>In the Meta app wizard: enter an App name and contact email → Next → under Use cases, check &ldquo;Create &amp; manage ads with Marketing API&rdquo; → Next → select your Business portfolio → Create app.</li>
+                            <li>Return to Meta Business Settings → Users → System users, click Add, enter a name, set Role to Admin, and click Create system user.</li>
+                            <li>On that System User, click Assign assets → select your Pages (enable Manage leads / Full control), Ad accounts (Full control), and the new App (Full control) → Save changes.</li>
+                            <li>Click Generate token → choose your new app → Next → set Expiry to Never → Next → check pages_show_list, pages_read_engagement, pages_manage_ads, and leads_retrieval → Generate token.</li>
+                            <li>Copy the generated token (starts with EAA...), paste it in the field above, and click Connect.</li>
                           </ol>
                         )}
                       </form>
