@@ -87,7 +87,7 @@
   height: 38px;
   border-radius: var(--radius-standard); /* 8px, not a pill */
   background-color: var(--color-white);
-  border: 1px solid var(--color-gray-200);
+  border: var(--border-main-section);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -108,12 +108,18 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 12px;
+  padding: 8px 10px 8px 14px;
   border-radius: var(--radius-standard);
   background-color: var(--color-white);
-  border: 1px solid var(--color-gray-200);
+  border: var(--border-main-section);
   cursor: pointer;
   transition: all var(--transition-fast);
+}
+
+.header-user-name-btn svg {
+  width: 1.15em;
+  height: 1.15em;
+  flex-shrink: 0;
 }
 
 .header-user-name-btn:hover {
@@ -206,7 +212,7 @@
   max-height: 100%;
   flex-shrink: 0;
   background-color: var(--bg-chrome);
-  padding: 24px 16px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -218,7 +224,7 @@
   width: 64px;
   min-width: 64px;
   max-width: 64px;
-  padding:24px 8px;
+  padding:16px 8px;
   align-items: center;
 }
 
@@ -1971,9 +1977,9 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 12px;
+  padding: 8px 14px 8px 10px;
   border-radius: var(--radius-standard); /* 8px standard, strictly not a pill */
-  border: 1px solid var(--color-gray-200);
+  border: var(--border-main-section);
   background-color: var(--color-white);
   font-size: 13px;
   font-weight: var(--font-weight-medium);

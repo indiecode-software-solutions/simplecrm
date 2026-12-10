@@ -43,12 +43,12 @@
 }
 
 .pipeline-master-title {
-  font-size: 24px;
-  font-weight: 600;
-  color: #0f172a;
-  letter-spacing: -0.025em;
+  font-size: 22px;
+  font-weight: 500;
+  color: #111827;
+  letter-spacing: -0.02em;
   margin: 0;
-  line-height: 1.2;
+  line-height: 1.1;
 }
 
 .pipeline-master-count {

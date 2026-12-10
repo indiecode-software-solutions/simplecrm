@@ -1889,7 +1889,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
           company_id: companyId,
           name: name.trim(),
           pipeline_type: pipelineType,
-          is_default: pipelines.length === 0,
+          is_default: pipelineType !== 'cold' && pipelines.length === 0,
           stages: starterStages,
           pipeline_fields: starterFields
         }])
@@ -1989,7 +1989,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
     if (!window.confirm(confirmMsg)) return;
 
     try {
-      if (pipeToDelete.is_default && targetFallbackPipe) {
+      if (pipeToDelete.is_default && targetFallbackPipe && pipelineType !== 'cold') {
         await supabase
           .from('pipelines')
           .update({ is_default: true })
@@ -2016,7 +2016,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
 
       const remaining = pipelines
         .filter(p => p.id !== pipeToDelete.id)
-        .map(p => pipeToDelete.is_default && p.id === targetFallbackPipe.id ? { ...p, is_default: true } : p);
+        .map(p => pipeToDelete.is_default && pipelineType !== 'cold' && p.id === targetFallbackPipe.id ? { ...p, is_default: true } : p);
 
       setPipelines(remaining);
       writeTenantCache(cacheKey, remaining, companyId);
@@ -2655,7 +2655,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                       <div className="pipeline-mobile-overview-info">
                         <div className="pipeline-mobile-overview-name-row">
                           <span className="pipeline-mobile-overview-name">{pipe.name}</span>
-                          {pipe.is_default && (
+                          {pipe.is_default && pipe.pipeline_type !== 'cold' && (
                             <span className="pipeline-mobile-default-tag">Default</span>
                           )}
                         </div>
@@ -2874,7 +2874,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                             <span className="pipeline-config-dropdown-name" title={pipe.name}>
                               {pipe.name}
                             </span>
-                            {pipe.is_default && (
+                            {pipe.is_default && pipe.pipeline_type !== 'cold' && (
                               <span className="pipeline-config-default-pill">Default</span>
                             )}
                           </div>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
@@ -29,8 +29,7 @@ import {
   ArrowUpRight,
   Activity,
   Database,
-  CheckCheck,
-  Sparkles
+  CheckCheck
 } from 'lucide-react';
 import EmailIntegrationView from './EmailIntegrationView';
 import WebsiteFormsView from './WebsiteFormsView';
@@ -38,7 +37,13 @@ import WebsitePixelView from './WebsitePixelView';
 import { fetchEmailConfig } from '../lib/email';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, removeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
-import { fetchAdAccountDatasets, sendMetaCapiTestEvent, fetchMetaCapiLogs } from '../lib/metaCapi';
+import {
+  fetchAdAccountDatasets,
+  sendMetaCapiTestEvent,
+  fetchMetaCapiLogs,
+  parseDatasetConfig,
+  serializeDatasetConfig
+} from '../lib/metaCapi';
 import {
   loginWithMeta,
   fetchUserPages,
@@ -57,7 +62,100 @@ import {
   sendWhatsAppMessage
 } from '../lib/whatsapp';
 import Skeleton from './common/Skeleton';
+import CustomSelect from './common/CustomSelect';
+import '../styles/pipeline.css';
 import '../styles/meta.css';
+
+function MorphCollapse({ isOpen, children, className = '', collapseMarginTop = 0 }) {
+  const containerRef = useRef(null);
+  const didMountRef = useRef(false);
+  const prevOpenRef = useRef(isOpen);
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const marginVal = collapseMarginTop ? `${collapseMarginTop}px` : '0px';
+
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      prevOpenRef.current = isOpen;
+      el.style.height = isOpen ? 'auto' : '0px';
+      el.style.opacity = isOpen ? '1' : '0';
+      el.style.marginTop = isOpen ? marginVal : '0px';
+      el.style.overflow = isOpen ? '' : 'hidden';
+      el.style.pointerEvents = isOpen ? 'auto' : 'none';
+      return;
+    }
+
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = isOpen;
+    if (wasOpen === isOpen) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+
+    if (prefersReduced) {
+      el.style.transition = 'none';
+      el.style.height = isOpen ? 'auto' : '0px';
+      el.style.opacity = isOpen ? '1' : '0';
+      el.style.marginTop = isOpen ? marginVal : '0px';
+      el.style.overflow = isOpen ? '' : 'hidden';
+      el.style.pointerEvents = isOpen ? 'auto' : 'none';
+      return;
+    }
+
+    if (isOpen) {
+      const targetHeight = el.scrollHeight;
+      el.style.transition = 'none';
+      el.style.height = '0px';
+      el.style.opacity = '0';
+      el.style.marginTop = '0px';
+      el.style.overflow = 'hidden';
+      el.style.pointerEvents = 'auto';
+      void el.offsetHeight;
+      el.style.transition =
+        'height 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s ease, margin-top 0.55s cubic-bezier(0.22, 1, 0.36, 1)';
+      el.style.height = `${targetHeight}px`;
+      el.style.opacity = '1';
+      el.style.marginTop = marginVal;
+    } else {
+      const currentHeight = el.scrollHeight;
+      el.style.transition = 'none';
+      el.style.height = `${currentHeight}px`;
+      el.style.opacity = '1';
+      el.style.marginTop = marginVal;
+      el.style.overflow = 'hidden';
+      el.style.pointerEvents = 'none';
+      void el.offsetHeight;
+      el.style.transition =
+        'height 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s ease, margin-top 0.55s cubic-bezier(0.22, 1, 0.36, 1)';
+      el.style.height = '0px';
+      el.style.opacity = '0';
+      el.style.marginTop = '0px';
+    }
+  }, [isOpen, collapseMarginTop]);
+
+  const handleTransitionEnd = (e) => {
+    if (e.target !== containerRef.current || e.propertyName !== 'height') return;
+    const el = containerRef.current;
+    if (prevOpenRef.current) {
+      el.style.height = 'auto';
+      el.style.overflow = '';
+    }
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className={`fb-morph-collapse ${isOpen ? 'is-open' : ''} ${className}`}
+      onTransitionEnd={handleTransitionEnd}
+    >
+      {children}
+    </div>
+  );
+}
 
 function CustomDropdown({
   value,
@@ -519,11 +617,13 @@ export default function MetaIntegrationView({ currentUser }) {
   // Meta Conversions API (CAPI) States
   const [capiEnabled, setCapiEnabled] = useState(false);
   const [datasetId, setDatasetId] = useState('');
+  const [pipelineDatasets, setPipelineDatasets] = useState({});
   const [testEventCode, setTestEventCode] = useState('');
   const [availableDatasets, setAvailableDatasets] = useState([]);
   const [isLoadingDatasets, setIsLoadingDatasets] = useState(false);
   const [isSavingCapi, setIsSavingCapi] = useState(false);
   const [isTestingCapi, setIsTestingCapi] = useState(false);
+  const [showCapiTestBox, setShowCapiTestBox] = useState(false);
   const [capiTestFeedback, setCapiTestFeedback] = useState(null);
   const [capiLogs, setCapiLogs] = useState([]);
   const [isLoadingCapiLogs, setIsLoadingCapiLogs] = useState(false);
@@ -572,11 +672,16 @@ export default function MetaIntegrationView({ currentUser }) {
     }
   };
 
-  const handleSaveCapiSettings = async (overridePayload = {}) => {
+  const handleSaveCapiSettings = async (overridePayload = {}, { silent = false } = {}) => {
     setIsSavingCapi(true);
     try {
+      const hasPerPipe = pipelines.length > 1;
+      const serializedDataset = serializeDatasetConfig({
+        default: hasPerPipe ? '' : datasetId,
+        byPipeline: pipelineDatasets
+      });
       const payload = {
-        dataset_id: datasetId.trim(),
+        dataset_id: serializedDataset,
         capi_enabled: capiEnabled,
         test_event_code: testEventCode.trim(),
         updated_at: new Date().toISOString(),
@@ -592,8 +697,10 @@ export default function MetaIntegrationView({ currentUser }) {
       }
 
       setConfig(prev => ({ ...prev, ...payload }));
-      setCapiTestFeedback({ type: 'success', message: 'Conversions API settings saved successfully!' });
-      setTimeout(() => setCapiTestFeedback(null), 3500);
+      if (!silent) {
+        setCapiTestFeedback({ type: 'success', message: 'Settings saved.' });
+        setTimeout(() => setCapiTestFeedback(null), 2500);
+      }
     } catch (err) {
       console.error('Save CAPI error:', err);
       setCapiTestFeedback({ type: 'error', message: err.message || 'Failed to save CAPI settings.' });
@@ -602,8 +709,13 @@ export default function MetaIntegrationView({ currentUser }) {
     }
   };
 
+  const effectiveTestDatasetId =
+    datasetId.trim() ||
+    Object.values(pipelineDatasets).find((v) => String(v || '').trim()) ||
+    '';
+
   const handleSendCapiTest = async () => {
-    if (!datasetId.trim()) {
+    if (!effectiveTestDatasetId) {
       setCapiTestFeedback({ type: 'error', message: 'Please enter or select a Dataset / Pixel ID first.' });
       return;
     }
@@ -617,7 +729,7 @@ export default function MetaIntegrationView({ currentUser }) {
     setCapiTestFeedback(null);
     try {
       const result = await sendMetaCapiTestEvent({
-        datasetId: datasetId.trim(),
+        datasetId: effectiveTestDatasetId,
         accessToken: token,
         testEventCode: testEventCode.trim(),
         eventName: 'QualifiedLead'
@@ -698,6 +810,7 @@ export default function MetaIntegrationView({ currentUser }) {
     }
 
     const fetchConfig = async () => {
+      const loadStartedAt = Date.now();
       try {
         const { data, error } = await supabase
           .from('meta_config')
@@ -729,7 +842,9 @@ export default function MetaIntegrationView({ currentUser }) {
           writeTenantCache('crm_cached_meta_config', newConf, companyId);
 
           // Populate CAPI State
-          setDatasetId(data.dataset_id || '');
+          const parsedDs = parseDatasetConfig(data.dataset_id || '');
+          setDatasetId(parsedDs.default);
+          setPipelineDatasets(parsedDs.byPipeline);
           setCapiEnabled(Boolean(data.capi_enabled));
           setTestEventCode(data.test_event_code || '');
 
@@ -757,7 +872,13 @@ export default function MetaIntegrationView({ currentUser }) {
       } catch (err) {
         console.warn('Error fetching meta_config:', err);
       } finally {
-        if (isMounted) setIsLoading(false);
+        const elapsed = Date.now() - loadStartedAt;
+        const remaining = Math.max(0, 350 - elapsed);
+        setTimeout(() => {
+          requestAnimationFrame(() => {
+            if (isMounted) setIsLoading(false);
+          });
+        }, remaining);
       }
     };
 
@@ -786,7 +907,9 @@ export default function MetaIntegrationView({ currentUser }) {
           .eq('company_id', companyId)
           .order('is_default', { ascending: false });
         if (!error && data && isMounted) {
-          setPipelines(data);
+          const salesPipelines = data.filter((p) => p.pipeline_type !== 'cold');
+          const usable = salesPipelines.length > 0 ? salesPipelines : data;
+          setPipelines(usable);
           writeTenantCache('crm_cached_pipelines', data, companyId);
         }
       } catch (err) {
@@ -1686,7 +1809,7 @@ export default function MetaIntegrationView({ currentUser }) {
     }
   };
 
-  if (isLoading) {
+  if (isLoading && activeChannel !== 'facebook' && activeChannel !== 'whatsapp') {
     return (
       <div className="meta-container">
         {/* Mobile Skeleton View (<= 900px) */}
@@ -1723,89 +1846,91 @@ export default function MetaIntegrationView({ currentUser }) {
           </aside>
 
           {/* Right Content Pane Skeleton */}
-          <div className="meta-content-pane">
-            <div className="meta-inner">
-              {/* Section 1: Hero Card Skeleton */}
-              <div className="meta-hero-card-container">
-                <div className="meta-panel-card" style={{ padding: '20px 24px' }}>
-                  <div className="meta-skeleton-hero">
-                    <div className="meta-skeleton-hero-left">
-                      <Skeleton width="44px" height="44px" borderRadius="10px" />
-                      <div className="meta-skeleton-hero-details">
-                        <Skeleton width="180px" height="18px" borderRadius="4px" />
-                        <Skeleton width="130px" height="12px" borderRadius="3px" style={{ marginTop: 2 }} />
-                      </div>
-                    </div>
-                    <div className="meta-skeleton-hero-actions">
-                      <Skeleton width="34px" height="34px" borderRadius="6px" />
-                      <Skeleton width="34px" height="34px" borderRadius="6px" />
-                      <Skeleton width="34px" height="34px" borderRadius="6px" />
-                    </div>
+          <div className={`meta-content-pane ${activeChannel === 'facebook' || activeChannel === 'whatsapp' ? 'fb-ads-pane' : ''}`}>
+            <div className={`meta-inner ${activeChannel === 'facebook' || activeChannel === 'whatsapp' ? 'fb-ads-inner' : ''}`}>
+              {/* Master Header Skeleton */}
+              <div className="fb-master-header">
+                <div className="fb-master-title-group">
+                  <div className="fb-master-title-row">
+                    <h1 className="meta-master-title">Facebook Ads</h1>
                   </div>
                 </div>
+                <Skeleton width="108px" height="36px" borderRadius="8px" />
               </div>
 
-              {/* Section 1.5: Ad Budget Card Skeleton */}
-              <div className="meta-panel-card" style={{ padding: '20px 24px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <Skeleton width="32px" height="32px" borderRadius="8px" />
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <Skeleton width="190px" height="16px" borderRadius="4px" />
-                      <Skeleton width="120px" height="12px" borderRadius="3px" />
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Skeleton width="180px" height="34px" borderRadius="7px" />
-                    <Skeleton width="78px" height="34px" borderRadius="7px" />
+              {/* Panel 1: Account & Ad Spend Skeleton */}
+              <div className="fb-panel">
+                <div className="fb-panel-head">
+                  <span className="fb-panel-title">Account &amp; Ad Spend</span>
+                  <div className="fb-panel-head-actions">
+                    <Skeleton width="62px" height="24px" borderRadius="6px" />
+                    <Skeleton width="28px" height="28px" borderRadius="6px" />
                   </div>
                 </div>
 
-                <div className="meta-budget-hero-box" style={{ marginBottom: 16 }}>
-                  <div className="meta-budget-hero-left">
-                    <Skeleton width="110px" height="12px" borderRadius="3px" />
-                    <div style={{ marginTop: 6 }}>
-                      <Skeleton width="150px" height="28px" borderRadius="6px" />
+                <div className="fb-account-strip">
+                  <div className="fb-account-identity">
+                    <Skeleton width="36px" height="36px" borderRadius="9px" />
+                    <div className="fb-account-meta">
+                      <Skeleton width="120px" height="15px" borderRadius="4px" />
+                      <Skeleton width="155px" height="12px" borderRadius="3px" style={{ marginTop: 4 }} />
                     </div>
                   </div>
-                  <Skeleton width="150px" height="36px" borderRadius="7px" />
+                  <Skeleton width="240px" height="36px" borderRadius="6px" />
                 </div>
 
-                <div className="metric-tiles-row">
-                  {[1, 2, 3].map(n => (
-                    <div key={n} className="metric-tile">
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
-                        <Skeleton width="90px" height="20px" borderRadius="4px" />
-                        <Skeleton width="70px" height="11px" borderRadius="3px" />
-                      </div>
+                <div className="fb-metrics-grid">
+                  {[1, 2, 3, 4].map((n) => (
+                    <div key={n} className="fb-metric-cell">
+                      <Skeleton width="76px" height="20px" borderRadius="4px" />
+                      <Skeleton width="92px" height="12px" borderRadius="3px" />
                     </div>
                   ))}
                 </div>
               </div>
 
-              {/* Section 2: Connected Forms Panel Skeleton */}
-              <div className="meta-panel-card" style={{ padding: '20px 24px' }}>
-                <div className="meta-skeleton-panel-header">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span className="meta-panel-title">Connected Lead Forms</span>
-                    <Skeleton width="75px" height="22px" borderRadius="6px" />
+              {/* Panel 2: Connected Lead Forms Skeleton */}
+              <div className="fb-panel">
+                <div className="fb-panel-head">
+                  <div className="fb-panel-head-left">
+                    <span className="fb-panel-title">Connected Lead Forms</span>
+                    <Skeleton width="22px" height="20px" borderRadius="6px" />
                   </div>
-                  <Skeleton width="92px" height="32px" borderRadius="6px" />
+                  <div className="fb-panel-head-actions">
+                    <Skeleton width="78px" height="24px" borderRadius="6px" />
+                    <Skeleton width="92px" height="32px" borderRadius="8px" />
+                  </div>
                 </div>
 
-                <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="fb-rows-list">
                   {[1, 2].map((i) => (
-                    <div key={i} className="meta-skeleton-panel-row">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <Skeleton width="36px" height="36px" borderRadius="6px" />
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                          <Skeleton width={i === 1 ? '170px' : '210px'} height="15px" borderRadius="4px" />
-                          <Skeleton width="95px" height="12px" borderRadius="3px" />
+                    <div key={i} className="fb-row-wrap">
+                      <div className="fb-form-row">
+                        <div className="fb-account-identity">
+                          <Skeleton width="34px" height="34px" borderRadius="8px" />
+                          <div className="fb-account-meta">
+                            <Skeleton width={i === 1 ? '165px' : '195px'} height="14px" borderRadius="4px" />
+                            <Skeleton width="135px" height="12px" borderRadius="3px" style={{ marginTop: 4 }} />
+                          </div>
+                        </div>
+                        <div className="fb-form-actions">
+                          <Skeleton width="122px" height="32px" borderRadius="8px" />
+                          <Skeleton width="32px" height="32px" borderRadius="8px" />
                         </div>
                       </div>
-                      <Skeleton width="76px" height="28px" borderRadius="6px" />
                     </div>
                   ))}
+                </div>
+              </div>
+
+              {/* Panel 3: Conversions API (CAPI) Skeleton */}
+              <div className="fb-panel">
+                <div className="fb-panel-head">
+                  <span className="fb-panel-title">Conversions API (CAPI)</span>
+                  <Skeleton width="38px" height="22px" borderRadius="22px" />
+                </div>
+                <div className="fb-capi-collapsed-body">
+                  <Skeleton width="68%" height="13px" borderRadius="4px" />
                 </div>
               </div>
             </div>
@@ -1949,10 +2074,34 @@ export default function MetaIntegrationView({ currentUser }) {
         </aside>
 
         {/* Channels Content Pane */}
-        <div className="meta-content-pane">
-          <div className="meta-inner">
+        <div className={`meta-content-pane ${activeChannel === 'facebook' || activeChannel === 'whatsapp' ? 'fb-ads-pane' : ''}`}>
+          <div className={`meta-inner ${activeChannel === 'facebook' || activeChannel === 'whatsapp' ? 'fb-ads-inner' : ''}`}>
         {activeChannel === 'facebook' && (
           <>
+            {/* Master Header */}
+            <div className="fb-master-header">
+              <div className="fb-master-title-group">
+                <div className="fb-master-title-row">
+                  <h1 className="meta-master-title">Facebook Ads</h1>
+                </div>
+              </div>
+
+              {isLoading ? (
+                <Skeleton width="108px" height="36px" borderRadius="8px" />
+              ) : config.is_connected ? (
+                <div className="fb-header-actions">
+                  <button
+                    type="button"
+                    className="fb-btn-danger-ghost"
+                    onClick={handleDisconnect}
+                    disabled={isSaving}
+                  >
+                    <Unlink size={13} />
+                    <span>Disconnect</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
 
             {/* Success / Error Banners */}
             {fbSuccessBanner && (
@@ -1963,15 +2112,17 @@ export default function MetaIntegrationView({ currentUser }) {
             )}
 
             {fbConnectError && (
-              <div className="meta-sync-banner error">
-                <AlertCircle size={16} style={{ flexShrink: 0 }} />
-                <div style={{ flex: 1 }}>{fbConnectError}</div>
+              <div className="meta-sync-banner error fb-error-banner" role="alert">
+                <AlertCircle size={16} className="fb-error-icon" />
+                <span className="fb-error-text">{fbConnectError}</span>
                 <button
                   type="button"
+                  className="fb-error-close"
                   onClick={() => setFbConnectError('')}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit' }}
+                  aria-label="Dismiss error"
+                  title="Dismiss"
                 >
-                  <XCircle size={15} />
+                  <X size={14} strokeWidth={2} />
                 </button>
               </div>
             )}
@@ -1982,7 +2133,7 @@ export default function MetaIntegrationView({ currentUser }) {
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
                   <AlertCircle size={18} style={{ color: '#dc2626', marginTop: '2px', flexShrink: 0 }} />
                   <div>
-                    <strong style={{ display: 'block', fontSize: '13.5px', color: '#991b1b', fontWeight: 600 }}>
+                    <strong style={{ display: 'block', fontSize: '13px', color: '#991b1b', fontWeight: 500 }}>
                       Meta Access Token Expired (Code {tokenHealth.code || 190})
                     </strong>
                     <span style={{ fontSize: '12px', color: '#b91c1c', display: 'block', marginTop: '2px' }}>
@@ -2019,373 +2170,329 @@ export default function MetaIntegrationView({ currentUser }) {
               </div>
             )}
 
-            {/* Section 1: Connected Facebook Account Hero Card */}
-            <div className="meta-hero-card-container">
-              <div className="meta-panel-card">
-                {config.is_connected ? (
-                  <>
-                    <div className="meta-account-row">
-                      <div className="meta-account-identity">
-                        <div className="meta-brand-tile">
-                          <svg width="22" height="22" viewBox="0 0 24 24" fill="#0f172a">
-                            <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-                          </svg>
-                        </div>
-                        <div className="meta-account-details">
-                          <div className="meta-account-title-line">
-                            <span className="meta-account-name">{config.connected_page_name || 'Connected Page'}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="meta-account-actions">
-                        {testFeedback && (
-                          <span className={`meta-inline-feedback ${testFeedback.type}`}>
-                            {testFeedback.type === 'testing' && <RefreshCw size={11} className="meta-spin" />}
-                            {testFeedback.type === 'success' && <CheckCircle2 size={11} />}
-                            {testFeedback.type === 'error' && <AlertCircle size={11} />}
-                            <span>{testFeedback.text}</span>
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          className="btn-meta-clean btn-meta-icon-only"
-                          onClick={() => checkTokenHealth(undefined, true)}
-                          disabled={tokenHealth.status === 'checking'}
-                          data-tooltip="Test Token"
-                          aria-label="Test Token"
-                        >
-                          <RefreshCw size={15} className={tokenHealth.status === 'checking' ? 'meta-spin' : ''} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-meta-clean btn-meta-icon-only"
-                          onClick={handleOpenAssetModal}
-                          disabled={isConnectingFb}
-                          data-tooltip="Switch Page / Forms"
-                          aria-label="Switch Page / Forms"
-                        >
-                          <Layers size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-meta-disconnect btn-meta-icon-only"
-                          onClick={handleDisconnect}
-                          disabled={isSaving}
-                          data-tooltip="Disconnect Facebook"
-                          data-tooltip-pos="right-edge"
-                          aria-label="Disconnect Facebook"
-                        >
-                          <Unlink size={15} />
-                        </button>
-                      </div>
-                    </div>
-
-                    {(config.connected_account_name || config.ad_account_id) && (
-                      <div className="meta-account-footer-row">
-                        <span className="meta-id-pill">
-                          Ad Account: <strong>{config.connected_account_name || config.ad_account_id}</strong>
-                        </span>
-                        <span className="meta-connection-status">
-                          <span className={`meta-status-dot ${tokenHealth.status === 'expired' ? 'is-expired' : 'is-connected'}`} />
-                          {tokenHealth.status === 'expired' ? 'Token Expired' : 'Connected'}
-                        </span>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <div className="meta-disconnected-row">
-                      <div className="meta-account-identity">
-                        <div className="meta-brand-tile muted">
-                          <svg width="24" height="24" viewBox="0 0 24 24" fill="#94a3b8">
-                            <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-                          </svg>
-                        </div>
-                        <div className="meta-account-details">
-                          <span className="meta-account-name">Connect with Facebook</span>
-                          <button
-                            type="button"
-                            className="meta-token-toggle-link"
-                            onClick={() => {
-                              setShowSystemTokenBox((v) => !v);
-                              setFbConnectError('');
-                            }}
-                          >
-                            {showSystemTokenBox ? 'Hide System User Token' : 'Or connect using System User Token'}
-                          </button>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-meta-facebook-connect"
-                        onClick={handleConnectWithFacebook}
-                        disabled={isConnectingFb}
-                      >
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
-                          <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-                        </svg>
-                        {isConnectingFb ? 'Connecting...' : 'Connect Facebook'}
-                      </button>
-                    </div>
-
-                    {showSystemTokenBox && (
-                      <form className="meta-token-fallback-form" onSubmit={handleConnectWithSystemToken}>
-                        <div className="meta-token-fallback-row">
-                          <input
-                            type="password"
-                            className="meta-token-fallback-input"
-                            placeholder="Paste Meta System User Token (EAA...)"
-                            value={systemTokenInput}
-                            onChange={(e) => setSystemTokenInput(e.target.value)}
-                            disabled={isConnectingFb}
-                            autoComplete="off"
-                          />
-                          <button
-                            type="submit"
-                            className="meta-save-btn"
-                            disabled={isConnectingFb || !systemTokenInput.trim()}
-                          >
-                            {isConnectingFb ? 'Connecting...' : 'Connect'}
-                          </button>
-                        </div>
-                        <div className="meta-token-guide-bar">
-                          <button
-                            type="button"
-                            className="meta-token-guide-toggle"
-                            onClick={() => setShowTokenGuide((v) => !v)}
-                          >
-                            {showTokenGuide ? 'Hide setup steps' : 'How to get a System User Token?'}
-                          </button>
-                        </div>
-                        {showTokenGuide && (
-                          <ol className="meta-token-steps">
-                            <li>Open Meta Business Settings (business.facebook.com/settings) and select your Business portfolio in the top-left.</li>
-                            <li>In the left sidebar, go to Accounts → Apps → Add → Create a new app ID.</li>
-                            <li>In the Meta app wizard: enter an App name and contact email → Next → under Use cases, check &ldquo;Create &amp; manage ads with Marketing API&rdquo; → Next → select your Business portfolio → Create app.</li>
-                            <li>Return to Meta Business Settings → Users → System users, click Add, enter a name, set Role to Admin, and click Create system user.</li>
-                            <li>On that System User, click Assign assets → select your Pages (enable Manage leads / Full control), Ad accounts (Full control), and the new App (Full control) → Save changes.</li>
-                            <li>Click Generate token → choose your new app → Next → set Expiry to Never → Next → check pages_show_list, pages_read_engagement, pages_manage_ads, and leads_retrieval → Generate token.</li>
-                            <li>Copy the generated token (starts with EAA...), paste it in the field above, and click Connect.</li>
-                          </ol>
-                        )}
-                      </form>
-                    )}
-                  </>
-                )}
+            <div className="fb-panels-group">
+            {/* Section 1: Account & Ad Spend Panel */}
+            <div className="fb-panel fb-panel-overflow">
+              <div className="fb-panel-head">
+                <span className="fb-panel-title">
+                  {isLoading || config.is_connected ? 'Account & Ad Spend' : 'Facebook Connection'}
+                </span>
+                {isLoading ? (
+                  <div className="fb-panel-head-actions">
+                    <Skeleton width="62px" height="24px" borderRadius="6px" />
+                    <Skeleton width="28px" height="28px" borderRadius="6px" />
+                  </div>
+                ) : config.is_connected && config.ad_account_id ? (
+                  <div className="fb-panel-head-actions">
+                    <a
+                      href={`https://adsmanager.facebook.com/billing_hub/payment_settings?act=${config.ad_account_id.replace(/^act_/, '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="fb-head-link"
+                    >
+                      <span>Top Up</span>
+                      <ArrowUpRight size={12} />
+                    </a>
+                    <button
+                      type="button"
+                      className="fb-btn-ghost"
+                      onClick={loadAdBudget}
+                      disabled={isLoadingAdBudget || isSwitchingAccount}
+                      title="Refresh live ad spend"
+                      aria-label="Refresh live ad spend"
+                    >
+                      <RefreshCw size={13} className={isLoadingAdBudget || isSwitchingAccount ? 'meta-spin' : ''} />
+                    </button>
+                  </div>
+                ) : null}
               </div>
-            </div>
 
-            {/* Section 1.5: Ad Account Budget & Health Panel */}
-            {config.is_connected && config.ad_account_id && (
-              <div className="meta-panel-card" style={{ padding: '20px 24px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <div className="meta-brand-tile" style={{ width: '32px', height: '32px' }}>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="#0f172a">
-                        <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-                      </svg>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '15px', fontWeight: 600, color: '#0f172a' }}>
-                        Ad Account Budget & Live Status
-                      </div>
-                      <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '1px' }}>
-                        Tracking spend for <strong>{config.connected_account_name || config.ad_account_id}</strong>
-                      </div>
+              {isLoading ? (
+                <div className="fb-account-strip">
+                  <div className="fb-account-identity">
+                    <Skeleton width="36px" height="36px" borderRadius="9px" />
+                    <div className="fb-account-meta">
+                      <Skeleton width="120px" height="15px" borderRadius="4px" />
+                      <Skeleton width="155px" height="12px" borderRadius="3px" style={{ marginTop: 4 }} />
                     </div>
                   </div>
+                  <Skeleton width="240px" height="36px" borderRadius="6px" />
+                </div>
+              ) : config.is_connected ? (
+                <>
+                  <div className="fb-account-strip">
+                    <div className="fb-account-identity">
+                      <div className="fb-brand-tile">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="#111827">
+                          <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
+                        </svg>
+                      </div>
+                      <div className="fb-account-meta">
+                        <span className="fb-account-name">{config.connected_page_name || 'Connected Page'}</span>
+                        <span className="fb-account-sub">Connected Facebook Page</span>
+                      </div>
+                    </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    {(() => {
+                    {config.ad_account_id && (() => {
                       const currentCleanId = config.ad_account_id?.replace(/^act_/, '') || '';
-                      const options = discoveredAdAccounts.map(acc => ({
+                      const options = discoveredAdAccounts.map((acc) => ({
                         value: String(acc.account_id || acc.id).replace(/^act_/, ''),
                         label: acc.name,
-                        sublabel: `(${acc.account_id || acc.id})`
+                        sublabel: `ID: ${acc.account_id || acc.id}`
                       }));
-                      if (currentCleanId && !options.some(o => o.value === currentCleanId)) {
+                      if (currentCleanId && !options.some((o) => o.value === currentCleanId)) {
                         options.unshift({
                           value: currentCleanId,
                           label: config.connected_account_name || currentCleanId,
-                          sublabel: `(${currentCleanId})`
+                          sublabel: `ID: ${currentCleanId}`
                         });
                       }
                       return options.length > 0 ? (
-                        <div style={{ minWidth: '220px', maxWidth: '280px' }}>
-                          <CustomDropdown
+                        <div className="fb-ad-account-select">
+                          <CustomSelect
+                            className="fb-ad-select"
                             value={currentCleanId}
                             onChange={handleSwitchAdAccount}
                             options={options}
                             placeholder="Select Ad Account..."
-                            searchable={options.length > 4}
-                            className="compact"
                           />
                         </div>
                       ) : null;
                     })()}
-
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="fb-account-strip">
+                    <div className="fb-account-identity">
+                      <div className="fb-brand-tile is-muted">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="#94a3b8">
+                          <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
+                        </svg>
+                      </div>
+                      <div className="fb-account-meta">
+                        <span className="fb-account-name">Connect with Facebook</span>
+                        <button
+                          type="button"
+                          className="meta-token-toggle-link"
+                          onClick={() => {
+                            setShowSystemTokenBox((v) => !v);
+                            setFbConnectError('');
+                          }}
+                        >
+                          {showSystemTokenBox ? 'Hide System User Token' : 'Or connect using System User Token'}
+                        </button>
+                      </div>
+                    </div>
                     <button
                       type="button"
-                      className="btn-meta-clean"
-                      onClick={loadAdBudget}
-                      disabled={isLoadingAdBudget || isSwitchingAccount}
-                      style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                      data-tooltip="Refresh live budget"
-                      aria-label="Refresh live budget"
+                      className="fb-btn-primary"
+                      onClick={handleConnectWithFacebook}
+                      disabled={isConnectingFb}
                     >
-                      <RefreshCw size={13} className={isLoadingAdBudget || isSwitchingAccount ? 'meta-spin' : ''} />
-                      <span>{isLoadingAdBudget || isSwitchingAccount ? 'Syncing...' : 'Refresh'}</span>
+                      {isConnectingFb ? 'Connecting...' : 'Connect Facebook'}
                     </button>
                   </div>
-                </div>
 
-                {isLoadingAdBudget && !adBudget ? (
-                  <>
-                    <div className="meta-budget-hero-box" style={{ marginBottom: '16px' }}>
-                      <div className="meta-budget-hero-left">
-                        <Skeleton width="110px" height="12px" borderRadius="3px" />
-                        <div style={{ marginTop: 6 }}>
-                          <Skeleton width="150px" height="28px" borderRadius="6px" />
-                        </div>
+                  {showSystemTokenBox && (
+                    <form className="meta-token-fallback-form" onSubmit={handleConnectWithSystemToken}>
+                      <div className="meta-token-fallback-row">
+                        <input
+                          type="password"
+                          className="meta-token-fallback-input"
+                          placeholder="Paste Meta System User Token (EAA...)"
+                          value={systemTokenInput}
+                          onChange={(e) => setSystemTokenInput(e.target.value)}
+                          disabled={isConnectingFb}
+                          autoComplete="off"
+                        />
+                        <button
+                          type="submit"
+                          className="fb-btn-primary"
+                          disabled={isConnectingFb || !systemTokenInput.trim()}
+                        >
+                          {isConnectingFb ? 'Connecting...' : 'Connect'}
+                        </button>
                       </div>
-                      <Skeleton width="150px" height="36px" borderRadius="7px" />
-                    </div>
+                      <div className="meta-token-guide-bar">
+                        <button
+                          type="button"
+                          className="meta-token-guide-toggle"
+                          onClick={() => setShowTokenGuide((v) => !v)}
+                        >
+                          {showTokenGuide ? 'Hide setup steps' : 'How to get a System User Token?'}
+                        </button>
+                      </div>
+                      {showTokenGuide && (
+                        <ol className="meta-token-steps">
+                          <li>Open Meta Business Settings (business.facebook.com/settings) and select your Business portfolio in the top-left.</li>
+                          <li>In the left sidebar, go to Accounts → Apps → Add → Create a new app ID.</li>
+                          <li>In the Meta app wizard: enter an App name and contact email → Next → under Use cases, check &ldquo;Create &amp; manage ads with Marketing API&rdquo; → Next → select your Business portfolio → Create app.</li>
+                          <li>Return to Meta Business Settings → Users → System users, click Add, enter a name, set Role to Admin, and click Create system user.</li>
+                          <li>On that System User, click Assign assets → select your Pages (enable Manage leads / Full control), Ad accounts (Full control), and the new App (Full control) → Save changes.</li>
+                          <li>Click Generate token → choose your new app → Next → set Expiry to Never → Next → check pages_show_list, pages_read_engagement, pages_manage_ads, and leads_retrieval → Generate token.</li>
+                          <li>Copy the generated token (starts with EAA...), paste it in the field above, and click Connect.</li>
+                        </ol>
+                      )}
+                    </form>
+                  )}
+                </>
+              )}
 
-                    <div className="metric-tiles-row">
-                      {[1, 2, 3].map(n => (
-                        <div key={n} className="metric-tile">
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
-                            <Skeleton width="90px" height="20px" borderRadius="4px" />
-                            <Skeleton width="70px" height="11px" borderRadius="3px" />
-                          </div>
+              {/* Metrics grid morphs/collapses smoothly when not connected */}
+              <MorphCollapse isOpen={isLoading || (config.is_connected && Boolean(config.ad_account_id))}>
+                <div className="fb-morph-collapse-inner">
+                  {(isLoading || !config.is_connected || !config.ad_account_id || (isLoadingAdBudget && !adBudget)) ? (
+                    <div className="fb-metrics-grid">
+                      {[1, 2, 3, 4].map((n) => (
+                        <div key={n} className="fb-metric-cell">
+                          <Skeleton width="84px" height="20px" borderRadius="4px" />
+                          <Skeleton width="96px" height="12px" borderRadius="3px" />
                         </div>
                       ))}
                     </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="meta-budget-hero-box" style={{ marginBottom: '16px' }}>
-                      <div className="meta-budget-hero-left">
-                        <span className="meta-budget-hero-label">
-                          {adBudget?.fundingSourceDisplay ? 'Available Prepaid Balance' : 'Current Balance'}
+                  ) : (
+                    <div className="fb-metrics-grid">
+                      <div className="fb-metric-cell">
+                        <span className="fb-metric-val">
+                          {adBudget
+                            ? formatCurrency(adBudget.prepaidBalance ?? adBudget.remainingSpendCap ?? 0, adBudget.currency)
+                            : '—'}
                         </span>
-                        <div className="meta-budget-hero-val">
-                          {adBudget ? (
-                            formatCurrency(adBudget.prepaidBalance ?? adBudget.remainingSpendCap ?? 0, adBudget.currency)
-                          ) : (
-                            '—'
-                          )}
-                        </div>
+                        <span className="fb-metric-lbl">
+                          {adBudget?.fundingSourceDisplay ? 'Prepaid Balance' : 'Current Balance'}
+                        </span>
                       </div>
-                      <div className="meta-budget-hero-action">
-                        <a
-                          href={`https://adsmanager.facebook.com/billing_hub/payment_settings?act=${config.ad_account_id.replace(/^act_/, '')}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn-meta-topup"
-                        >
-                          <span>Top Up in Ads Manager</span>
-                          <ArrowUpRight size={13} />
-                        </a>
-                      </div>
-                    </div>
-
-                    <div className="metric-tiles-row">
-                      <div className="metric-tile">
-                        <div className="metric-tile-val">
+                      <div className="fb-metric-cell">
+                        <span className="fb-metric-val">
                           {formatCurrency(adBudget?.todayInsights?.spend || 0, adBudget?.currency || 'INR')}
-                        </div>
-                        <div className="metric-tile-lbl">Today's Ad Spend</div>
+                        </span>
+                        <span className="fb-metric-lbl">Today&apos;s Spend</span>
                       </div>
                       <div
-                        className="metric-tile"
+                        className="fb-metric-cell"
                         data-tooltip={adBudget?.amountSpent ? `Lifetime: ₹${Math.round(adBudget.amountSpent).toLocaleString('en-IN')}` : undefined}
                       >
-                        <div className="metric-tile-val">
+                        <span className="fb-metric-val">
                           {formatCompactCurrency(adBudget?.amountSpent || 0, adBudget?.currency || 'INR')}
-                        </div>
-                        <div className="metric-tile-lbl">Lifetime Spend</div>
+                        </span>
+                        <span className="fb-metric-lbl">Lifetime Spend</span>
                       </div>
-                      <div className="metric-tile">
-                        <div className="metric-tile-val">
+                      <div className="fb-metric-cell">
+                        <span className={`fb-metric-val ${adBudget?.accountStatus === 1 ? 'is-active' : 'is-warn'}`}>
                           {adBudget?.accountStatus === 1 ? 'Active' : adBudget?.accountStatus === 3 ? 'Unsettled' : 'Disabled'}
-                        </div>
-                        <div className="metric-tile-lbl">Account Status</div>
+                        </span>
+                        <span className="fb-metric-lbl">Account Status</span>
                       </div>
                     </div>
-                  </>
-                )}
-              </div>
-            )}
+                  )}
+                </div>
+              </MorphCollapse>
+            </div>
 
+            {/* Sections 2 & 3 morph-collapse smoothly when not connected */}
+            <MorphCollapse isOpen={isLoading || Boolean(config.is_connected)} collapseMarginTop={24}>
+              <div className="fb-morph-collapse-inner fb-morph-stack">
             {/* Section 2: Connected Lead Forms Panel */}
-            {config.is_connected && (
-              <div className="meta-panel-card">
-                <div className="meta-panel-header">
-                  <div className="meta-panel-header-left">
-                    <span className="meta-panel-title">Connected Lead Forms</span>
-                    <span className="meta-count-badge">{forms.length} {forms.length === 1 ? 'form' : 'forms'} active</span>
+            {(isLoading || !config.is_connected) ? (
+              <div className="fb-panel">
+                <div className="fb-panel-head">
+                  <div className="fb-panel-head-left">
+                    <span className="fb-panel-title">Connected Lead Forms</span>
+                    <Skeleton width="22px" height="20px" borderRadius="6px" />
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div className="fb-panel-head-actions">
+                    <Skeleton width="78px" height="24px" borderRadius="6px" />
+                    <Skeleton width="92px" height="32px" borderRadius="8px" />
+                  </div>
+                </div>
+
+                <div className="fb-rows-list">
+                  {[1, 2].map((i) => (
+                    <div key={i} className="fb-row-wrap">
+                      <div className="fb-form-row">
+                        <div className="fb-account-identity">
+                          <Skeleton width="34px" height="34px" borderRadius="8px" />
+                          <div className="fb-account-meta">
+                            <Skeleton width={i === 1 ? '165px' : '195px'} height="14px" borderRadius="4px" />
+                            <Skeleton width="135px" height="12px" borderRadius="3px" style={{ marginTop: 4 }} />
+                          </div>
+                        </div>
+                        <div className="fb-form-actions">
+                          <Skeleton width="122px" height="32px" borderRadius="8px" />
+                          <Skeleton width="32px" height="32px" borderRadius="8px" />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="fb-panel fb-panel-overflow">
+                <div className="fb-panel-head">
+                  <div className="fb-panel-head-left">
+                    <span className="fb-panel-title">Connected Lead Forms</span>
+                    <span className="fb-panel-count">{forms.length}</span>
+                  </div>
+                  <div className="fb-panel-head-actions">
                     <a
                       href="https://developers.facebook.com/tools/lead-ads-testing"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="btn-meta-clean"
+                      className="fb-head-link"
                       title="Open Meta Lead Ads Testing Tool"
                     >
-                      Test Lead Form <ArrowUpRight size={13} />
+                      <span>Test Form</span>
+                      <ArrowUpRight size={12} />
                     </a>
                     <button
                       type="button"
-                      className="btn-meta-add-form"
+                      className="fb-btn-primary fb-btn-sm"
                       onClick={handleOpenAssetModal}
                     >
-                      <Plus size={14} /> Add Form
+                      <Plus size={13} />
+                      <span>Add Form</span>
                     </button>
                   </div>
                 </div>
 
                 {forms.length === 0 ? (
-                  <div className="meta-forms-empty-state">
-                    <FileText size={24} color="#94a3b8" />
-                    <p className="meta-empty-title">No lead forms connected</p>
+                  <div className="fb-empty-state">
+                    <FileText size={22} color="#94a3b8" />
+                    <p className="fb-empty-text">No lead forms connected</p>
                     <button
                       type="button"
-                      className="btn-meta-clean"
+                      className="fb-btn-secondary fb-btn-sm"
                       onClick={handleOpenAssetModal}
-                      style={{ marginTop: '8px' }}
                     >
-                      <Plus size={13} /> Select Forms
+                      <Plus size={13} />
+                      <span>Select Forms</span>
                     </button>
                   </div>
                 ) : (
-                  <div className="meta-forms-table">
+                  <div className="fb-rows-list">
                     {forms.map((form, index) => {
                       const formKey = form.id || form.form_id || `form-${index}`;
                       const campaignRules = Array.isArray(form.campaign_rules) ? form.campaign_rules : [];
                       const isExpanded = expandedRuleFormId === formKey;
                       return (
-                        <div key={formKey} className="meta-form-row-wrap">
-                          <div className="meta-form-row-item">
-                            <div className="meta-form-identity">
-                              <div className="meta-doc-tile">
-                                <FileText size={16} color="#475569" />
+                        <div key={formKey} className="fb-row-wrap">
+                          <div className="fb-form-row">
+                            <div className="fb-account-identity">
+                              <div className="fb-doc-tile">
+                                <FileText size={15} color="#475569" />
                               </div>
-                              <div className="meta-form-info-col">
-                                <span className="meta-form-title">{form.form_name || `Form ${form.form_id}`}</span>
-                                <div className="meta-form-meta-row">
-                                  <span className="meta-id-tag">ID: {form.form_id}</span>
-                                </div>
+                              <div className="fb-account-meta">
+                                <span className="fb-form-name">{form.form_name || `Form ${form.form_id}`}</span>
+                                <span className="fb-form-id">ID: {form.form_id}</span>
                               </div>
                             </div>
 
-                            <div className="meta-form-actions-col">
+                            <div className="fb-form-actions">
                               {pipelines.length > 0 && (
                                 <button
                                   type="button"
-                                  className={`meta-campaign-rule-toggle ${campaignRules.length > 0 ? 'has-rules' : ''}`}
+                                  className={`fb-btn-secondary fb-btn-sm ${campaignRules.length > 0 ? 'has-rules' : ''}`}
                                   onClick={() => setExpandedRuleFormId(isExpanded ? null : formKey)}
                                 >
                                   {campaignRules.length > 0
@@ -2395,7 +2502,7 @@ export default function MetaIntegrationView({ currentUser }) {
                               )}
                               <button
                                 type="button"
-                                className="btn-meta-icon-trash"
+                                className="fb-btn-icon-trash"
                                 onClick={() => handleRemoveFormRow(index)}
                                 data-tooltip="Remove form"
                                 data-tooltip-pos="right-edge"
@@ -2407,70 +2514,78 @@ export default function MetaIntegrationView({ currentUser }) {
                           </div>
 
                           {isExpanded && (
-                            <div className="meta-campaign-rules-panel">
-                              <div className="meta-campaign-rules-header">
+                            <div className="fb-campaign-rules-panel">
+                              <div className="fb-campaign-rules-header">
                                 <span>
-                                  Route submissions from this form to different pipelines based on the Meta <strong>Campaign Name</strong> (or ID).
+                                  Route submissions from this form to a pipeline based on Meta Campaign Name or ID.
                                 </span>
                                 {savingFormRuleId === form.id && (
-                                  <span className="meta-campaign-saving">Saving…</span>
+                                  <span className="fb-campaign-saving">Saving…</span>
                                 )}
                               </div>
 
                               {campaignRules.map((rule, ruleIdx) => (
-                                <div key={rule.id || ruleIdx} className="meta-campaign-rule-row">
-                                  <span className="meta-campaign-rule-label">If campaign</span>
-                                  <select
-                                    className="meta-campaign-select"
-                                    value={rule.match_type || 'contains'}
-                                    onChange={(e) =>
-                                      handleUpdateCampaignRule(index, ruleIdx, { match_type: e.target.value })
-                                    }
-                                  >
-                                    <option value="contains">contains</option>
-                                    <option value="exact">equals</option>
-                                  </select>
+                                <div key={rule.id || ruleIdx} className="fb-campaign-rule-row">
+                                  <span className="fb-campaign-rule-label">If campaign</span>
+                                  <div className="fb-campaign-match-select">
+                                    <CustomSelect
+                                      className="fb-ad-select"
+                                      value={rule.match_type || 'contains'}
+                                      onChange={(val) =>
+                                        handleUpdateCampaignRule(index, ruleIdx, { match_type: val })
+                                      }
+                                      options={[
+                                        { value: 'contains', label: 'contains' },
+                                        { value: 'exact', label: 'equals' }
+                                      ]}
+                                    />
+                                  </div>
                                   <input
                                     type="text"
-                                    className="meta-campaign-input"
+                                    className="fb-input fb-campaign-input"
                                     placeholder="e.g. HRMS"
                                     value={rule.pattern || ''}
                                     onChange={(e) =>
                                       handleUpdateCampaignRule(index, ruleIdx, { pattern: e.target.value })
                                     }
                                   />
-                                  <span className="meta-campaign-rule-label">→</span>
-                                  <select
-                                    className="meta-campaign-select"
-                                    value={rule.pipeline_id || ''}
-                                    onChange={(e) =>
-                                      handleUpdateCampaignRule(index, ruleIdx, { pipeline_id: e.target.value })
-                                    }
-                                  >
-                                    {pipelines.map((p) => (
-                                      <option key={p.id} value={p.id}>
-                                        {p.name}
-                                      </option>
-                                    ))}
-                                  </select>
+                                  <span className="fb-campaign-rule-arrow">→</span>
+                                  <div className="fb-campaign-pipe-select">
+                                    <CustomSelect
+                                      className="fb-ad-select"
+                                      value={rule.pipeline_id || ''}
+                                      onChange={(val) =>
+                                        handleUpdateCampaignRule(index, ruleIdx, { pipeline_id: val })
+                                      }
+                                      options={pipelines.map((p) => ({
+                                        value: p.id,
+                                        label: p.name
+                                      }))}
+                                      placeholder="Select pipeline..."
+                                    />
+                                  </div>
                                   <button
                                     type="button"
-                                    className="btn-meta-icon-trash"
+                                    className="fb-btn-icon-trash"
                                     onClick={() => handleDeleteCampaignRule(index, ruleIdx)}
                                     title="Delete rule"
+                                    aria-label="Delete rule"
                                   >
                                     <Trash2 size={14} />
                                   </button>
                                 </div>
                               ))}
 
-                              <button
-                                type="button"
-                                className="meta-campaign-add-btn"
-                                onClick={() => handleAddCampaignRule(index)}
-                              >
-                                + Add Campaign Rule
-                              </button>
+                              <div className="fb-campaign-footer">
+                                <button
+                                  type="button"
+                                  className="fb-btn-secondary fb-btn-sm"
+                                  onClick={() => handleAddCampaignRule(index)}
+                                >
+                                  <Plus size={13} />
+                                  <span>Add Campaign Rule</span>
+                                </button>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -2481,245 +2596,306 @@ export default function MetaIntegrationView({ currentUser }) {
               </div>
             )}
 
-            {/* Section 3: Meta Conversions API (CAPI) & Quality Optimization */}
-            <div className="meta-hero-card-container">
-              <div className="meta-panel-card" style={{ overflow: 'hidden' }}>
-                <div className="meta-account-row" style={{ borderBottom: '1px solid #f1f5f9', background: '#fafafa' }}>
-                  <div className="meta-account-identity">
-                    <div className="meta-brand-tile" style={{ background: '#eff6ff', color: '#1d4ed8' }}>
-                      <Activity size={22} strokeWidth={2} />
-                    </div>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <h3 className="meta-account-name" style={{ margin: 0 }}>Meta Conversions API (CAPI)</h3>
-                        <span className={`meta-status-badge ${capiEnabled ? 'is-connected' : 'is-disconnected'}`}>
-                          {capiEnabled ? 'Active' : 'Disabled'}
-                        </span>
-                      </div>
-                      <p className="meta-account-sub" style={{ margin: '4px 0 0 0', maxWidth: '640px', fontSize: '13px', color: '#64748b', lineHeight: 1.45 }}>
-                        Send qualified lead stages (e.g. <em>Qualified</em>, <em>Meeting Booked</em>, <em>Deal Won</em>) directly back to Meta's machine learning delivery system to stop getting junk form fills and optimize for paying customers.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            {/* Section 3: Meta Conversions API (CAPI) */}
+            {(isLoading || !config.is_connected) ? (
+              <div className="fb-panel">
+                <div className="fb-panel-head">
+                  <span className="fb-panel-title">Conversions API (CAPI)</span>
+                  <Skeleton width="38px" height="22px" borderRadius="22px" />
+                </div>
+                <div className="fb-capi-collapsed-body">
+                  <Skeleton width="68%" height="13px" borderRadius="4px" />
+                </div>
+              </div>
+            ) : (
+            <div className={`fb-panel ${capiEnabled ? 'fb-panel-overflow' : ''}`}>
+              <div className="fb-panel-head">
+                <div className="fb-panel-head-left">
+                  <span className="fb-panel-title">Conversions API (CAPI)</span>
+                </div>
+                <div className="fb-panel-head-actions">
+                  {capiEnabled && (
                     <button
                       type="button"
-                      className={`meta-btn-secondary ${capiEnabled ? 'active' : ''}`}
-                      onClick={() => {
+                      className="fb-head-link fb-head-link-btn"
+                      onClick={() => setShowCapiTestBox((v) => !v)}
+                    >
+                      <Send size={12} />
+                      <span>Test Event</span>
+                    </button>
+                  )}
+                  <label className="fb-switch" title={capiEnabled ? 'Disable CAPI' : 'Enable CAPI'}>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-label="Enable Meta Conversions API"
+                      aria-checked={capiEnabled}
+                      checked={capiEnabled}
+                      onChange={() => {
                         const next = !capiEnabled;
                         setCapiEnabled(next);
-                        handleSaveCapiSettings({ capi_enabled: next });
+                        setCapiTestFeedback(null);
+                        handleSaveCapiSettings({ capi_enabled: next }, { silent: true });
                       }}
-                      style={{
-                        padding: '7px 16px',
-                        fontSize: '13px',
-                        fontWeight: 600,
-                        backgroundColor: capiEnabled ? '#eff6ff' : '#ffffff',
-                        borderColor: capiEnabled ? '#93c5fd' : '#cbd5e1',
-                        color: capiEnabled ? '#1d4ed8' : '#475569'
-                      }}
-                    >
-                      {capiEnabled ? (
-                        <>
-                          <Check size={14} strokeWidth={2.5} style={{ marginRight: 6 }} /> CAPI Enabled
-                        </>
-                      ) : (
-                        'Enable CAPI'
-                      )}
-                    </button>
-                  </div>
+                    />
+                    <span className="fb-slider" />
+                  </label>
                 </div>
+              </div>
 
-                {/* CAPI Config Form & Controls */}
-                <div style={{ padding: '24px 24px 20px 24px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              {!capiEnabled ? (
+                <div className="fb-capi-collapsed-body">
+                  <p className="fb-capi-desc">
+                    Send qualified lead stages back to Meta to optimize ad delivery for paying customers.
+                  </p>
+                </div>
+              ) : (
+                <>
                   {capiTestFeedback && (
-                    <div className={`meta-sync-banner ${capiTestFeedback.type === 'error' ? 'error' : 'success'}`} style={{ margin: 0 }}>
-                      {capiTestFeedback.type === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
-                      <div style={{ flex: 1 }}>{capiTestFeedback.message}</div>
+                    <div className="fb-capi-feedback-wrap">
+                      <div className={`meta-sync-banner ${capiTestFeedback.type === 'error' ? 'error' : 'success'}`} style={{ margin: 0 }}>
+                        {capiTestFeedback.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
+                        <div style={{ flex: 1 }}>{capiTestFeedback.message}</div>
+                      </div>
                     </div>
                   )}
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-                    {/* Dataset / Pixel Selector */}
-                    <div>
-                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
-                        Meta Dataset / Pixel ID
-                      </label>
-                      {availableDatasets.length > 0 ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                          <CustomDropdown
-                            value={datasetId}
-                            onChange={(val) => setDatasetId(val)}
-                            options={availableDatasets.map(d => ({
-                              value: d.id,
-                              label: `${d.name} (${d.id})`,
-                              sublabel: d.type
-                            }))}
-                            placeholder="Select connected Dataset or Pixel..."
-                          />
-                          <input
-                            type="text"
-                            className="meta-input"
-                            value={datasetId}
-                            onChange={(e) => setDatasetId(e.target.value)}
-                            placeholder="Or paste Dataset ID manually..."
-                            style={{ fontSize: '13px', padding: '8px 12px' }}
-                          />
+                  <div className="fb-capi-rows">
+                    {showCapiTestBox && (
+                      <div className="fb-setting-row fb-capi-test-row">
+                        <div className="fb-setting-info">
+                          <span className="fb-setting-title">Test Event Code</span>
+                          <span className="fb-setting-desc">
+                            Optional code from Events Manager &gt; Test Events.
+                          </span>
                         </div>
-                      ) : (
-                        <div style={{ display: 'flex', gap: '8px' }}>
+                        <div className="fb-setting-control fb-input-row">
                           <input
                             type="text"
-                            className="meta-input"
-                            value={datasetId}
-                            onChange={(e) => setDatasetId(e.target.value)}
-                            placeholder="e.g. 104829103948572"
-                            style={{ fontSize: '13px', padding: '8px 12px', flex: 1 }}
+                            className="fb-input"
+                            value={testEventCode}
+                            onChange={(e) => setTestEventCode(e.target.value)}
+                            placeholder="e.g. TEST12345"
+                            aria-label="Test Event Code"
                           />
-                          {config.ad_account_id && config.access_token && (
-                            <button
-                              type="button"
-                              className="meta-btn-secondary"
-                              onClick={() => loadDatasets(config.ad_account_id, config.access_token, true)}
-                              disabled={isLoadingDatasets}
-                              style={{ padding: '0 12px', fontSize: '12px', whiteSpace: 'nowrap' }}
-                              title="Fetch datasets from Meta Ad Account"
+                          <button
+                            type="button"
+                            className="fb-btn-primary fb-btn-sm"
+                            onClick={handleSendCapiTest}
+                            disabled={isTestingCapi || !effectiveTestDatasetId}
+                          >
+                            {isTestingCapi ? <RefreshCw size={12} className="meta-loading-spinner" /> : <Send size={12} />}
+                            <span>Send</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="fb-btn-ghost"
+                            onClick={() => setShowCapiTestBox(false)}
+                            title="Close"
+                            aria-label="Close test event"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {pipelines.length > 1 ? (
+                      pipelines.map((pipe) => {
+                        const pipeDsVal = Object.prototype.hasOwnProperty.call(pipelineDatasets, pipe.id)
+                          ? pipelineDatasets[pipe.id]
+                          : '';
+                        return (
+                          <div key={pipe.id} className="fb-setting-row">
+                            <div className="fb-setting-info">
+                              <span className="fb-setting-title">{pipe.name} — Dataset / Pixel</span>
+                              <span className="fb-setting-desc">
+                                Meta Dataset or Pixel for leads in the {pipe.name} pipeline.
+                              </span>
+                            </div>
+                            <div className="fb-setting-control">
+                              {availableDatasets.length > 0 ? (
+                                <CustomSelect
+                                  className="fb-ad-select"
+                                  value={pipeDsVal}
+                                  onChange={(val) => {
+                                    const nextMap = { ...pipelineDatasets, [pipe.id]: val };
+                                    setPipelineDatasets(nextMap);
+                                    handleSaveCapiSettings(
+                                      { dataset_id: serializeDatasetConfig({ default: '', byPipeline: nextMap }) },
+                                      { silent: true }
+                                    );
+                                  }}
+                                  options={[
+                                    { value: '', label: 'None (Do not sync)' },
+                                    ...availableDatasets.map((d) => ({
+                                      value: d.id,
+                                      label: d.name,
+                                      sublabel: `ID: ${d.id}`
+                                    }))
+                                  ]}
+                                  placeholder="Select Dataset or Pixel..."
+                                />
+                              ) : (
+                                <div className="fb-input-row">
+                                  <input
+                                    type="text"
+                                    className="fb-input"
+                                    value={pipeDsVal}
+                                    onChange={(e) =>
+                                      setPipelineDatasets((prev) => ({ ...prev, [pipe.id]: e.target.value }))
+                                    }
+                                    onBlur={() =>
+                                      handleSaveCapiSettings(
+                                        { dataset_id: serializeDatasetConfig({ default: '', byPipeline: pipelineDatasets }) },
+                                        { silent: true }
+                                      )
+                                    }
+                                    placeholder="e.g. 104829103948572"
+                                  />
+                                  {config.ad_account_id && config.access_token && (
+                                    <button
+                                      type="button"
+                                      className="fb-btn-secondary"
+                                      onClick={() => loadDatasets(config.ad_account_id, config.access_token, true)}
+                                      disabled={isLoadingDatasets}
+                                      title="Fetch datasets from Meta Ad Account"
+                                    >
+                                      <RefreshCw size={13} className={isLoadingDatasets ? 'meta-loading-spinner' : ''} />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="fb-setting-row">
+                        <div className="fb-setting-info">
+                          <span className="fb-setting-title">Meta Dataset / Pixel ID</span>
+                          <span className="fb-setting-desc">
+                            Select the Pixel or Dataset from{' '}
+                            <a
+                              href="https://adsmanager.facebook.com/events_manager2"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="fb-link"
                             >
-                              <RefreshCw size={13} className={isLoadingDatasets ? 'meta-loading-spinner' : ''} />
-                            </button>
+                              Events Manager
+                            </a>
+                            .
+                          </span>
+                        </div>
+                        <div className="fb-setting-control">
+                          {availableDatasets.length > 0 ? (
+                            <CustomSelect
+                              className="fb-ad-select"
+                              value={datasetId}
+                              onChange={(val) => {
+                                setDatasetId(val);
+                                handleSaveCapiSettings(
+                                  { dataset_id: serializeDatasetConfig({ default: val, byPipeline: pipelineDatasets }) },
+                                  { silent: true }
+                                );
+                              }}
+                              options={[
+                                { value: '', label: 'None (Do not sync)' },
+                                ...availableDatasets.map((d) => ({
+                                  value: d.id,
+                                  label: d.name,
+                                  sublabel: `ID: ${d.id}`
+                                }))
+                              ]}
+                              placeholder="Select Dataset or Pixel..."
+                            />
+                          ) : (
+                            <div className="fb-input-row">
+                              <input
+                                type="text"
+                                className="fb-input"
+                                value={datasetId}
+                                onChange={(e) => setDatasetId(e.target.value)}
+                                onBlur={() =>
+                                  handleSaveCapiSettings(
+                                    { dataset_id: serializeDatasetConfig({ default: datasetId, byPipeline: pipelineDatasets }) },
+                                    { silent: true }
+                                  )
+                                }
+                                placeholder="e.g. 104829103948572"
+                              />
+                              {config.ad_account_id && config.access_token && (
+                                <button
+                                  type="button"
+                                  className="fb-btn-secondary"
+                                  onClick={() => loadDatasets(config.ad_account_id, config.access_token, true)}
+                                  disabled={isLoadingDatasets}
+                                  title="Fetch datasets from Meta Ad Account"
+                                >
+                                  <RefreshCw size={13} className={isLoadingDatasets ? 'meta-loading-spinner' : ''} />
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                      <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px' }}>
-                        <span style={{ fontSize: '11.5px', color: '#64748b' }}>
-                          Found in Meta Events Manager &gt; Datasets &gt; Settings
-                        </span>
-                        <a
-                          href="https://adsmanager.facebook.com/events_manager2"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{ fontSize: '11.5px', color: '#1d4ed8', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '3px', fontWeight: 500 }}
-                        >
-                          Open Events Manager <ArrowUpRight size={11} />
-                        </a>
                       </div>
-                    </div>
-
-                    {/* Test Event Code */}
-                    <div>
-                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
-                        Test Event Code (Optional)
-                      </label>
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <input
-                          type="text"
-                          className="meta-input"
-                          value={testEventCode}
-                          onChange={(e) => setTestEventCode(e.target.value)}
-                          placeholder="e.g. TEST12345"
-                          style={{ fontSize: '13px', padding: '8px 12px', flex: 1 }}
-                        />
-                        <button
-                          type="button"
-                          className="meta-btn-secondary"
-                          onClick={handleSendCapiTest}
-                          disabled={isTestingCapi || !datasetId.trim()}
-                          style={{
-                            padding: '0 14px',
-                            fontSize: '12.5px',
-                            fontWeight: 600,
-                            whiteSpace: 'nowrap',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px'
-                          }}
-                        >
-                          {isTestingCapi ? <RefreshCw size={13} className="meta-loading-spinner" /> : <Send size={13} />}
-                          Send Test
-                        </button>
-                      </div>
-                      <span style={{ fontSize: '11.5px', color: '#64748b', display: 'block', marginTop: '4px' }}>
-                        From Meta Events Manager &gt; Test Events tab. Leave blank for live production ads.
-                      </span>
-                    </div>
+                    )}
                   </div>
+                </>
+              )}
 
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '8px' }}>
-                    <button
-                      type="button"
-                      className="meta-btn-primary"
-                      onClick={() => handleSaveCapiSettings()}
-                      disabled={isSavingCapi}
-                      style={{ padding: '8px 20px', fontSize: '13px' }}
-                    >
-                      {isSavingCapi ? 'Saving...' : 'Save CAPI Settings'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Live Conversions API Audit Log Section */}
-                <div style={{ borderTop: '1px solid #f1f5f9' }}>
-                  <div style={{ padding: '14px 24px', background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <Database size={15} color="#475569" />
-                      <strong style={{ fontSize: '13px', color: '#334155' }}>Recent Conversions API Activity</strong>
-                      <span style={{ fontSize: '11.5px', color: '#64748b', background: '#e2e8f0', padding: '1px 7px', borderRadius: '10px' }}>
-                        {capiLogs.length} events
-                      </span>
+              {capiEnabled && (
+                <details className="fb-capi-log-section">
+                  <summary className="fb-capi-log-head">
+                    <div className="fb-panel-head-left">
+                      <Database size={14} color="#4b5563" />
+                      <span className="fb-capi-log-title">Recent Conversions API Activity</span>
+                      <span className="fb-panel-count">{capiLogs.length}</span>
                     </div>
                     <button
                       type="button"
-                      onClick={loadCapiLogs}
+                      className="fb-btn-ghost"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        loadCapiLogs();
+                      }}
                       disabled={isLoadingCapiLogs}
-                      style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px' }}
                     >
                       <RefreshCw size={12} className={isLoadingCapiLogs ? 'meta-loading-spinner' : ''} />
-                      Refresh
+                      <span>Refresh</span>
                     </button>
-                  </div>
+                  </summary>
 
                   {capiLogs.length === 0 ? (
-                    <div style={{ padding: '32px 24px', textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
-                      No conversion events dispatched yet. Move a lead to a stage configured with Meta CAPI in <strong>Pipelines → Stage Automations</strong> or send a test above.
+                    <div className="fb-empty-state">
+                      <p className="fb-empty-text">
+                        No conversion events dispatched yet.
+                      </p>
                     </div>
                   ) : (
-                    <div className="meta-forms-table" style={{ maxHeight: '320px', overflowY: 'auto' }}>
+                    <div className="fb-capi-logs-list">
                       {capiLogs.map((log) => (
-                        <div key={log.id} className="meta-form-row-item" style={{ padding: '12px 24px' }}>
-                          <div className="meta-form-identity">
-                            <div className="meta-doc-tile" style={{ background: log.status === 'sent' ? '#eff6ff' : '#fef2f2', color: log.status === 'sent' ? '#1d4ed8' : '#b91c1c' }}>
-                              {log.status === 'sent' ? <CheckCheck size={16} /> : <AlertCircle size={16} />}
+                        <div key={log.id} className="fb-form-row">
+                          <div className="fb-account-identity">
+                            <div className={`fb-doc-tile ${log.status === 'sent' ? 'is-sent' : 'is-failed'}`}>
+                              {log.status === 'sent' ? <CheckCheck size={15} /> : <AlertCircle size={15} />}
                             </div>
-                            <div className="meta-form-info-col">
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <span style={{ fontSize: '13.5px', fontWeight: 600, color: '#0f172a' }}>
-                                  {log.event_name}
-                                </span>
-                                {log.is_test && (
-                                  <span style={{ fontSize: '10.5px', fontWeight: 600, color: '#7c3aed', background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '1px 6px', borderRadius: '4px' }}>
-                                    TEST
-                                  </span>
-                                )}
+                            <div className="fb-account-meta">
+                              <div className="fb-log-title-row">
+                                <span className="fb-form-name">{log.event_name}</span>
+                                {log.is_test && <span className="fb-test-tag">TEST</span>}
                               </div>
-                              <span style={{ fontSize: '12px', color: '#64748b' }}>
-                                Lead: <strong>{log.lead_name || 'Anonymous'}</strong> {log.leadgen_id ? `(Meta Lead ID: ${log.leadgen_id})` : ''}
+                              <span className="fb-form-id">
+                                Lead: {log.lead_name || 'Anonymous'} {log.leadgen_id ? `(Meta Lead ID: ${log.leadgen_id})` : ''}
                               </span>
                             </div>
                           </div>
 
-                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '3px' }}>
-                            <span style={{
-                              fontSize: '11.5px',
-                              fontWeight: 600,
-                              padding: '2px 8px',
-                              borderRadius: '4px',
-                              background: log.status === 'sent' ? '#dcfce7' : '#fee2e2',
-                              color: log.status === 'sent' ? '#15803d' : '#b91c1c'
-                            }}>
-                              {log.status === 'sent' ? 'Delivered to Meta' : 'Failed'}
+                          <div className="fb-log-status-col">
+                            <span className={`fb-status-pill ${log.status === 'sent' ? 'is-connected' : 'is-expired'}`}>
+                              {log.status === 'sent' ? 'Delivered' : 'Failed'}
                             </span>
-                            <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                            <span className="fb-form-id">
                               {new Date(log.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                             </span>
                           </div>
@@ -2727,8 +2903,12 @@ export default function MetaIntegrationView({ currentUser }) {
                       ))}
                     </div>
                   )}
-                </div>
+                </details>
+              )}
+            </div>
+            )}
               </div>
+            </MorphCollapse>
             </div>
           </>
         )}
@@ -2738,214 +2918,275 @@ export default function MetaIntegrationView({ currentUser }) {
             ========================================================================= */}
         {activeChannel === 'whatsapp' && (
           <>
-            {/* Feedback Banners */}
+            {/* Master Header */}
+            <div className="fb-master-header">
+              <div className="fb-master-title-group">
+                <div className="fb-master-title-row">
+                  <h1 className="meta-master-title">WhatsApp API</h1>
+                </div>
+              </div>
+
+              {isLoading ? (
+                <Skeleton width="108px" height="36px" borderRadius="8px" />
+              ) : waIsConnected ? (
+                <div className="fb-header-actions">
+                  <button
+                    type="button"
+                    className="fb-btn-danger-ghost"
+                    onClick={handleDisconnectWhatsApp}
+                  >
+                    <Unlink size={13} />
+                    <span>Disconnect</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Feedback Banner */}
             {waFeedback && (
-              <div className={`meta-sync-banner ${waFeedback.type === 'error' ? 'error' : 'success'}`}>
+              <div
+                className={`meta-sync-banner ${waFeedback.type === 'error' ? 'error fb-error-banner' : 'success fb-error-banner'}`}
+                role={waFeedback.type === 'error' ? 'alert' : 'status'}
+              >
                 {waFeedback.type === 'error' ? (
-                  <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                  <AlertCircle size={16} className="fb-error-icon" />
                 ) : (
-                  <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                  <CheckCircle2 size={16} className="fb-error-icon" />
                 )}
-                <div style={{ flex: 1 }}>{waFeedback.text}</div>
+                <span className="fb-error-text">{waFeedback.text}</span>
                 <button
                   type="button"
+                  className="fb-error-close"
                   onClick={() => setWaFeedback(null)}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit' }}
+                  aria-label="Dismiss message"
+                  title="Dismiss"
                 >
-                  <XCircle size={15} />
+                  <X size={14} strokeWidth={2} />
                 </button>
               </div>
             )}
 
-            {/* Section 1: Connected WhatsApp Account Hero Card */}
-            <div className="meta-hero-card-container">
-              <div className="meta-panel-card">
-                {waIsConnected ? (
-                  <>
-                    <div className="meta-account-row">
-                      <div className="meta-account-identity">
-                        <div className="meta-brand-tile">
-                          <MessageCircle size={22} color="#0f172a" />
-                        </div>
-                        <div className="meta-account-details">
-                          <div className="meta-account-title-line">
-                            <span className="meta-account-name">{waAccountName || 'WhatsApp Business'}</span>
-                          </div>
-                        </div>
-                      </div>
+            <div className="fb-panels-group">
+              {/* Section 1: WhatsApp Account / Connection Panel */}
+              <div className="fb-panel">
+                <div className="fb-panel-head">
+                  <span className="fb-panel-title">
+                    {isLoading || waIsConnected ? 'WhatsApp Account' : 'WhatsApp Connection'}
+                  </span>
+                  {!isLoading && waIsConnected && (
+                    <div className="fb-panel-head-actions">
+                      <button
+                        type="button"
+                        className="fb-head-link fb-head-link-btn"
+                        onClick={handleTestWhatsAppConnection}
+                        disabled={isTestingWa}
+                      >
+                        <RefreshCw size={12} className={isTestingWa ? 'meta-spin' : ''} />
+                        <span>{isTestingWa ? 'Testing...' : 'Test Connection'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
 
-                      <div className="meta-account-actions">
-                        <button
-                          type="button"
-                          className="btn-meta-clean btn-meta-icon-only"
-                          onClick={handleTestWhatsAppConnection}
-                          disabled={isTestingWa}
-                          data-tooltip="Test Connection"
-                          aria-label="Test Connection"
-                        >
-                          <RefreshCw size={15} className={isTestingWa ? 'meta-spin' : ''} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-meta-clean btn-meta-icon-only"
-                          onClick={handleConnectWithWhatsApp}
-                          disabled={isConnectingWa}
-                          data-tooltip="Switch / Reconnect"
-                          aria-label="Switch / Reconnect"
-                        >
-                          <Layers size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-meta-clean btn-meta-icon-only btn-meta-icon-unlink"
-                          onClick={handleDisconnectWhatsApp}
-                          data-tooltip="Disconnect"
-                          aria-label="Disconnect"
-                        >
-                          <Unlink size={15} />
-                        </button>
+                {isLoading ? (
+                  <div className="fb-account-strip is-solo">
+                    <div className="fb-account-identity">
+                      <Skeleton width="36px" height="36px" borderRadius="9px" />
+                      <div className="fb-account-meta">
+                        <Skeleton width="135px" height="15px" borderRadius="4px" />
+                        <Skeleton width="170px" height="12px" borderRadius="3px" style={{ marginTop: 4 }} />
+                      </div>
+                    </div>
+                    <Skeleton width="118px" height="32px" borderRadius="8px" />
+                  </div>
+                ) : waIsConnected ? (
+                  <div className="fb-account-strip is-solo">
+                    <div className="fb-account-identity">
+                      <div className="fb-brand-tile">
+                        <MessageCircle size={18} color="#111827" />
+                      </div>
+                      <div className="fb-account-meta">
+                        <span className="fb-account-name">{waAccountName || 'WhatsApp Business'}</span>
+                        {(waPhoneId || waWabaId) && (
+                          <span className="fb-account-sub">
+                            {waPhoneId ? `Phone ID: ${waPhoneId}` : `WABA ID: ${waWabaId}`}
+                          </span>
+                        )}
                       </div>
                     </div>
 
-                    {(waPhoneId || waWabaId) && (
-                      <div className="meta-account-footer-row">
-                        <span className="meta-id-pill">
-                          {waPhoneId ? 'Phone ID:' : 'WABA ID:'} <strong>{waPhoneId || waWabaId}</strong>
-                        </span>
-                        <span className="meta-connection-status">
-                          <span className="meta-status-dot is-connected" />
-                          Connected
-                        </span>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="meta-disconnected-row">
-                    <div className="meta-account-identity">
-                      <div className="meta-brand-tile muted">
-                        <MessageCircle size={24} color="#94a3b8" />
-                      </div>
-                      <div className="meta-account-details">
-                        <span className="meta-account-name">Connect with WhatsApp</span>
-                      </div>
-                    </div>
                     <button
                       type="button"
-                      className="btn-meta-facebook-connect"
+                      className="fb-btn-secondary fb-btn-sm"
                       onClick={handleConnectWithWhatsApp}
                       disabled={isConnectingWa}
                     >
-                      <MessageCircle size={16} color="white" />
+                      <Layers size={13} />
+                      <span>{isConnectingWa ? 'Connecting...' : 'Switch Number'}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="fb-account-strip is-solo">
+                    <div className="fb-account-identity">
+                      <div className="fb-brand-tile is-muted">
+                        <MessageCircle size={18} color="#94a3b8" />
+                      </div>
+                      <div className="fb-account-meta">
+                        <span className="fb-account-name">Connect with WhatsApp</span>
+                        <span className="fb-account-sub">
+                          Sync approved templates and send automated WhatsApp messages.
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="fb-btn-primary"
+                      onClick={handleConnectWithWhatsApp}
+                      disabled={isConnectingWa}
+                    >
                       {isConnectingWa ? 'Connecting...' : 'Connect WhatsApp'}
                     </button>
                   </div>
                 )}
               </div>
-            </div>
 
-            {/* Approved Message Templates Section */}
-            <div className="meta-panel-card">
-              <div className="meta-panel-header">
-                <div className="meta-panel-header-left">
-                  <span className="meta-panel-title">Approved Message Templates</span>
-                  <span className="meta-count-badge">
-                    {waTemplates.length} {waTemplates.length === 1 ? 'template' : 'templates'} active
-                  </span>
-                </div>
+              {/* Section 2: Approved Message Templates (Morphs smoothly when disconnected) */}
+              <MorphCollapse isOpen={isLoading || waIsConnected} collapseMarginTop={24}>
+                <div className="fb-morph-collapse-inner">
+                  <div className="fb-panel">
+                    <div className="fb-panel-head">
+                      <div className="fb-panel-head-left">
+                        <span className="fb-panel-title">Approved Message Templates</span>
+                        {isLoading ? (
+                          <Skeleton width="22px" height="20px" borderRadius="6px" />
+                        ) : (
+                          <span className="fb-panel-count">{waTemplates.length}</span>
+                        )}
+                      </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <button
-                    type="button"
-                    className="btn-meta-clean"
-                    onClick={handleOpenTestModal}
-                    disabled={!waPhoneId.trim() || !waToken.trim()}
-                    style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                  >
-                    <Send size={13} />
-                    <span>Test Message</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn-meta-add-form"
-                    onClick={handleSyncTemplates}
-                    disabled={isSyncingWa || !waWabaId.trim() || !waToken.trim()}
-                  >
-                    <RefreshCw size={13} className={isSyncingWa ? 'meta-spin' : ''} />
-                    <span>{isSyncingWa ? 'Syncing...' : 'Sync from Meta'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Templates List or Empty State */}
-              {waTemplates.length === 0 ? (
-                <div className="meta-forms-empty-state">
-                  <MessageCircle size={24} color="#94a3b8" />
-                  <p className="meta-empty-title">No message templates synced</p>
-                  <p style={{ fontSize: '12px', color: '#64748b', maxWidth: '400px', margin: '4px auto 12px auto' }}>
-                    Click <strong>Sync from Meta</strong> to fetch your approved WhatsApp message templates.
-                  </p>
-                  <button
-                    type="button"
-                    className="btn-meta-clean"
-                    onClick={handleSyncTemplates}
-                    disabled={isSyncingWa || !waWabaId.trim() || !waToken.trim()}
-                    style={{ marginTop: '8px' }}
-                  >
-                    <RefreshCw size={13} className={isSyncingWa ? 'meta-spin' : ''} />
-                    Sync Templates
-                  </button>
-                </div>
-              ) : (
-                <div className="meta-templates-table">
-                  {waTemplates.map((tmpl) => {
-                    const status = (tmpl.status || 'APPROVED').toLowerCase();
-                    return (
-                      <div
-                        key={tmpl.id || tmpl.name}
-                        className="meta-template-row-item"
-                      >
-                        <div className="meta-template-identity">
-                          <div className="meta-doc-tile">
-                            <MessageCircle size={16} color="#475569" />
-                          </div>
-                          <div className="meta-template-info-col">
-                            <div className="meta-template-name-row" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <span className="meta-template-name">{tmpl.name}</span>
-                              {tmpl.category && (
-                                <span className="meta-id-tag" style={{ textTransform: 'lowercase' }}>{tmpl.category}</span>
-                              )}
-                              {tmpl.language && (
-                                <span className="meta-id-tag">{tmpl.language}</span>
-                              )}
-                            </div>
-                          </div>
+                      {isLoading ? (
+                        <div className="fb-panel-head-actions">
+                          <Skeleton width="88px" height="24px" borderRadius="6px" />
+                          <Skeleton width="114px" height="32px" borderRadius="8px" />
                         </div>
-
-                        <div className="meta-template-status-col" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                          <span className={`meta-template-status-badge ${status}`}>
-                            {status === 'approved' && <CheckCircle2 size={12} />}
-                            {status === 'rejected' && <XCircle size={12} />}
-                            {status === 'pending' && <AlertCircle size={12} />}
-                            {tmpl.status || 'APPROVED'}
-                          </span>
+                      ) : (
+                        <div className="fb-panel-head-actions">
+                          <button
+                            type="button"
+                            className="fb-head-link fb-head-link-btn"
+                            onClick={handleOpenTestModal}
+                            disabled={!waPhoneId.trim() || !waToken.trim()}
+                          >
+                            <Send size={12} />
+                            <span>Test Message</span>
+                          </button>
 
                           <button
                             type="button"
-                            className="btn-meta-clean btn-meta-icon-only"
-                            onClick={() => setPreviewingWaTemplate(tmpl)}
-                            data-tooltip="View"
-                            data-tooltip-pos="right-edge"
-                            aria-label={`View ${tmpl.name}`}
+                            className="fb-btn-primary fb-btn-sm"
+                            onClick={handleSyncTemplates}
+                            disabled={isSyncingWa || !waWabaId.trim() || !waToken.trim()}
                           >
-                            <Eye size={14} />
+                            <RefreshCw size={12} className={isSyncingWa ? 'meta-spin' : ''} />
+                            <span>{isSyncingWa ? 'Syncing...' : 'Sync Templates'}</span>
                           </button>
                         </div>
+                      )}
+                    </div>
+
+                    {(isLoading || !waIsConnected) ? (
+                      <div className="fb-rows-list">
+                        {[1, 2].map((i) => (
+                          <div key={i} className="fb-row-wrap">
+                            <div className="fb-form-row">
+                              <div className="fb-account-identity">
+                                <Skeleton width="34px" height="34px" borderRadius="8px" />
+                                <div className="fb-account-meta">
+                                  <Skeleton width={i === 1 ? '160px' : '195px'} height="14px" borderRadius="4px" />
+                                  <Skeleton width="95px" height="12px" borderRadius="3px" style={{ marginTop: 4 }} />
+                                </div>
+                              </div>
+                              <div className="fb-form-actions">
+                                <Skeleton width="76px" height="22px" borderRadius="6px" />
+                                <Skeleton width="32px" height="32px" borderRadius="8px" />
+                              </div>
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    );
-                  })}
+                    ) : waTemplates.length === 0 ? (
+                      <div className="fb-empty-state">
+                        <MessageCircle size={22} color="#94a3b8" />
+                        <p className="fb-empty-text">
+                          No message templates synced yet. Click Sync Templates to fetch your approved WhatsApp templates.
+                        </p>
+                        <button
+                          type="button"
+                          className="fb-btn-secondary fb-btn-sm"
+                          onClick={handleSyncTemplates}
+                          disabled={isSyncingWa || !waWabaId.trim() || !waToken.trim()}
+                        >
+                          <RefreshCw size={13} className={isSyncingWa ? 'meta-spin' : ''} />
+                          <span>Sync Templates</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="fb-rows-list">
+                        {waTemplates.map((tmpl) => {
+                          const rawStatus = (tmpl.status || 'APPROVED').toUpperCase();
+                          const statusKey = rawStatus.toLowerCase();
+                          const pillClass =
+                            statusKey === 'approved'
+                              ? 'is-connected'
+                              : statusKey === 'rejected'
+                              ? 'is-expired'
+                              : 'is-pending';
+                          return (
+                            <div key={tmpl.id || tmpl.name} className="fb-row-wrap">
+                              <div className="fb-form-row">
+                                <div className="fb-account-identity">
+                                  <div className="fb-doc-tile">
+                                    <MessageCircle size={15} color="#475569" />
+                                  </div>
+                                  <div className="fb-account-meta">
+                                    <span className="fb-form-name">{tmpl.name}</span>
+                                    {(tmpl.category || tmpl.language) && (
+                                      <span className="fb-form-id">
+                                        {[tmpl.category?.toLowerCase(), tmpl.language].filter(Boolean).join(' · ')}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="fb-form-actions">
+                                  <span className={`fb-status-pill ${pillClass}`}>
+                                    {statusKey === 'approved'
+                                      ? 'Approved'
+                                      : statusKey === 'rejected'
+                                      ? 'Rejected'
+                                      : 'Pending'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="fb-btn-icon-view"
+                                    onClick={() => setPreviewingWaTemplate(tmpl)}
+                                    data-tooltip="View template"
+                                    data-tooltip-pos="right-edge"
+                                    aria-label={`View ${tmpl.name}`}
+                                  >
+                                    <Eye size={15} />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              )}
+              </MorphCollapse>
             </div>
           </>
         )}
@@ -3021,7 +3262,7 @@ export default function MetaIntegrationView({ currentUser }) {
               {/* Select Ad Account Custom Dropdown */}
               <div className="meta-modal-field">
                 <label className="meta-modal-label">Ad Account (for Budget & Spend Tracking)</label>
-                <div style={{ fontSize: '11.5px', color: '#64748b', marginBottom: '6px' }}>
+                <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '6px' }}>
                   Select the account where you fund your ad campaigns. Your Facebook Page forms are imported below.
                 </div>
                 <CustomDropdown
@@ -3048,7 +3289,7 @@ export default function MetaIntegrationView({ currentUser }) {
                     Lead Forms to Import ({selectedFormIds.length}/{discoveredForms.length})
                   </label>
                   {discoveredForms.length > 0 && (
-                    <label style={{ fontSize: '11.5px', color: '#1877F2', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', fontWeight: 500 }}>
+                    <label style={{ fontSize: '12px', color: '#1877F2', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', fontWeight: 500 }}>
                       <input
                         type="checkbox"
                         checked={selectedFormIds.length === discoveredForms.length && discoveredForms.length > 0}
@@ -3061,7 +3302,7 @@ export default function MetaIntegrationView({ currentUser }) {
                 </div>
 
                 {isLoadingForms ? (
-                  <div style={{ padding: '20px', textAlign: 'center', fontSize: '12.5px', color: '#64748b' }}>
+                  <div style={{ padding: '20px', textAlign: 'center', fontSize: '12px', color: '#64748b' }}>
                     <RefreshCw size={14} className="meta-spin" style={{ display: 'inline', marginRight: '6px' }} />
                     Loading lead forms from Facebook...
                   </div>
@@ -3081,10 +3322,10 @@ export default function MetaIntegrationView({ currentUser }) {
                             onChange={() => handleToggleFormCheck(form.id)}
                           />
                           <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            <div style={{ fontSize: '13px', fontWeight: 500, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                               {form.name || `Form ${form.id}`}
                             </div>
-                            <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                               <span>ID: {form.id}</span>
                               {form.status && (
                                 <span className="meta-status-pill">
@@ -3169,10 +3410,10 @@ export default function MetaIntegrationView({ currentUser }) {
                         onChange={() => setSelectedWaAccountKey(key)}
                       />
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: '13.5px', fontWeight: 600, color: '#0f172a' }}>
+                        <div style={{ fontSize: '13px', fontWeight: 500, color: '#0f172a' }}>
                           {acc.verifiedName || acc.wabaName || 'WhatsApp Number'}
                         </div>
-                        <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <span>Phone: {acc.displayNumber}</span>
                           <span>•</span>
                           <span>WABA ID: {acc.wabaId}</span>
@@ -3369,10 +3610,10 @@ export default function MetaIntegrationView({ currentUser }) {
             </div>
 
             <div className="meta-modal-body" style={{ padding: '20px' }}>
-              <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '8px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 500, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '8px' }}>
                 Template Content
               </div>
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '14px', fontSize: '13.5px', lineHeight: 1.6, color: '#0f172a', whiteSpace: 'pre-wrap' }}>
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '14px', fontSize: '13px', lineHeight: 1.6, color: '#0f172a', whiteSpace: 'pre-wrap' }}>
                 {previewingWaTemplate.bodyText || '(No body text defined for this template)'}
               </div>
             </div>

@@ -1583,9 +1583,9 @@
 /* Header Launch Chip in Dashboard */
 .header-wrapped-btn {
   height: 30px;
-  padding: 0 10px;
+  padding: 0 14px 0 10px;
   border-radius: 6px;
-  border: 1px solid rgb(0 0 0 / 0.12);
+  border: var(--border-main-section);
   background: transparent;
   color: #334155;
   font-size: 12px;
@@ -1595,6 +1595,12 @@
   gap: 5px;
   cursor: pointer;
   transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.header-wrapped-btn svg {
+  width: 1.15em;
+  height: 1.15em;
+  flex-shrink: 0;
 }
 
 .header-wrapped-btn:hover {

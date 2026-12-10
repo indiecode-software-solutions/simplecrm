@@ -840,7 +840,7 @@ export default function EmailIntegrationView({ currentUser }) {
                 {testFeedback && (
                   <div className={`email-sync-banner ${testFeedback.type === 'error' ? 'error' : 'success'}`} style={{ margin: 0 }}>
                     {testFeedback.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
-                    <div style={{ flex: 1, fontSize: '12.5px' }}>{testFeedback.text}</div>
+                    <div style={{ flex: 1, fontSize: '12px' }}>{testFeedback.text}</div>
                   </div>
                 )}
 

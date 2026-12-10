@@ -322,7 +322,7 @@ export default function WebsitePixelView({ currentUser }) {
                     padding: '2px 8px',
                     borderRadius: '5px',
                     fontFamily: 'ui-monospace, monospace',
-                    fontSize: '11.5px',
+                    fontSize: '12px',
                     color: '#334155',
                     cursor: 'pointer'
                   }}
@@ -345,7 +345,7 @@ export default function WebsitePixelView({ currentUser }) {
               className="btn-meta-clean"
               onClick={handleSendTestEvent}
               disabled={isTesting}
-              style={{ height: '34px', padding: '0 12px', fontSize: '12.5px', gap: '6px' }}
+              style={{ height: '34px', padding: '0 12px', fontSize: '12px', gap: '6px' }}
             >
               <Zap size={14} color="#f59e0b" />
               <span>{isTesting ? 'Sending...' : 'Test Event'}</span>
@@ -355,7 +355,7 @@ export default function WebsitePixelView({ currentUser }) {
               type="button"
               className="btn-meta-primary"
               onClick={() => setIsScriptModalOpen(true)}
-              style={{ height: '34px', padding: '0 14px', fontSize: '12.5px', gap: '6px' }}
+              style={{ height: '34px', padding: '0 14px', fontSize: '12px', gap: '6px' }}
             >
               <Code size={14} />
               <span>Get Pixel Code</span>
@@ -390,52 +390,52 @@ export default function WebsitePixelView({ currentUser }) {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px' }}>
         <div className="meta-panel-card" style={{ padding: '16px 20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>TOTAL EVENTS TODAY</span>
+            <span style={{ fontSize: '12px', fontWeight: 500, color: '#64748b' }}>TOTAL EVENTS TODAY</span>
             <Activity size={16} color="#3b82f6" />
           </div>
-          <div style={{ fontSize: '24px', fontWeight: 700, color: '#0f172a', marginTop: '6px' }}>
+          <div style={{ fontSize: '22px', fontWeight: 500, color: '#0f172a', marginTop: '6px' }}>
             {analytics.totalToday.toLocaleString()}
           </div>
-          <span style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px', display: 'block' }}>
+          <span style={{ fontSize: '12px', color: '#94a3b8', marginTop: '2px', display: 'block' }}>
             All recorded website hits
           </span>
         </div>
 
         <div className="meta-panel-card" style={{ padding: '16px 20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>PAGEVIEWS</span>
+            <span style={{ fontSize: '12px', fontWeight: 500, color: '#64748b' }}>PAGEVIEWS</span>
             <Eye size={16} color="#10b981" />
           </div>
-          <div style={{ fontSize: '24px', fontWeight: 700, color: '#0f172a', marginTop: '6px' }}>
+          <div style={{ fontSize: '22px', fontWeight: 500, color: '#0f172a', marginTop: '6px' }}>
             {analytics.pageviewsToday.toLocaleString()}
           </div>
-          <span style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px', display: 'block' }}>
+          <span style={{ fontSize: '12px', color: '#94a3b8', marginTop: '2px', display: 'block' }}>
             URL navigation events
           </span>
         </div>
 
         <div className="meta-panel-card" style={{ padding: '16px 20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>ACTIONS & CLICKS</span>
+            <span style={{ fontSize: '12px', fontWeight: 500, color: '#64748b' }}>ACTIONS & CLICKS</span>
             <MousePointer size={16} color="#8b5cf6" />
           </div>
-          <div style={{ fontSize: '24px', fontWeight: 700, color: '#0f172a', marginTop: '6px' }}>
+          <div style={{ fontSize: '22px', fontWeight: 500, color: '#0f172a', marginTop: '6px' }}>
             {analytics.clicksToday.toLocaleString()}
           </div>
-          <span style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px', display: 'block' }}>
+          <span style={{ fontSize: '12px', color: '#94a3b8', marginTop: '2px', display: 'block' }}>
             Button clicks & form submits
           </span>
         </div>
 
         <div className="meta-panel-card" style={{ padding: '16px 20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>ACTIVE PAGES TODAY</span>
+            <span style={{ fontSize: '12px', fontWeight: 500, color: '#64748b' }}>ACTIVE PAGES TODAY</span>
             <Globe size={16} color="#f59e0b" />
           </div>
-          <div style={{ fontSize: '24px', fontWeight: 700, color: '#0f172a', marginTop: '6px' }}>
+          <div style={{ fontSize: '22px', fontWeight: 500, color: '#0f172a', marginTop: '6px' }}>
             {analytics.topPages.length}
           </div>
-          <span style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px', display: 'block' }}>
+          <span style={{ fontSize: '12px', color: '#94a3b8', marginTop: '2px', display: 'block' }}>
             Unique visited routes
           </span>
         </div>
@@ -455,7 +455,7 @@ export default function WebsitePixelView({ currentUser }) {
             </div>
 
             {analytics.topPages.length === 0 ? (
-              <div style={{ padding: '36px 20px', textAlign: 'center', color: '#94a3b8', fontSize: '12.5px' }}>
+              <div style={{ padding: '36px 20px', textAlign: 'center', color: '#94a3b8', fontSize: '12px' }}>
                 <Globe size={22} color="#cbd5e1" style={{ margin: '0 auto 8px', display: 'block' }} />
                 No page views recorded today yet.
               </div>
@@ -466,7 +466,7 @@ export default function WebsitePixelView({ currentUser }) {
                   return (
                     <div key={item.path} style={{ padding: '10px 0', borderBottom: idx < analytics.topPages.length - 1 ? '1px solid #f1f5f9' : 'none' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                        <code style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a' }}>{item.path}</code>
+                        <code style={{ fontSize: '12px', fontWeight: 500, color: '#0f172a' }}>{item.path}</code>
                         <span style={{ fontSize: '12px', color: '#64748b' }}>
                           <strong>{item.count}</strong> views ({pct}%)
                         </span>
@@ -491,7 +491,7 @@ export default function WebsitePixelView({ currentUser }) {
             </div>
 
             {analytics.topSources.length === 0 ? (
-              <div style={{ padding: '30px 20px', textAlign: 'center', color: '#94a3b8', fontSize: '12.5px' }}>
+              <div style={{ padding: '30px 20px', textAlign: 'center', color: '#94a3b8', fontSize: '12px' }}>
                 <Compass size={22} color="#cbd5e1" style={{ margin: '0 auto 8px', display: 'block' }} />
                 No traffic sources recorded yet.
               </div>
@@ -500,14 +500,14 @@ export default function WebsitePixelView({ currentUser }) {
                 {analytics.topSources.map((item, idx) => (
                   <div key={item.source} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 0', borderBottom: idx < analytics.topSources.length - 1 ? '1px solid #f1f5f9' : 'none' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span className="wf-feature-pill blue" style={{ fontSize: '10.5px' }}>
+                      <span className="wf-feature-pill blue" style={{ fontSize: '12px' }}>
                         {item.source.startsWith('Ad:') ? 'Campaign' : 'Referrer'}
                       </span>
-                      <span style={{ fontSize: '12.5px', color: '#334155', fontWeight: 500 }}>
+                      <span style={{ fontSize: '12px', color: '#334155', fontWeight: 500 }}>
                         {item.source}
                       </span>
                     </div>
-                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 500, color: '#0f172a' }}>
                       {item.count} hits
                     </span>
                   </div>
@@ -532,7 +532,7 @@ export default function WebsitePixelView({ currentUser }) {
               className="btn-meta-clean"
               onClick={fetchData}
               title="Refresh stream"
-              style={{ height: '28px', padding: '0 8px', fontSize: '11px', gap: '4px' }}
+              style={{ height: '28px', padding: '0 8px', fontSize: '12px', gap: '4px' }}
             >
               <RefreshCw size={11} />
               <span>Refresh</span>
@@ -542,7 +542,7 @@ export default function WebsitePixelView({ currentUser }) {
           {events.length === 0 ? (
             <div style={{ padding: '48px 20px', textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
               <Activity size={28} color="#cbd5e1" style={{ margin: '0 auto 10px', display: 'block' }} />
-              <p style={{ fontWeight: 600, color: '#475569', margin: '0 0 4px' }}>No events recorded yet</p>
+              <p style={{ fontWeight: 500, color: '#475569', margin: '0 0 4px' }}>No events recorded yet</p>
               <p style={{ margin: '0 0 16px', fontSize: '12px', color: '#94a3b8' }}>
                 Install your pixel snippet or click "Test Event" to verify the stream.
               </p>
@@ -586,29 +586,29 @@ export default function WebsitePixelView({ currentUser }) {
                     <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', minWidth: 0 }}>
                       <span
                         className={`wf-feature-pill ${isPageview ? 'green' : 'purple'}`}
-                        style={{ marginTop: '2px', fontSize: '10.5px' }}
+                        style={{ marginTop: '2px', fontSize: '12px' }}
                       >
                         {ev.event_name}
                       </span>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>
+                          <span style={{ fontSize: '12px', fontWeight: 500, color: '#0f172a' }}>
                             {displayPath}
                           </span>
                           {ev.site_domain && (
-                            <span style={{ fontSize: '11px', color: '#94a3b8' }}>({ev.site_domain})</span>
+                            <span style={{ fontSize: '12px', color: '#94a3b8' }}>({ev.site_domain})</span>
                           )}
                         </div>
 
                         {ev.page_title && (
-                          <div style={{ fontSize: '11.5px', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '300px' }}>
+                          <div style={{ fontSize: '12px', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '300px' }}>
                             {ev.page_title}
                           </div>
                         )}
 
                         {(ev.utm_source || ev.utm_campaign) && (
                           <div style={{ display: 'flex', gap: '6px', marginTop: '2px' }}>
-                            <span style={{ fontSize: '10.5px', background: '#eff6ff', color: '#2563eb', padding: '1px 5px', borderRadius: '4px' }}>
+                            <span style={{ fontSize: '12px', background: '#eff6ff', color: '#2563eb', padding: '1px 5px', borderRadius: '4px' }}>
                               Ad: {ev.utm_source || 'ad'} {ev.utm_campaign ? `(${ev.utm_campaign})` : ''}
                             </span>
                           </div>
@@ -617,10 +617,10 @@ export default function WebsitePixelView({ currentUser }) {
                     </div>
 
                     <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div style={{ fontSize: '11.5px', fontWeight: 500, color: '#475569' }}>
+                      <div style={{ fontSize: '12px', fontWeight: 500, color: '#475569' }}>
                         {formatEventTime(ev.created_at)}
                       </div>
-                      <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>
+                      <div style={{ fontSize: '12px', color: '#94a3b8' }}>
                         {formatRelativeTime(ev.created_at)}
                       </div>
                     </div>
@@ -638,7 +638,7 @@ export default function WebsitePixelView({ currentUser }) {
           <div className="meta-modal" style={{ maxWidth: '680px' }} onClick={(e) => e.stopPropagation()}>
             <div className="meta-modal-header" style={{ padding: '18px 22px 14px' }}>
               <div>
-                <h3 className="meta-modal-title" style={{ fontSize: '16px' }}>
+                <h3 className="meta-modal-title" style={{ fontSize: '15px' }}>
                   Install simplecrm Website Pixel
                 </h3>
                 <p className="meta-modal-subtitle" style={{ fontSize: '12px', marginTop: '2px', color: '#64748b' }}>
@@ -731,11 +731,11 @@ export default function WebsitePixelView({ currentUser }) {
               </div>
 
               <div style={{ marginTop: '14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 14px' }}>
-                <span style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a' }}>Optional: Custom Button Click Tracking</span>
-                <p style={{ margin: '3px 0 0', fontSize: '11.5px', color: '#64748b', lineHeight: 1.4 }}>
+                <span style={{ fontSize: '12px', fontWeight: 500, color: '#0f172a' }}>Optional: Custom Button Click Tracking</span>
+                <p style={{ margin: '3px 0 0', fontSize: '12px', color: '#64748b', lineHeight: 1.4 }}>
                   To track a specific button click (e.g. "Proceed to Checkout"), add this 1-liner to your button's <code>onClick</code>:
                 </p>
-                <code style={{ display: 'block', marginTop: '6px', background: '#090d16', color: '#38bdf8', padding: '6px 10px', borderRadius: '6px', fontSize: '11px', fontFamily: 'monospace' }}>
+                <code style={{ display: 'block', marginTop: '6px', background: '#090d16', color: '#38bdf8', padding: '6px 10px', borderRadius: '6px', fontSize: '12px', fontFamily: 'monospace' }}>
                   window.scPixel && window.scPixel.track('Click', &#123; label: 'Proceed to Pay' &#125;);
                 </code>
               </div>

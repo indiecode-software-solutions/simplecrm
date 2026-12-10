@@ -9,6 +9,58 @@ import { getActiveCompanyId } from './tenant';
 const API_VERSION = 'v20.0';
 
 /**
+ * Parse meta_config.dataset_id which may be a plain Dataset ID string or a JSON
+ * object mapping pipelines: { default: string, byPipeline: Record<string, string> }.
+ */
+export function parseDatasetConfig(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return { default: '', byPipeline: {} };
+  if (str.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(str);
+      return {
+        default: String(parsed?.default || '').trim(),
+        byPipeline:
+          parsed?.byPipeline && typeof parsed.byPipeline === 'object'
+            ? parsed.byPipeline
+            : {}
+      };
+    } catch {
+      return { default: str, byPipeline: {} };
+    }
+  }
+  return { default: str, byPipeline: {} };
+}
+
+export function serializeDatasetConfig({ default: defId = '', byPipeline = {} }) {
+  const cleanByPipeline = {};
+  Object.entries(byPipeline || {}).forEach(([pipeId, dsId]) => {
+    const trimmed = String(dsId || '').trim();
+    if (trimmed) cleanByPipeline[pipeId] = trimmed;
+  });
+  const cleanDefault = String(defId || '').trim();
+  if (Object.keys(cleanByPipeline).length === 0) {
+    return cleanDefault;
+  }
+  return JSON.stringify({
+    default: cleanDefault || Object.values(cleanByPipeline)[0] || '',
+    byPipeline: cleanByPipeline
+  });
+}
+
+export function resolveDatasetIdForLead(raw, pipelineId) {
+  const parsed = parseDatasetConfig(raw);
+  const hasPerPipeline = Object.keys(parsed.byPipeline).length > 0;
+  if (hasPerPipeline && pipelineId) {
+    return String(parsed.byPipeline[pipelineId] || '').trim();
+  }
+  if (pipelineId && parsed.byPipeline[pipelineId]) {
+    return String(parsed.byPipeline[pipelineId]).trim();
+  }
+  return parsed.default || Object.values(parsed.byPipeline)[0] || '';
+}
+
+/**
  * Standard Meta Lead & Conversion Events
  */
 export const META_CAPI_EVENTS = [
@@ -250,7 +302,7 @@ export async function sendMetaCapiEvent({
     return { success: false, reason: 'CAPI is disabled' };
   }
 
-  const datasetId = (config.dataset_id || '').trim();
+  const datasetId = resolveDatasetIdForLead(config.dataset_id, lead?.pipeline_id);
   const accessToken = (config.capi_access_token || config.access_token || '').trim();
 
   if (!datasetId) {

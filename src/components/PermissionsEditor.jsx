@@ -6,21 +6,20 @@ import {
   BarChart3,
   CalendarClock,
   Shield,
-  Info,
   Check,
   ChevronDown,
   MessageSquare,
   UserCog,
-  Award
+  Award,
+  CreditCard
 } from 'lucide-react';
 import { normalizePermissions } from '../lib/permissions';
 import CustomSelect from './common/CustomSelect';
 
-function PermCheck({ label, checked, onChange, disabled = false, title, className = '', compact = false }) {
+function PermCheck({ label, checked, onChange, disabled = false, className = '', compact = false }) {
   return (
     <label
       className={`perm-check ${checked ? 'is-checked' : ''} ${disabled ? 'is-disabled' : ''} ${compact ? 'perm-check-compact' : ''} ${className}`.trim()}
-      title={title}
     >
       <input
         type="checkbox"
@@ -47,9 +46,7 @@ function PermissionActionsDropdown({ items = [], disabled = false, className = '
     ? 'No permissions'
     : selectedCount === 0
       ? 'No access'
-      : selectedCount === totalCount
-        ? 'All selected'
-        : `${selectedCount} of ${totalCount} selected`;
+      : `${selectedCount} of ${totalCount} selected`;
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -134,16 +131,46 @@ export default function PermissionsEditor({
   role = 'member',
   canGrantBilling = true,
   isBillingOwner = false,
+  isLastBillingManager = false,
   showRoleRow = false,
   roleValue,
   roleOptions = [],
   onRoleChange,
+  isRoleLocked = false,
+  roleLockReason = '',
   showSalesRepRow = false,
   salesRepValue = false,
   onSalesRepChange
 }) {
   const isAdmin = role === 'admin';
   const perms = normalizePermissions({ role, permissions });
+  const [rowsExpandedSettled, setRowsExpandedSettled] = useState(!isAdmin);
+  const [billingExpandedSettled, setBillingExpandedSettled] = useState(isAdmin);
+  const [prevIsAdmin, setPrevIsAdmin] = useState(isAdmin);
+
+  if (prevIsAdmin !== isAdmin) {
+    setPrevIsAdmin(isAdmin);
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    setRowsExpandedSettled(!isAdmin && Boolean(prefersReducedMotion));
+    setBillingExpandedSettled(isAdmin && Boolean(prefersReducedMotion));
+  }
+
+  const clipRowsOverflow = !rowsExpandedSettled;
+  const clipBillingOverflow = !billingExpandedSettled;
+
+  const handleRowsTransitionEnd = (e) => {
+    if (e.target === e.currentTarget && e.propertyName === 'grid-template-rows' && !isAdmin) {
+      setRowsExpandedSettled(true);
+    }
+  };
+
+  const handleBillingTransitionEnd = (e) => {
+    if (e.target === e.currentTarget && e.propertyName === 'grid-template-rows' && isAdmin) {
+      setBillingExpandedSettled(true);
+    }
+  };
 
   const updateSection = (section, updates) => {
     if (isAdmin && !(section === 'analytics' && 'include_in_leaderboard' in updates)) return;
@@ -158,7 +185,7 @@ export default function PermissionsEditor({
 
   const updateAdminField = (field, value) => {
     if (field === 'manage_billing') {
-      if (!canGrantBilling || isBillingOwner) return;
+      if (!canGrantBilling || isBillingOwner || (isLastBillingManager && !value)) return;
     } else if (isAdmin) {
       return;
     }
@@ -173,33 +200,41 @@ export default function PermissionsEditor({
 
   return (
     <div className="perm-matrix-container">
-      {isAdmin && (
-        <div className="admin-unrestricted-banner">
-          <Info size={14} className="banner-info-icon" />
-          <span>Administrators have unrestricted CRM access (Leaderboard and Billing remain independently controlled).</span>
-        </div>
-      )}
-
-      <div className={`perm-sections-stack ${isAdmin ? 'disabled-view' : ''}`}>
+      <div className={`perm-sections-stack ${isAdmin ? 'is-admin-collapsed' : ''} ${!showSalesRepRow ? 'no-sales-rep' : ''}`}>
         {showRoleRow && (
-          <div className="perm-section-row">
+          <div className="perm-section-row perm-role-row">
             <div className="perm-col-module">
               <UserCog size={15} strokeWidth={1.8} className="perm-section-icon" />
               <span className="perm-section-name">Role</span>
             </div>
-            <div className="perm-col-scope">
-              <CustomSelect
-                value={roleValue || role || 'member'}
-                onChange={(val) => onRoleChange && onRoleChange(val)}
-                options={roleOptions}
-                className="admin-scope-select perm-role-select perm-always-enabled"
-              />
+            <div className="perm-col-scope perm-scope-empty">
+              <span className="perm-scope-na">—</span>
             </div>
-            <div className="perm-col-actions perm-col-actions-note">
-              <span className="perm-inline-note">Sets the default access level</span>
+            <div className="perm-col-actions">
+              <div
+                className="perm-role-tooltip-wrap"
+                data-tooltip={isRoleLocked ? roleLockReason : undefined}
+                data-tooltip-pos={isRoleLocked ? 'right-edge' : undefined}
+              >
+                <CustomSelect
+                  value={roleValue || role || 'member'}
+                  onChange={(val) => !isRoleLocked && onRoleChange && onRoleChange(val)}
+                  options={roleOptions}
+                  disabled={isRoleLocked}
+                  className="admin-scope-select perm-role-select perm-always-enabled"
+                />
+              </div>
             </div>
           </div>
         )}
+
+        <div
+          className={`perm-collapsible-rows ${isAdmin ? 'is-collapsed' : ''} ${clipRowsOverflow ? 'clip-overflow' : ''}`}
+          aria-hidden={isAdmin}
+          inert={isAdmin}
+          onTransitionEnd={handleRowsTransitionEnd}
+        >
+          <div className="perm-collapsible-rows-inner">
 
         <div className="perm-section-row">
           <div className="perm-col-module">
@@ -363,14 +398,58 @@ export default function PermissionsEditor({
                 { key: 'routing', label: 'Routing', checked: perms.admin.manage_routing, onChange: (v) => updateAdminField('manage_routing', v), disabled: isAdmin },
                 { key: 'meta', label: 'Meta Ads', checked: perms.admin.manage_meta, onChange: (v) => updateAdminField('manage_meta', v), disabled: isAdmin },
                 { key: 'ad_budget', label: 'Ad Budget', checked: perms.admin.view_ad_budget, onChange: (v) => updateAdminField('view_ad_budget', v), disabled: isAdmin, title: 'Allow viewing Meta ad budget and spend metrics' },
-                { key: 'billing', label: 'Billing', checked: perms.admin.manage_billing, onChange: (v) => updateAdminField('manage_billing', v), disabled: !canGrantBilling || isBillingOwner, className: 'perm-billing-btn perm-always-enabled', title: isBillingOwner ? 'Workspace owner always retains billing access' : !canGrantBilling ? 'Only billing managers can grant or revoke billing access' : 'Allow managing workspace seats, Razorpay billing, and granting billing access' }
+                { key: 'billing', label: 'Billing', checked: perms.admin.manage_billing, onChange: (v) => updateAdminField('manage_billing', v), disabled: !canGrantBilling || isBillingOwner || isLastBillingManager, className: 'perm-billing-btn perm-always-enabled', title: isBillingOwner ? 'Workspace owner always retains billing access' : isLastBillingManager ? 'At least one user in the workspace must retain billing access' : !canGrantBilling ? 'Only billing managers can grant or revoke billing access' : 'Allow managing workspace seats, Razorpay billing, and granting billing access' }
               ]}
             />
           </div>
         </div>
 
+          </div>
+        </div>
+
+        <div
+          className={`perm-admin-billing-collapse ${isAdmin ? 'is-open' : ''} ${clipBillingOverflow ? 'clip-overflow' : ''} ${!showSalesRepRow ? 'is-last-when-open' : ''}`}
+          aria-hidden={!isAdmin}
+          inert={!isAdmin}
+          onTransitionEnd={handleBillingTransitionEnd}
+        >
+          <div className="perm-admin-billing-collapse-inner">
+            <div className="perm-section-row perm-admin-billing-row">
+              <div className="perm-col-module">
+                <CreditCard size={15} strokeWidth={1.8} className="perm-section-icon" />
+                <span className="perm-section-name">Billing</span>
+              </div>
+              <div className="perm-col-scope perm-scope-empty">
+                <span className="perm-scope-na">—</span>
+              </div>
+              <div className="perm-col-actions">
+                <PermissionActionsDropdown
+                  disabled={false}
+                  items={[
+                    {
+                      key: 'billing',
+                      label: 'Manage billing',
+                      checked: perms.admin.manage_billing,
+                      onChange: (v) => updateAdminField('manage_billing', v),
+                      disabled: !canGrantBilling || isBillingOwner || isLastBillingManager,
+                      className: 'perm-billing-btn perm-always-enabled',
+                      title: isBillingOwner
+                        ? 'Workspace owner always retains billing access'
+                        : isLastBillingManager
+                          ? 'At least one user in the workspace must retain billing access'
+                          : !canGrantBilling
+                            ? 'Only billing managers can grant or revoke billing access'
+                            : 'Allow managing workspace seats, Razorpay billing, and granting billing access'
+                    }
+                  ]}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
         {showSalesRepRow && (
-          <div className="perm-section-row">
+          <div className="perm-section-row perm-sales-rep-row">
             <div className="perm-col-module">
               <Award size={15} strokeWidth={1.8} className="perm-section-icon" />
               <span className="perm-section-name">Sales representative</span>

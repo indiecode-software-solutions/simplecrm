@@ -7,27 +7,32 @@ import {
   AlertTriangle,
   XCircle,
   RefreshCw,
-  Users,
   GitBranch,
   ShieldCheck,
-  ChevronDown,
   ArrowRight,
   RotateCcw,
   Check,
-  FileText,
-  AlertCircle
+  AlertCircle,
+  Search,
+  X
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId } from '../lib/tenant';
+import { getPipelineFields } from '../lib/pipelineFields';
 import CustomSelect from './common/CustomSelect';
 import Skeleton from './common/Skeleton';
-import '../styles/csvImport.css';
 import '../styles/pipeline.css';
+import '../styles/csvImport.css';
+
+// Strip non-digit characters (e.g. Meta's "p:+91..." prefix) so only numbers are kept
+const cleanPhoneValue = (raw) => {
+  if (!raw) return '';
+  return String(raw).replace(/\D/g, '');
+};
 
 // Normalize phone to last 10 digits for duplicate matching across countries / formats
 const normalizePhone = (raw) => {
-  if (!raw) return '';
-  const digits = String(raw).replace(/\D/g, '');
+  const digits = cleanPhoneValue(raw);
   if (digits.length >= 10) {
     return digits.slice(-10);
   }
@@ -39,44 +44,53 @@ const normalizeEmail = (raw) => {
   return String(raw).trim().toLowerCase();
 };
 
+const DELIMITER_LABELS = {
+  ',': 'Comma (CSV)',
+  '\t': 'Tab (TSV)',
+  ';': 'Semicolon',
+  '|': 'Pipe'
+};
+
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
+
 export default function CsvImportView({ currentUser, onNavigate }) {
   // Steps: 'upload' -> 'map' -> 'preview' -> 'importing' -> 'result'
   const [step, setStep] = useState('upload');
   const [file, setFile] = useState(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [errorBanner, setErrorBanner] = useState('');
   const fileInputRef = useRef(null);
 
   // Raw parsed CSV
   const [csvHeaders, setCsvHeaders] = useState([]);
   const [csvRows, setCsvRows] = useState([]);
+  const [detectedDelimiter, setDetectedDelimiter] = useState(',');
 
-  // Field Mapping (System Field -> CSV Column Name)
-  const [mapping, setMapping] = useState({
-    name: '',
-    phone: '',
-    email: '',
-    city: '',
-    notes: '',
-    stage: ''
-  });
+  // Field Mapping (System/Pipeline Field Key -> CSV Column Name)
+  const [mapping, setMapping] = useState({});
 
-  // Routing and Assignee options
+  // Routing, Enrichment & Assignee options
   const [applyRouting, setApplyRouting] = useState(true);
+  const [enrichDuplicates, setEnrichDuplicates] = useState(true);
   const [defaultAssignee, setDefaultAssignee] = useState('unassigned');
   const [usersList, setUsersList] = useState([]);
   const [routingConfig, setRoutingConfig] = useState(null);
   const [pipelinesList, setPipelinesList] = useState([]);
   const [selectedPipelineId, setSelectedPipelineId] = useState('');
-  const [pipelineStages, setPipelineStages] = useState([]);
   const [entryStageId, setEntryStageId] = useState('new');
 
   // Duplicate prevention & validation analysis
   const [analyzedRows, setAnalyzedRows] = useState([]);
-  const [stats, setStats] = useState({ total: 0, valid: 0, duplicates: 0, invalid: 0 });
+  const [stats, setStats] = useState({ total: 0, valid: 0, enrich: 0, duplicates: 0, invalid: 0 });
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'ready' | 'duplicate' | 'invalid'
+  const [previewSearch, setPreviewSearch] = useState('');
+  const [showAllPreview, setShowAllPreview] = useState(false);
 
   // Import execution
   const [progress, setProgress] = useState(0);
+  const [importedSoFar, setImportedSoFar] = useState(0);
+  const [totalToImport, setTotalToImport] = useState(0);
   const [importResult, setImportResult] = useState(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -119,22 +133,27 @@ export default function CsvImportView({ currentUser, onNavigate }) {
           setRoutingConfig(rData);
         }
 
-        // 3. Fetch all Pipelines
+        // 3. Fetch all Pipelines (exclude discovery/cold pipelines from default selection)
         const { data: allPipelines } = await supabase
           .from('pipelines')
-          .select('id, name, is_default, stages')
+          .select('id, name, is_default, pipeline_type, stages, pipeline_fields, lead_distribution')
           .eq('company_id', companyId)
           .order('is_default', { ascending: false });
 
         if (allPipelines && allPipelines.length > 0 && isMounted) {
-          setPipelinesList(allPipelines);
-          const defaultPipe = allPipelines.find(p => p.is_default) || allPipelines[0];
-          setSelectedPipelineId(defaultPipe.id);
-          const stages = Array.isArray(defaultPipe.stages) ? defaultPipe.stages : [];
-          setPipelineStages(stages);
-          const entry = stages.find(s => s.is_entry === true);
-          const fbNew = stages.find(s => s.id === 'new');
-          setEntryStageId(entry?.id || fbNew?.id || stages[0]?.id || 'new');
+          const salesPipelines = allPipelines.filter((p) => p.pipeline_type !== 'cold');
+          const usablePipelines = salesPipelines.length > 0 ? salesPipelines : [];
+          setPipelinesList(usablePipelines);
+          const defaultPipe = usablePipelines.find((p) => p.is_default && p.pipeline_type !== 'cold');
+          if (defaultPipe) {
+            setSelectedPipelineId(defaultPipe.id);
+            const stages = Array.isArray(defaultPipe.stages) ? defaultPipe.stages : [];
+            const entry = stages.find((s) => s.is_entry === true);
+            const fbNew = stages.find((s) => s.id === 'new');
+            setEntryStageId(entry?.id || fbNew?.id || stages[0]?.id || 'new');
+          } else {
+            setSelectedPipelineId('');
+          }
         }
       } catch (err) {
         console.warn('Error loading metadata for CSV import:', err);
@@ -147,20 +166,135 @@ export default function CsvImportView({ currentUser, onNavigate }) {
     return () => { isMounted = false; };
   }, [currentUser]);
 
+  const selectedPipeline = useMemo(
+    () => pipelinesList.find((p) => p.id === selectedPipelineId) || null,
+    [pipelinesList, selectedPipelineId]
+  );
+
+  // Dynamic mappable fields from the selected pipeline's configured fields + Notes
+  const mappableFields = useMemo(() => {
+    const pipeFields = getPipelineFields(selectedPipeline, 'sales').map((f) => {
+      const targetKey = f.mapped_question || f.key;
+      return {
+        key: f.key,
+        storageKey: targetKey,
+        label: f.label || f.key,
+        required: targetKey === 'name' || f.key === 'name',
+        isCore: ['name', 'phone', 'email', 'city', 'notes'].includes(targetKey)
+      };
+    });
+
+    const hasNotes = pipeFields.some(
+      (f) => f.key === 'notes' || f.storageKey === 'notes'
+    );
+    if (!hasNotes) {
+      pipeFields.push({
+        key: 'notes',
+        storageKey: 'notes',
+        label: 'Notes / Remarks',
+        required: false,
+        isCore: true
+      });
+    }
+
+    return pipeFields;
+  }, [selectedPipeline]);
+
+  // Auto-match CSV headers against a set of mappable pipeline fields
+  const buildAutoMapping = (headers, fields) => {
+    const autoMap = {};
+    fields.forEach((f) => {
+      autoMap[f.key] = '';
+    });
+
+    const emailCandidates = [];
+
+    headers.forEach((h) => {
+      const cleanH = h.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+      for (const f of fields) {
+        if (autoMap[f.key]) continue;
+        const k = f.storageKey || f.key;
+
+        if (k === 'name' && /^(name|fullname|contactname|customer|leadname|contact|firstlastname)$/i.test(cleanH)) {
+          autoMap[f.key] = h;
+          break;
+        }
+        if (k === 'phone' && /^(phone|mobile|cell|contactno|phonenumber|mobileno|mobilenumber|phoneno|telephone|workphone|workphonenumber|whatsapp|whatsappnumber|contactnumber)$/i.test(cleanH)) {
+          autoMap[f.key] = h;
+          break;
+        }
+        if (k === 'email' && /^(email|mail|emailaddress|e-mail|workemail|workemailaddress|businessemail|businessemailaddress|officialemail|personalemail|contactemail|primaryemail|corporateemail|companyemail)$/i.test(cleanH)) {
+          emailCandidates.push({ fieldKey: f.key, header: h, cleanH });
+          break;
+        }
+        if (k === 'city' && /^(city|location|town|state|address)$/i.test(cleanH)) {
+          autoMap[f.key] = h;
+          break;
+        }
+        if (k === 'notes' && /^(notes|note|comments|comment|remarks|remark|description|whichfranchisepackageareyouinterestedin|packagerequirement)$/i.test(cleanH)) {
+          autoMap[f.key] = h;
+          break;
+        }
+
+        // Custom pipeline field matching by key, mapped_question, or label
+        if (!f.isCore) {
+          const cleanKey = (f.key || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const cleanStorage = (f.storageKey || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const cleanLabel = (f.label || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (cleanH && (cleanH === cleanKey || cleanH === cleanStorage || cleanH === cleanLabel)) {
+            autoMap[f.key] = h;
+            break;
+          }
+        }
+      }
+    });
+
+    if (emailCandidates.length > 0) {
+      const primaryEmail = emailCandidates.find((c) => /^(email|mail|emailaddress|primaryemail)$/.test(c.cleanH));
+      const chosen = primaryEmail || emailCandidates[0];
+      autoMap[chosen.fieldKey] = chosen.header;
+    }
+
+    return autoMap;
+  };
+
   const handlePipelineChange = (newPipelineId) => {
     setSelectedPipelineId(newPipelineId);
-    const chosen = pipelinesList.find(p => p.id === newPipelineId);
+    const chosen = pipelinesList.find((p) => p.id === newPipelineId);
     if (chosen && Array.isArray(chosen.stages)) {
-      setPipelineStages(chosen.stages);
-      const entry = chosen.stages.find(s => s.is_entry === true);
-      const fbNew = chosen.stages.find(s => s.id === 'new');
+      const entry = chosen.stages.find((s) => s.is_entry === true);
+      const fbNew = chosen.stages.find((s) => s.id === 'new');
       setEntryStageId(entry?.id || fbNew?.id || chosen.stages[0]?.id || 'new');
+    }
+    if (csvHeaders.length > 0) {
+      const nextFields = getPipelineFields(chosen, 'sales').map((f) => {
+        const targetKey = f.mapped_question || f.key;
+        return {
+          key: f.key,
+          storageKey: targetKey,
+          label: f.label || f.key,
+          required: targetKey === 'name' || f.key === 'name',
+          isCore: ['name', 'phone', 'email', 'city', 'notes'].includes(targetKey)
+        };
+      });
+      if (!nextFields.some((f) => f.key === 'notes' || f.storageKey === 'notes')) {
+        nextFields.push({ key: 'notes', storageKey: 'notes', label: 'Notes / Remarks', required: false, isCore: true });
+      }
+      setMapping((prev) => ({
+        ...buildAutoMapping(csvHeaders, nextFields),
+        ...Object.fromEntries(
+          nextFields
+            .filter((f) => prev[f.key] && csvHeaders.includes(prev[f.key]))
+            .map((f) => [f.key, prev[f.key]])
+        )
+      }));
     }
   };
 
   // Auto-detect CSV/TSV Delimiter (\t, ,, ;, |)
   const detectDelimiter = (text) => {
-    const sampleLines = text.split(/\r\n|\r|\n/).filter(l => l.trim().length > 0).slice(0, 5);
+    const sampleLines = text.split(/\r\n|\r|\n/).filter((l) => l.trim().length > 0).slice(0, 5);
     if (sampleLines.length === 0) return ',';
 
     const candidates = [',', '\t', ';', '|'];
@@ -202,7 +336,6 @@ export default function CsvImportView({ currentUser, onNavigate }) {
 
   // Robust CSV/TSV Line Parser handling quotes, multi-delimiters, CRLF, BOM
   const parseCSV = (text) => {
-    // Strip BOM if present (UTF-8 or UTF-16)
     const clean = text.replace(/^[\uFEFF\uFFFE]/, '');
     const delimiter = detectDelimiter(clean);
 
@@ -218,7 +351,7 @@ export default function CsvImportView({ currentUser, onNavigate }) {
       if (char === '"') {
         if (inQuotes && nextChar === '"') {
           currentField += '"';
-          i++; // skip escaped quote
+          i++;
         } else {
           inQuotes = !inQuotes;
         }
@@ -230,7 +363,7 @@ export default function CsvImportView({ currentUser, onNavigate }) {
           i++;
         }
         currentLine.push(currentField.trim());
-        if (currentLine.some(f => f.length > 0)) {
+        if (currentLine.some((f) => f.length > 0)) {
           lines.push(currentLine);
         }
         currentLine = [];
@@ -242,27 +375,45 @@ export default function CsvImportView({ currentUser, onNavigate }) {
 
     if (currentField.length > 0 || currentLine.length > 0) {
       currentLine.push(currentField.trim());
-      if (currentLine.some(f => f.length > 0)) {
+      if (currentLine.some((f) => f.length > 0)) {
         lines.push(currentLine);
       }
     }
 
-    return lines;
+    return { lines, delimiter };
   };
 
-  // Download Sample Template CSV
-  const handleDownloadSample = () => {
-    const csvContent =
-      'Name,Phone,Email,City,Notes,Stage\n' +
-      'Rajesh Kumar,+91 98765 43210,rajesh.kumar@example.com,Mumbai,Interested in Enterprise plan,new\n' +
-      'Pooja Sharma,+91 98123 45678,pooja.sharma@example.com,Bengaluru,Requested product demo,new\n' +
-      'Amit Patel,+91 99011 22334,amit.patel@example.com,Ahmedabad,Lead from trade show,contacted';
+  // Export skipped (duplicate / invalid) rows for cleanup
+  const handleDownloadSkipped = () => {
+    if (!importResult) return;
+    const skipped = [
+      ...(importResult.duplicatesList || []),
+      ...(importResult.invalidList || [])
+    ];
+    if (skipped.length === 0) return;
 
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const escapeCsv = (val) => {
+      const str = String(val ?? '');
+      if (/[",\n\r]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const header = 'Row,Status,Name,Phone,Email,City,Stage,Reason';
+    const body = skipped
+      .map((r) =>
+        [r.rowNum, r.status, r.name, r.phone, r.email, r.city, r.stage, r.reason]
+          .map(escapeCsv)
+          .join(',')
+      )
+      .join('\n');
+
+    const blob = new Blob([`${header}\n${body}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'simplecrm_leads_sample.csv');
+    link.setAttribute('download', 'skipped_leads_report.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -272,9 +423,16 @@ export default function CsvImportView({ currentUser, onNavigate }) {
   // Process File Selection
   const handleFileChange = (selectedFile) => {
     if (!selectedFile) return;
+    setErrorBanner('');
+
     const lowerName = selectedFile.name.toLowerCase();
     if (!lowerName.endsWith('.csv') && !lowerName.endsWith('.tsv') && !lowerName.endsWith('.txt')) {
-      alert('Please upload a valid .csv or .tsv file.');
+      setErrorBanner('Please upload a valid .csv, .tsv, or .txt file.');
+      return;
+    }
+
+    if (selectedFile.size > MAX_FILE_SIZE_BYTES) {
+      setErrorBanner('File exceeds the 10MB size limit. Please split it into smaller batches.');
       return;
     }
 
@@ -282,10 +440,10 @@ export default function CsvImportView({ currentUser, onNavigate }) {
     const reader = new FileReader();
     reader.onload = (e) => {
       const content = e.target.result;
-      const parsedLines = parseCSV(content);
+      const { lines: parsedLines, delimiter } = parseCSV(content);
 
       if (parsedLines.length < 2) {
-        alert('CSV file appears to be empty or has no header row.');
+        setErrorBanner('The uploaded file appears to be empty or has no data rows.');
         setFile(null);
         return;
       }
@@ -293,103 +451,122 @@ export default function CsvImportView({ currentUser, onNavigate }) {
       const headers = parsedLines[0];
       const rows = parsedLines.slice(1);
 
+      setDetectedDelimiter(delimiter);
       setCsvHeaders(headers);
       setCsvRows(rows);
-
-      // Auto-detect mappings
-      const autoMap = {
-        name: '',
-        phone: '',
-        email: '',
-        city: '',
-        notes: '',
-        stage: ''
-      };
-
-      headers.forEach(h => {
-        const cleanH = h.toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (!autoMap.name && /^(name|fullname|contactname|customer|leadname|contact|firstlastname)$/i.test(cleanH)) {
-          autoMap.name = h;
-        } else if (!autoMap.phone && /^(phone|mobile|cell|contactno|phonenumber|mobileno|phoneno|telephone)$/i.test(cleanH)) {
-          autoMap.phone = h;
-        } else if (!autoMap.email && /^(email|mail|emailaddress|e-mail)$/i.test(cleanH)) {
-          autoMap.email = h;
-        } else if (!autoMap.city && /^(city|location|town|state|address)$/i.test(cleanH)) {
-          autoMap.city = h;
-        } else if (!autoMap.notes && /^(notes|note|comments|comment|remarks|remark|description|whichfranchisepackageareyouinterestedin|packagerequirement)$/i.test(cleanH)) {
-          autoMap.notes = h;
-        } else if (!autoMap.stage && /^(stage|status)$/i.test(cleanH)) {
-          autoMap.stage = h;
-        }
-      });
-
-      setMapping(autoMap);
+      setMapping(buildAutoMapping(headers, mappableFields));
       setStep('map');
     };
     reader.readAsText(selectedFile);
   };
 
+  const requiredNameFieldKey = useMemo(
+    () => mappableFields.find((f) => f.required)?.key || 'name',
+    [mappableFields]
+  );
+
   // Analyze Rows against Database for Duplicates & Validation
   const handleAnalyzeAndPreview = async () => {
-    if (!mapping.name) {
-      alert('Please map at least the "Lead Name" column.');
+    setErrorBanner('');
+    if (!mapping[requiredNameFieldKey]) {
+      setErrorBanner('Please map at least the "Lead Name" column before continuing.');
       return;
     }
 
     setIsAnalyzing(true);
+    setStatusFilter('all');
+    setPreviewSearch('');
+    setShowAllPreview(false);
     setStep('preview');
 
     try {
       const companyId = getActiveCompanyId() || currentUser?.company_id;
       if (!companyId) throw new Error('No active workspace selected.');
-      // Fetch all existing leads (phones & emails) for strict deduplication
+
+      // Fetch existing leads (with fields needed for dedup & enrichment)
       const { data: existingLeads, error: dbErr } = await supabase
         .from('leads')
-        .select('name, phone, email')
+        .select('id, name, phone, email, city, notes, custom_fields')
         .eq('company_id', companyId);
 
       if (dbErr) throw dbErr;
 
-      const existingPhoneSet = new Set();
-      const existingEmailSet = new Set();
+      const existingByPhone = new Map();
+      const existingByEmail = new Map();
 
-      (existingLeads || []).forEach(lead => {
+      (existingLeads || []).forEach((lead) => {
         const pNorm = normalizePhone(lead.phone);
-        if (pNorm) existingPhoneSet.add(pNorm);
+        if (pNorm && !existingByPhone.has(pNorm)) existingByPhone.set(pNorm, lead);
         const eNorm = normalizeEmail(lead.email);
-        if (eNorm) existingEmailSet.add(eNorm);
+        if (eNorm && !existingByEmail.has(eNorm)) existingByEmail.set(eNorm, lead);
       });
 
-      // Track in-file duplicates
       const seenPhonesInBatch = new Set();
       const seenEmailsInBatch = new Set();
 
-      const nameIdx = csvHeaders.indexOf(mapping.name);
-      const phoneIdx = mapping.phone ? csvHeaders.indexOf(mapping.phone) : -1;
-      const emailIdx = mapping.email ? csvHeaders.indexOf(mapping.email) : -1;
-      const cityIdx = mapping.city ? csvHeaders.indexOf(mapping.city) : -1;
-      const notesIdx = mapping.notes ? csvHeaders.indexOf(mapping.notes) : -1;
-      const stageIdx = mapping.stage ? csvHeaders.indexOf(mapping.stage) : -1;
+      const getMappedIndex = (storageKey) => {
+        const field = mappableFields.find((f) => f.storageKey === storageKey || f.key === storageKey);
+        const col = field ? mapping[field.key] : mapping[storageKey];
+        return col ? csvHeaders.indexOf(col) : -1;
+      };
+
+      const nameIdx = getMappedIndex('name');
+      const phoneIdx = getMappedIndex('phone');
+      const emailIdx = getMappedIndex('email');
+      const cityIdx = getMappedIndex('city');
+      const notesIdx = getMappedIndex('notes');
+
+      const customFieldMappings = mappableFields
+        .filter((f) => !f.isCore && mapping[f.key])
+        .map((f) => ({
+          storageKey: f.storageKey || f.key,
+          label: f.label || f.key,
+          idx: csvHeaders.indexOf(mapping[f.key])
+        }))
+        .filter((item) => item.idx >= 0);
+
+      // Secondary email columns (e.g., work_email_address alongside email) for fallback & dedup
+      const secondaryEmailIndices = csvHeaders
+        .map((h, i) => ({
+          idx: i,
+          cleanH: h.toLowerCase().replace(/[^a-z0-9]/g, '')
+        }))
+        .filter(
+          ({ idx, cleanH }) =>
+            idx !== emailIdx &&
+            /^(email|mail|emailaddress|workemail|workemailaddress|businessemail|businessemailaddress|officialemail|personalemail|contactemail|primaryemail|corporateemail|companyemail)$/.test(cleanH)
+        )
+        .map((item) => item.idx);
 
       let validCount = 0;
+      let enrichCount = 0;
       let duplicateCount = 0;
       let invalidCount = 0;
 
       const analyzed = csvRows.map((row, idx) => {
         const name = (nameIdx >= 0 ? row[nameIdx] : '')?.trim();
-        const phone = (phoneIdx >= 0 ? row[phoneIdx] : '')?.trim();
-        const email = (emailIdx >= 0 ? row[emailIdx] : '')?.trim();
+        const rawPhone = (phoneIdx >= 0 ? row[phoneIdx] : '')?.trim();
+        const phone = cleanPhoneValue(rawPhone);
+        const primaryEmail = (emailIdx >= 0 ? row[emailIdx] : '')?.trim();
+        const extraEmails = secondaryEmailIndices
+          .map((sIdx) => (row[sIdx] || '').trim())
+          .filter(Boolean);
+        const email = primaryEmail || extraEmails[0] || '';
+        const altEmails = extraEmails.filter(
+          (e) => normalizeEmail(e) && normalizeEmail(e) !== normalizeEmail(email)
+        );
         const city = (cityIdx >= 0 ? row[cityIdx] : '')?.trim();
-        const notes = (notesIdx >= 0 ? row[notesIdx] : '')?.trim();
-        let stage = (stageIdx >= 0 ? row[stageIdx] : '')?.trim();
+        let notes = (notesIdx >= 0 ? row[notesIdx] : '')?.trim();
+        if (altEmails.length > 0) {
+          const altNote = `Alt Email: ${altEmails.join(', ')}`;
+          notes = notes ? `${notes} | ${altNote}` : altNote;
+        }
+        const stage = entryStageId;
 
-        if (!stage) stage = entryStageId;
-
-        // Validation: Must have at least a Name
         if (!name) {
           invalidCount++;
           return {
-            rowNum: idx + 2,
+            rowNum: idx + 1,
             name: '(Empty Name)',
             phone,
             email,
@@ -401,31 +578,23 @@ export default function CsvImportView({ currentUser, onNavigate }) {
           };
         }
 
+        const customFields = {};
+        customFieldMappings.forEach(({ storageKey, idx: cIdx }) => {
+          const val = (row[cIdx] || '').trim();
+          if (val) customFields[storageKey] = val;
+        });
+
         const normP = normalizePhone(phone);
-        const normE = normalizeEmail(email);
+        const allEmailsNorm = [email, ...altEmails]
+          .map((e) => ({ raw: e, norm: normalizeEmail(e) }))
+          .filter((e) => Boolean(e.norm));
 
-        // Deduplication checks:
-        let isDup = false;
-        let dupReason = '';
-
-        if (normP && existingPhoneSet.has(normP)) {
-          isDup = true;
-          dupReason = `Phone exists in CRM (${phone})`;
-        } else if (normE && existingEmailSet.has(normE)) {
-          isDup = true;
-          dupReason = `Email exists in CRM (${email})`;
-        } else if (normP && seenPhonesInBatch.has(normP)) {
-          isDup = true;
-          dupReason = `Duplicate phone within CSV file (${phone})`;
-        } else if (normE && seenEmailsInBatch.has(normE)) {
-          isDup = true;
-          dupReason = `Duplicate email within CSV file (${email})`;
-        }
-
-        if (isDup) {
+        // 1. Check in-file duplicates first (always skip)
+        const batchEmailMatch = allEmailsNorm.find((e) => seenEmailsInBatch.has(e.norm));
+        if (normP && seenPhonesInBatch.has(normP)) {
           duplicateCount++;
           return {
-            rowNum: idx + 2,
+            rowNum: idx + 1,
             name,
             phone,
             email,
@@ -433,22 +602,137 @@ export default function CsvImportView({ currentUser, onNavigate }) {
             notes,
             stage,
             status: 'duplicate',
-            reason: dupReason
+            reason: `Duplicate phone within CSV (${phone})`
+          };
+        }
+        if (batchEmailMatch) {
+          duplicateCount++;
+          return {
+            rowNum: idx + 1,
+            name,
+            phone,
+            email,
+            city,
+            notes,
+            stage,
+            status: 'duplicate',
+            reason: `Duplicate email within CSV (${batchEmailMatch.raw})`
           };
         }
 
-        // Add to batch sets
+        // 2. Check existing CRM leads by phone or email
+        let matchedLead = normP ? existingByPhone.get(normP) : null;
+        let matchSource = matchedLead ? `Phone exists in CRM (${phone})` : '';
+
+        if (!matchedLead) {
+          const emailHit = allEmailsNorm.find((e) => existingByEmail.has(e.norm));
+          if (emailHit) {
+            matchedLead = existingByEmail.get(emailHit.norm);
+            matchSource = `Email exists in CRM (${emailHit.raw})`;
+          }
+        }
+
+        if (matchedLead) {
+          if (normP) seenPhonesInBatch.add(normP);
+          allEmailsNorm.forEach((e) => seenEmailsInBatch.add(e.norm));
+
+          if (enrichDuplicates) {
+            const enrichPatch = {};
+            const addedLabels = [];
+
+            if (!matchedLead.phone && phone) {
+              enrichPatch.phone = phone;
+              addedLabels.push('Phone');
+            }
+            if (!matchedLead.email && email) {
+              enrichPatch.email = email;
+              addedLabels.push('Email');
+            }
+            if (!matchedLead.city && city) {
+              enrichPatch.city = city;
+              addedLabels.push('City');
+            }
+            if (!matchedLead.notes && notes) {
+              enrichPatch.notes = notes;
+              addedLabels.push('Notes');
+            }
+
+            const existingCustom =
+              matchedLead.custom_fields && typeof matchedLead.custom_fields === 'object'
+                ? matchedLead.custom_fields
+                : {};
+            const nextCustom = { ...existingCustom };
+            let customUpdated = false;
+            customFieldMappings.forEach(({ storageKey, label }) => {
+              const incomingVal = customFields[storageKey];
+              if (incomingVal && !existingCustom[storageKey]) {
+                nextCustom[storageKey] = incomingVal;
+                addedLabels.push(label);
+                customUpdated = true;
+              }
+            });
+            if (customUpdated) {
+              enrichPatch.custom_fields = nextCustom;
+            }
+
+            if (addedLabels.length > 0) {
+              enrichCount++;
+              return {
+                rowNum: idx + 1,
+                name,
+                phone,
+                email,
+                city,
+                notes,
+                customFields,
+                stage,
+                existingLeadId: matchedLead.id,
+                enrichPatch,
+                status: 'enrich',
+                reason: `Will add: ${addedLabels.join(', ')}`
+              };
+            }
+
+            duplicateCount++;
+            return {
+              rowNum: idx + 1,
+              name,
+              phone,
+              email,
+              city,
+              notes,
+              stage,
+              status: 'duplicate',
+              reason: 'Already up to date in CRM'
+            };
+          }
+
+          duplicateCount++;
+          return {
+            rowNum: idx + 1,
+            name,
+            phone,
+            email,
+            city,
+            notes,
+            stage,
+            status: 'duplicate',
+            reason: matchSource
+          };
+        }
+
         if (normP) seenPhonesInBatch.add(normP);
-        if (normE) seenEmailsInBatch.add(normE);
+        allEmailsNorm.forEach((e) => seenEmailsInBatch.add(e.norm));
 
         validCount++;
         return {
-          rowNum: idx + 2,
+          rowNum: idx + 1,
           name,
           phone,
           email,
           city,
           notes,
+          customFields,
           stage,
           status: 'ready',
           reason: 'Ready to import'
@@ -459,32 +743,37 @@ export default function CsvImportView({ currentUser, onNavigate }) {
       setStats({
         total: csvRows.length,
         valid: validCount,
+        enrich: enrichCount,
         duplicates: duplicateCount,
         invalid: invalidCount
       });
     } catch (err) {
       console.error('Error analyzing CSV rows:', err);
-      alert(`Error analyzing duplicates: ${err.message}`);
+      setErrorBanner(`Error analyzing duplicates: ${err.message}`);
       setStep('map');
     } finally {
       setIsAnalyzing(false);
     }
   };
 
-  // Perform Batch Lead Insertion
+  // Perform Batch Lead Insertion & Duplicate Enrichment
   const handleExecuteImport = async () => {
-    const readyToImport = analyzedRows.filter(r => r.status === 'ready');
-    if (readyToImport.length === 0) {
-      alert('No valid leads available to import.');
+    setErrorBanner('');
+    const readyToImport = analyzedRows.filter((r) => r.status === 'ready');
+    const toEnrich = analyzedRows.filter((r) => r.status === 'enrich');
+    if (readyToImport.length === 0 && toEnrich.length === 0) {
+      setErrorBanner('No new or enrichable leads available.');
       return;
     }
 
+    const totalWork = readyToImport.length + toEnrich.length;
     setIsImporting(true);
     setStep('importing');
     setProgress(0);
+    setImportedSoFar(0);
+    setTotalToImport(totalWork);
 
     try {
-      // Prepare Routing parameters
       let activeRules = [];
       let chosenPipeDist = null;
       let routingMode = routingConfig?.mode || 'round_robin';
@@ -494,12 +783,12 @@ export default function CsvImportView({ currentUser, onNavigate }) {
       if (!companyId) throw new Error('No active workspace selected.');
 
       if (applyRouting) {
-        const chosenPipe = pipelinesList.find(p => p.id === selectedPipelineId);
+        const chosenPipe = pipelinesList.find((p) => p.id === selectedPipelineId);
         if (chosenPipe?.lead_distribution && typeof chosenPipe.lead_distribution === 'object') {
           chosenPipeDist = chosenPipe.lead_distribution;
           routingMode = chosenPipeDist.mode || 'round_robin';
           rIndex = chosenPipeDist.round_robin_index || 0;
-          activeRules = (chosenPipeDist.user_rules || []).filter(r => r.enabled !== false && r.active !== false);
+          activeRules = (chosenPipeDist.user_rules || []).filter((r) => r.enabled !== false && r.active !== false);
         } else {
           const { data: latestConf } = await supabase
             .from('lead_routing_config')
@@ -512,7 +801,7 @@ export default function CsvImportView({ currentUser, onNavigate }) {
             rConfigId = latestConf.id;
             routingMode = latestConf.mode || 'round_robin';
             rIndex = latestConf.round_robin_index || 0;
-            activeRules = (latestConf.user_rules || []).filter(r => r.enabled !== false && r.active !== false);
+            activeRules = (latestConf.user_rules || []).filter((r) => r.enabled !== false && r.active !== false);
           }
         }
       }
@@ -529,7 +818,7 @@ export default function CsvImportView({ currentUser, onNavigate }) {
           return sel.name || sel.email || defaultAssignee;
         }
         if (routingMode === 'weighted') {
-          const weighted = activeRules.filter(r => Number(r.weight) > 0);
+          const weighted = activeRules.filter((r) => Number(r.weight) > 0);
           const sum = weighted.reduce((acc, r) => acc + Number(r.weight), 0);
           if (weighted.length > 0 && sum > 0) {
             const rand = Math.random() * sum;
@@ -546,15 +835,17 @@ export default function CsvImportView({ currentUser, onNavigate }) {
       const today = new Date();
       const dateStr = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
 
-      // Chunk leads in batches of 50
       const BATCH_SIZE = 50;
       let insertedCount = 0;
+      let enrichedCount = 0;
+      let processedCount = 0;
       const totalReady = readyToImport.length;
 
       for (let i = 0; i < totalReady; i += BATCH_SIZE) {
         const batch = readyToImport.slice(i, i + BATCH_SIZE);
-        const payload = batch.map(lead => {
+        const payload = batch.map((lead) => {
           const assignedTo = getAssignee();
+          const hasCustom = lead.customFields && Object.keys(lead.customFields).length > 0;
           return {
             company_id: companyId,
             name: lead.name,
@@ -562,6 +853,7 @@ export default function CsvImportView({ currentUser, onNavigate }) {
             email: lead.email || null,
             city: lead.city || null,
             notes: lead.notes || null,
+            ...(hasCustom ? { custom_fields: lead.customFields } : {}),
             stage: lead.stage || entryStageId,
             pipeline_id: selectedPipelineId || null,
             assigned_to: assignedTo,
@@ -575,10 +867,26 @@ export default function CsvImportView({ currentUser, onNavigate }) {
         if (insertErr) throw insertErr;
 
         insertedCount += payload.length;
-        setProgress(Math.round((insertedCount / totalReady) * 100));
+        processedCount += payload.length;
+        setImportedSoFar(processedCount);
+        setProgress(Math.round((processedCount / totalWork) * 100));
       }
 
-      // Update round robin index in pipeline or lead_routing_config if applicable
+      // Enrich existing CRM leads with missing fields
+      for (const row of toEnrich) {
+        const { error: updateErr } = await supabase
+          .from('leads')
+          .update(row.enrichPatch)
+          .eq('id', row.existingLeadId)
+          .eq('company_id', companyId);
+        if (updateErr) throw updateErr;
+
+        enrichedCount++;
+        processedCount++;
+        setImportedSoFar(processedCount);
+        setProgress(Math.round((processedCount / totalWork) * 100));
+      }
+
       if (applyRouting && rIndex > 0) {
         if (chosenPipeDist && selectedPipelineId) {
           try {
@@ -611,15 +919,17 @@ export default function CsvImportView({ currentUser, onNavigate }) {
       setImportResult({
         totalProcessed: stats.total,
         imported: insertedCount,
+        enriched: enrichedCount,
         skippedDuplicates: stats.duplicates,
         invalid: stats.invalid,
-        duplicatesList: analyzedRows.filter(r => r.status === 'duplicate')
+        duplicatesList: analyzedRows.filter((r) => r.status === 'duplicate'),
+        invalidList: analyzedRows.filter((r) => r.status === 'invalid')
       });
 
       setStep('result');
     } catch (err) {
       console.error('Import execution error:', err);
-      alert(`Import failed: ${err.message}`);
+      setErrorBanner(`Import failed: ${err.message}`);
       setStep('preview');
     } finally {
       setIsImporting(false);
@@ -634,39 +944,101 @@ export default function CsvImportView({ currentUser, onNavigate }) {
     setAnalyzedRows([]);
     setImportResult(null);
     setProgress(0);
+    setImportedSoFar(0);
+    setTotalToImport(0);
+    setErrorBanner('');
+    setStatusFilter('all');
+    setPreviewSearch('');
+    setShowAllPreview(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
     setStep('upload');
   };
+
+  // Helper: get first non-empty sample value for a mapped column
+  const getColumnSample = (headerName, fieldKey) => {
+    if (!headerName) return '';
+    const idx = csvHeaders.indexOf(headerName);
+    if (idx < 0) return '';
+    for (let i = 0; i < Math.min(csvRows.length, 10); i++) {
+      const val = csvRows[i]?.[idx]?.trim();
+      if (val) {
+        return fieldKey === 'phone' ? cleanPhoneValue(val) || val : val;
+      }
+    }
+    return '';
+  };
+
+  // Count how many pipeline fields are mapped
+  const mappedFieldCount = useMemo(() => {
+    return mappableFields.filter((f) => Boolean(mapping[f.key])).length;
+  }, [mappableFields, mapping]);
+
+  // Active routing summary for Step 2 clarity
+  const routingSummaryText = useMemo(() => {
+    const chosenPipe = pipelinesList.find((p) => p.id === selectedPipelineId);
+    const dist = chosenPipe?.lead_distribution && typeof chosenPipe.lead_distribution === 'object'
+      ? chosenPipe.lead_distribution
+      : routingConfig;
+
+    if (!dist) return 'Default workspace routing';
+    const mode = dist.mode || 'round_robin';
+    const activeCount = (dist.user_rules || []).filter((r) => r.enabled !== false && r.active !== false).length;
+
+    if (mode === 'unassigned') return 'Leaves leads unassigned';
+    if (mode === 'single') return `Assigns all to ${dist.default_assignee || defaultAssignee || 'default rep'}`;
+    if (mode === 'weighted') return `Weighted split across ${activeCount} active ${activeCount === 1 ? 'rep' : 'reps'}`;
+    return `Round-robin across ${activeCount} active ${activeCount === 1 ? 'rep' : 'reps'}`;
+  }, [pipelinesList, selectedPipelineId, routingConfig, defaultAssignee]);
+
+  // Filtered rows for Step 3 preview table
+  const filteredPreviewRows = useMemo(() => {
+    const q = previewSearch.trim().toLowerCase();
+    return analyzedRows.filter((row) => {
+      if (statusFilter !== 'all' && row.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        (row.name || '').toLowerCase().includes(q) ||
+        (row.phone || '').toLowerCase().includes(q) ||
+        (row.email || '').toLowerCase().includes(q) ||
+        (row.city || '').toLowerCase().includes(q) ||
+        (row.reason || '').toLowerCase().includes(q)
+      );
+    });
+  }, [analyzedRows, statusFilter, previewSearch]);
+
+  const visiblePreviewRows = showAllPreview
+    ? filteredPreviewRows
+    : filteredPreviewRows.slice(0, 25);
 
   // Memoized select options for CustomSelect components
   const columnOptions = useMemo(() => [
     { value: '', label: '-- Skip Column --' },
-    ...csvHeaders.map(h => ({ value: h, label: h }))
+    ...csvHeaders.map((h) => ({ value: h, label: h }))
   ], [csvHeaders]);
 
   const requiredNameOptions = useMemo(() => [
     { value: '', label: '-- Select Column --' },
-    ...csvHeaders.map(h => ({ value: h, label: h }))
-  ], [csvHeaders]);
-
-  const stageOptions = useMemo(() => [
-    { value: '', label: 'Default Pipeline Entry Stage' },
-    ...csvHeaders.map(h => ({ value: h, label: h }))
+    ...csvHeaders.map((h) => ({ value: h, label: h }))
   ], [csvHeaders]);
 
   const pipelineOptions = useMemo(() => [
-    ...pipelinesList.map(p => ({
+    ...pipelinesList.map((p) => ({
       value: p.id,
-      label: `${p.name} ${p.is_default ? '(Default)' : ''}`
+      label: `${p.name} ${p.is_default && p.pipeline_type !== 'cold' ? '(Default)' : ''}`
     }))
   ], [pipelinesList]);
 
   const assigneeOptions = useMemo(() => [
     { value: 'unassigned', label: 'Unassigned' },
-    ...usersList.map(u => ({
+    ...usersList.map((u) => ({
       value: u.name || u.email,
       label: `${u.name} (${u.email})`
     }))
   ], [usersList]);
+
+  const stepIndex = step === 'upload' ? 1 : step === 'map' ? 2 : step === 'preview' ? 3 : 4;
 
   if (isLoading) {
     return (
@@ -676,41 +1048,27 @@ export default function CsvImportView({ currentUser, onNavigate }) {
             <div className="csv-master-title-group">
               <h1 className="csv-master-title">Import Leads</h1>
             </div>
-            <Skeleton width="130px" height="32px" borderRadius="6px" />
           </div>
 
-          {/* Steps Indicator Skeleton */}
           <div className="csv-steps-bar" style={{ pointerEvents: 'none' }}>
-            <div className="csv-step-item active">
-              <div className="csv-step-num">1</div>
-              <Skeleton width="46px" height="13px" borderRadius="3px" />
-            </div>
-            <div className="csv-step-divider" />
-            <div className="csv-step-item">
-              <div className="csv-step-num">2</div>
-              <Skeleton width="52px" height="13px" borderRadius="3px" />
-            </div>
-            <div className="csv-step-divider" />
-            <div className="csv-step-item">
-              <div className="csv-step-num">3</div>
-              <Skeleton width="38px" height="13px" borderRadius="3px" />
-            </div>
-            <div className="csv-step-divider" />
-            <div className="csv-step-item">
-              <div className="csv-step-num">4</div>
-              <Skeleton width="42px" height="13px" borderRadius="3px" />
-            </div>
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className={`csv-step-item ${n === 1 ? 'active' : ''}`}>
+                <div className="csv-step-num">{n}</div>
+                <Skeleton width={n === 2 ? '84px' : '68px'} height="13px" borderRadius="4px" />
+              </div>
+            ))}
           </div>
 
-          {/* Dropzone Skeleton */}
-          <div className="csv-step-container">
-            <div className="csv-dropzone" style={{ pointerEvents: 'none', borderColor: '#e2e8f0' }}>
-              <div className="csv-dropzone-icon" style={{ background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Skeleton width="24px" height="24px" circle />
+          <div className="csv-panel">
+            <div className="csv-dropzone-wrap">
+              <div className="csv-dropzone" style={{ pointerEvents: 'none' }}>
+                <div className="csv-dropzone-icon">
+                  <Skeleton width="22px" height="22px" circle />
+                </div>
+                <Skeleton width="220px" height="16px" borderRadius="4px" style={{ marginTop: 8 }} />
+                <Skeleton width="280px" height="13px" borderRadius="3px" style={{ marginTop: 6 }} />
+                <Skeleton width="112px" height="36px" borderRadius="8px" style={{ marginTop: 14 }} />
               </div>
-              <Skeleton width="220px" height="17px" borderRadius="4px" style={{ marginTop: 8 }} />
-              <Skeleton width="280px" height="13px" borderRadius="3px" style={{ marginTop: 4 }} />
-              <Skeleton width="105px" height="32px" borderRadius="6px" style={{ marginTop: 12 }} />
             </div>
           </div>
         </div>
@@ -724,544 +1082,715 @@ export default function CsvImportView({ currentUser, onNavigate }) {
         {/* Master Header */}
         <div className="csv-master-header">
           <div className="csv-master-title-group">
-            <h1 className="csv-master-title">Import Leads</h1>
+            <div className="csv-master-title-row">
+              <h1 className="csv-master-title">Import Leads</h1>
+              {csvRows.length > 0 && (
+                <span className="csv-master-count">{csvRows.length} rows</span>
+              )}
+            </div>
           </div>
+        </div>
+
+        {/* Inline Error Banner */}
+        {errorBanner && (
+          <div className="csv-error-banner" role="alert">
+            <AlertCircle size={16} strokeWidth={2} className="csv-error-icon" />
+            <span className="csv-error-text">{errorBanner}</span>
+            <button
+              type="button"
+              className="csv-error-close"
+              onClick={() => setErrorBanner('')}
+              aria-label="Dismiss error"
+            >
+              <X size={14} strokeWidth={2} />
+            </button>
+          </div>
+        )}
+
+        {/* Progress Steps Header */}
+        <nav className="csv-steps-bar" aria-label="Import progress">
+          <button
+            type="button"
+            className={`csv-step-item ${stepIndex === 1 ? 'active' : stepIndex > 1 ? 'completed is-clickable' : ''}`}
+            onClick={() => {
+              if (stepIndex > 1 && !isImporting) handleReset();
+            }}
+            disabled={stepIndex === 1 || isImporting}
+          >
+            <span className="csv-step-num">
+              {stepIndex > 1 ? <Check size={12} strokeWidth={2.5} /> : '1'}
+            </span>
+            <span className="csv-step-label">Upload File</span>
+          </button>
 
           <button
             type="button"
-            className="csv-template-btn"
-            onClick={handleDownloadSample}
-            title="Download Sample CSV Template"
-          >
-            <Download size={14} strokeWidth={2} />
-            <span>Download Sample CSV</span>
-          </button>
-        </div>
-
-      {/* Progress Steps Header */}
-      <div className="csv-steps-bar">
-        <div className={`csv-step-item ${step === 'upload' ? 'active' : 'completed'}`}>
-          <div className="csv-step-num">1</div>
-          <span>Upload File</span>
-        </div>
-        <div className="csv-step-divider" />
-        <div className={`csv-step-item ${step === 'map' ? 'active' : ['preview', 'importing', 'result'].includes(step) ? 'completed' : ''}`}>
-          <div className="csv-step-num">2</div>
-          <span>Map Columns & Routing</span>
-        </div>
-        <div className="csv-step-divider" />
-        <div className={`csv-step-item ${step === 'preview' ? 'active' : ['importing', 'result'].includes(step) ? 'completed' : ''}`}>
-          <div className="csv-step-num">3</div>
-          <span>Duplicate Check & Preview</span>
-        </div>
-        <div className="csv-step-divider" />
-        <div className={`csv-step-item ${['importing', 'result'].includes(step) ? 'active' : ''}`}>
-          <div className="csv-step-num">4</div>
-          <span>Import</span>
-        </div>
-      </div>
-
-      {/* STEP 1: Upload */}
-      {step === 'upload' && (
-        <div className="csv-step-container">
-          <div
-            className={`csv-dropzone ${isDragOver ? 'drag-over' : ''}`}
-            onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
-            onDragLeave={() => setIsDragOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragOver(false);
-              if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-                handleFileChange(e.dataTransfer.files[0]);
-              }
+            className={`csv-step-item ${stepIndex === 2 ? 'active' : stepIndex > 2 ? 'completed is-clickable' : ''}`}
+            onClick={() => {
+              if (stepIndex === 3 && !isImporting) setStep('map');
             }}
-            onClick={() => fileInputRef.current?.click()}
+            disabled={stepIndex !== 3 || isImporting}
           >
-            <input
-              type="file"
-              ref={fileInputRef}
-              style={{ display: 'none' }}
-              accept=".csv"
-              onChange={(e) => {
-                if (e.target.files && e.target.files[0]) {
-                  handleFileChange(e.target.files[0]);
-                }
-              }}
-            />
-            <div className="csv-dropzone-icon">
-              <UploadCloud size={24} strokeWidth={1.8} />
-            </div>
-            <div className="csv-dropzone-title">Drag & drop your CSV file here</div>
-            <div className="csv-dropzone-desc">Supports UTF-8 encoded .csv files up to 10MB</div>
-            <button type="button" className="csv-browse-btn">
-              Browse File
-            </button>
-          </div>
-        </div>
-      )}
+            <span className="csv-step-num">
+              {stepIndex > 2 ? <Check size={12} strokeWidth={2.5} /> : '2'}
+            </span>
+            <span className="csv-step-label">Map &amp; Route</span>
+          </button>
 
-      {/* STEP 2: Map Columns & Settings */}
-      {step === 'map' && (
-        <div className="csv-step-container">
-          {/* File Selected Banner */}
-          <div className="csv-file-banner">
-            <div className="csv-file-details">
-              <FileSpreadsheet size={16} strokeWidth={2} className="csv-file-icon" />
-              <span className="csv-file-name">{file?.name}</span>
-              <span className="csv-file-meta">
-                {csvRows.length} rows found • {(file?.size ? (file.size / 1024).toFixed(1) : 0)} KB
-              </span>
-            </div>
-            <button
-              type="button"
-              className="csv-file-remove"
-              onClick={handleReset}
-              title="Change File"
-            >
-              <RotateCcw size={13} strokeWidth={2} />
-              <span>Change File</span>
-            </button>
+          <div className={`csv-step-item ${stepIndex === 3 ? 'active' : stepIndex > 3 ? 'completed' : ''}`}>
+            <span className="csv-step-num">
+              {stepIndex > 3 ? <Check size={12} strokeWidth={2.5} /> : '3'}
+            </span>
+            <span className="csv-step-label">Review &amp; Verify</span>
           </div>
 
-          {/* Column Mapping Section */}
-          <div className="csv-section-block">
-            <div className="csv-section-header">
-              <h2 className="csv-section-title">Column Mapping</h2>
-              <p className="csv-section-desc">
-                Match your CSV headers to simplecrm lead fields. Auto-matched fields are pre-selected.
-              </p>
-            </div>
-
-            <div className="csv-mapping-grid">
-              <div className="csv-mapping-item">
-                <label className="csv-mapping-label">
-                  Lead Name <span className="csv-mapping-required">*Required</span>
-                </label>
-                <CustomSelect
-                  value={mapping.name}
-                  onChange={(val) => setMapping({ ...mapping, name: val })}
-                  options={requiredNameOptions}
-                  placeholder="-- Select Column --"
-                />
-              </div>
-
-              <div className="csv-mapping-item">
-                <label className="csv-mapping-label">
-                  Phone Number <span className="csv-mapping-hint">(For dedup)</span>
-                </label>
-                <CustomSelect
-                  value={mapping.phone}
-                  onChange={(val) => setMapping({ ...mapping, phone: val })}
-                  options={columnOptions}
-                  placeholder="-- Skip Column --"
-                />
-              </div>
-
-              <div className="csv-mapping-item">
-                <label className="csv-mapping-label">
-                  Email Address <span className="csv-mapping-hint">(For dedup)</span>
-                </label>
-                <CustomSelect
-                  value={mapping.email}
-                  onChange={(val) => setMapping({ ...mapping, email: val })}
-                  options={columnOptions}
-                  placeholder="-- Skip Column --"
-                />
-              </div>
-
-              <div className="csv-mapping-item">
-                <label className="csv-mapping-label">City / Location</label>
-                <CustomSelect
-                  value={mapping.city}
-                  onChange={(val) => setMapping({ ...mapping, city: val })}
-                  options={columnOptions}
-                  placeholder="-- Skip Column --"
-                />
-              </div>
-
-              <div className="csv-mapping-item">
-                <label className="csv-mapping-label">Notes / Remarks</label>
-                <CustomSelect
-                  value={mapping.notes}
-                  onChange={(val) => setMapping({ ...mapping, notes: val })}
-                  options={columnOptions}
-                  placeholder="-- Skip Column --"
-                />
-              </div>
-
-              <div className="csv-mapping-item">
-                <label className="csv-mapping-label">
-                  Stage <span className="csv-mapping-hint">(Defaults to entry stage)</span>
-                </label>
-                <CustomSelect
-                  value={mapping.stage}
-                  onChange={(val) => setMapping({ ...mapping, stage: val })}
-                  options={stageOptions}
-                  placeholder="Default Pipeline Entry Stage"
-                />
-              </div>
-
-              {pipelinesList.length > 0 && (
-                <div className="csv-mapping-item">
-                  <label className="csv-mapping-label">Target Pipeline</label>
-                  <CustomSelect
-                    value={selectedPipelineId}
-                    onChange={(val) => handlePipelineChange(val)}
-                    options={pipelineOptions}
-                    placeholder="Select Pipeline"
-                  />
-                </div>
-              )}
-            </div>
+          <div className={`csv-step-item ${stepIndex === 4 ? (step === 'result' ? 'completed' : 'active') : ''}`}>
+            <span className="csv-step-num">
+              {step === 'result' ? <Check size={12} strokeWidth={2.5} /> : '4'}
+            </span>
+            <span className="csv-step-label">Import</span>
           </div>
+        </nav>
 
-          {/* Lead Distribution & Routing Options */}
-          <div className="csv-section-block">
-            <div className="csv-section-header">
-              <h2 className="csv-section-title">
-                <GitBranch size={16} strokeWidth={2} />
-                <span>Lead Distribution & Routing</span>
-              </h2>
-              <p className="csv-section-desc">
-                Choose whether to apply automated routing rules or assign imported leads to a specific representative.
-              </p>
-            </div>
-
-            <div className="csv-settings-box">
-              <div className="csv-toggle-row">
-                <label className="csv-toggle-label" htmlFor="routing-toggle">
-                  <span className="csv-toggle-title">Apply Automatic Lead Routing Rules</span>
-                  <span className="csv-toggle-desc">
-                    Distributes imported leads according to current pipeline routing rules (Round-Robin or Weighted Ratio).
-                  </span>
-                </label>
-                <label className="csv-switch">
+        {/* STEP 1: Upload */}
+        {step === 'upload' && (
+          <div className="csv-step-container">
+            <div className="csv-panel">
+              <div className="csv-dropzone-wrap">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Upload CSV or TSV file"
+                  className={`csv-dropzone ${isDragOver ? 'drag-over' : ''}`}
+                  onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+                  onDragLeave={() => setIsDragOver(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDragOver(false);
+                    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+                      handleFileChange(e.dataTransfer.files[0]);
+                    }
+                  }}
+                  onClick={() => fileInputRef.current?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                >
                   <input
-                    id="routing-toggle"
-                    type="checkbox"
-                    checked={applyRouting}
-                    onChange={(e) => setApplyRouting(e.target.checked)}
+                    type="file"
+                    ref={fileInputRef}
+                    style={{ display: 'none' }}
+                    accept=".csv,.tsv,.txt"
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files[0]) {
+                        handleFileChange(e.target.files[0]);
+                      }
+                    }}
                   />
-                  <span className="csv-slider" />
-                </label>
+                  <div className="csv-dropzone-icon">
+                    <UploadCloud size={22} strokeWidth={1.75} />
+                  </div>
+                  <div className="csv-dropzone-title">Drag & drop your lead file here</div>
+                  <div className="csv-dropzone-desc">
+                    Supports UTF-8 <code>.csv</code>, <code>.tsv</code>, or delimited <code>.txt</code> files up to 10MB
+                  </div>
+                  <span className="csv-browse-btn">Browse File</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 2: Map Columns & Settings */}
+        {step === 'map' && (
+          <div className="csv-step-container">
+            {/* File Selected Banner */}
+            <div className="csv-file-banner">
+              <div className="csv-file-details">
+                <div className="csv-file-icon-box">
+                  <FileSpreadsheet size={16} strokeWidth={1.8} />
+                </div>
+                <div className="csv-file-text">
+                  <span className="csv-file-name">{file?.name}</span>
+                  <span className="csv-file-meta">
+                    {csvRows.length} rows • {(file?.size ? (file.size / 1024).toFixed(1) : 0)} KB • {DELIMITER_LABELS[detectedDelimiter] || 'CSV'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="csv-file-remove"
+                onClick={handleReset}
+                title="Change File"
+              >
+                <RotateCcw size={13} strokeWidth={2} />
+                <span>Change File</span>
+              </button>
+            </div>
+
+            {/* Destination & Routing Panel (First, so pipeline fields drive mapping below) */}
+            <div className="csv-panel csv-panel-overflow">
+              <div className="csv-panel-head">
+                <div className="csv-panel-head-left">
+                  <GitBranch size={15} strokeWidth={2} />
+                  <h2 className="csv-panel-title">Destination &amp; Routing</h2>
+                </div>
+                <span className="csv-panel-hint">
+                  {applyRouting ? routingSummaryText : 'Manual assignment'}
+                </span>
               </div>
 
-              {!applyRouting && (
-                <div className="csv-assignee-row">
-                  <label className="csv-mapping-label" style={{ minWidth: '150px' }}>
-                    Assign All Leads To:
-                  </label>
-                  <div style={{ flex: 1, maxWidth: '320px' }}>
+              <div className="csv-settings-rows">
+                <div className="csv-setting-row">
+                  <div className="csv-setting-info">
+                    <span className="csv-toggle-title">
+                      Target Pipeline
+                      <span className="csv-map-required-asterisk" aria-label="required">*</span>
+                    </span>
+                    <span className="csv-toggle-desc">
+                      {pipelinesList.length > 0
+                        ? "Imported leads enter this pipeline's default entry stage."
+                        : 'No sales pipeline found. Create a sales pipeline in Pipeline Settings first.'}
+                    </span>
+                  </div>
+                  <div className="csv-setting-control">
                     <CustomSelect
-                      value={defaultAssignee}
-                      onChange={(val) => setDefaultAssignee(val)}
-                      options={assigneeOptions}
-                      placeholder="Select Assignee"
+                      className="csv-mapping-select"
+                      value={selectedPipelineId}
+                      onChange={(val) => handlePipelineChange(val)}
+                      options={pipelineOptions}
+                      placeholder="-- Select Pipeline --"
+                      disabled={pipelinesList.length === 0}
                     />
                   </div>
                 </div>
-              )}
-            </div>
-          </div>
 
-          {/* Deduplication Guarantee Notice */}
-          <div className="csv-dedup-badge">
-            <ShieldCheck size={16} strokeWidth={2} className="csv-dedup-icon" />
-            <div>
-              <strong>Duplicate Prevention Active:</strong> Every row will be checked against existing leads by normalized phone and email. Duplicates will be safely skipped.
-            </div>
-          </div>
-
-          {/* Navigation Actions */}
-          <div className="csv-actions-bar">
-            <button
-              type="button"
-              className="csv-btn-secondary"
-              onClick={handleReset}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="csv-btn-primary"
-              onClick={handleAnalyzeAndPreview}
-              disabled={!mapping.name || isAnalyzing}
-            >
-              {isAnalyzing ? (
-                <>
-                  <RefreshCw size={14} className="spin-animate" />
-                  <span>Checking Duplicates...</span>
-                </>
-              ) : (
-                <>
-                  <span>Proceed to Preview</span>
-                  <ArrowRight size={14} strokeWidth={2} />
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 3: Preview & Duplicate Audit */}
-      {step === 'preview' && (
-        <div className="csv-step-container">
-          {/* Summary Stats Row */}
-          <div className="csv-stats-row">
-            <div className="csv-stat-box">
-              <span className="csv-stat-val">
-                {isAnalyzing ? <Skeleton width="42px" height="20px" borderRadius="4px" /> : stats.total}
-              </span>
-              <span className="csv-stat-lbl">Total in CSV</span>
-            </div>
-
-            <div className="csv-stat-box success">
-              <span className="csv-stat-val">
-                {isAnalyzing ? <Skeleton width="42px" height="20px" borderRadius="4px" /> : stats.valid}
-              </span>
-              <span className="csv-stat-lbl">Ready to Import</span>
-            </div>
-
-            <div className="csv-stat-box warning">
-              <span className="csv-stat-val">
-                {isAnalyzing ? <Skeleton width="42px" height="20px" borderRadius="4px" /> : stats.duplicates}
-              </span>
-              <span className="csv-stat-lbl">Duplicates Skipped</span>
-            </div>
-
-            {(stats.invalid > 0 || isAnalyzing) && (
-              <div className="csv-stat-box danger">
-                <span className="csv-stat-val">
-                  {isAnalyzing ? <Skeleton width="42px" height="20px" borderRadius="4px" /> : stats.invalid}
-                </span>
-                <span className="csv-stat-lbl">Invalid Rows</span>
-              </div>
-            )}
-          </div>
-
-          {/* Preview Table Section */}
-          <div className="csv-section-block">
-            <div className="csv-preview-header">
-              <div>
-                <h2 className="csv-section-title">Preview & Duplicate Audit</h2>
-                <p className="csv-section-desc">
-                  Showing preview of first 15 leads from your file and their validation status.
-                </p>
-              </div>
-              <span className="csv-preview-subinfo">
-                {applyRouting ? 'Distribution: Lead Routing Active' : `Assignee: ${defaultAssignee}`}
-              </span>
-            </div>
-
-            <div className="csv-table-wrapper">
-              <table className="csv-table">
-                <thead>
-                  <tr>
-                    <th>Row</th>
-                    <th>Status</th>
-                    <th>Contact Name</th>
-                    <th>Phone</th>
-                    <th>Email</th>
-                    <th>City</th>
-                    <th>Stage</th>
-                    <th>Remarks</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {isAnalyzing ? (
-                    [1, 2, 3, 4, 5].map((i) => (
-                      <tr key={i}>
-                        <td style={{ color: '#94a3b8' }}>
-                          <Skeleton width="28px" height="13px" borderRadius="3px" />
-                        </td>
-                        <td>
-                          <Skeleton width="65px" height="20px" borderRadius="4px" />
-                        </td>
-                        <td>
-                          <Skeleton width={i % 2 === 0 ? '125px' : '155px'} height="14px" borderRadius="4px" />
-                        </td>
-                        <td>
-                          <Skeleton width="95px" height="13px" borderRadius="3px" />
-                        </td>
-                        <td>
-                          <Skeleton width="130px" height="13px" borderRadius="3px" />
-                        </td>
-                        <td>
-                          <Skeleton width="65px" height="13px" borderRadius="3px" />
-                        </td>
-                        <td>
-                          <Skeleton width="55px" height="13px" borderRadius="3px" />
-                        </td>
-                        <td>
-                          <Skeleton width="115px" height="13px" borderRadius="3px" />
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    analyzedRows.slice(0, 15).map((row) => (
-                      <tr
-                        key={row.rowNum}
-                        className={
-                          row.status === 'duplicate'
-                            ? 'row-duplicate'
-                            : row.status === 'invalid'
-                            ? 'row-invalid'
-                            : ''
-                        }
-                      >
-                        <td style={{ color: '#94a3b8' }}>#{row.rowNum}</td>
-                        <td>
-                          {row.status === 'ready' && (
-                            <span className="csv-badge ready">
-                              <Check size={11} /> Ready
-                            </span>
-                          )}
-                          {row.status === 'duplicate' && (
-                            <span className="csv-badge duplicate">
-                              <AlertTriangle size={11} /> Duplicate
-                            </span>
-                          )}
-                          {row.status === 'invalid' && (
-                            <span className="csv-badge invalid">
-                              <XCircle size={11} /> Invalid
-                            </span>
-                          )}
-                        </td>
-                        <td style={{ fontWeight: 500, color: '#0f172a' }}>{row.name}</td>
-                        <td>{row.phone || '—'}</td>
-                        <td>{row.email || '—'}</td>
-                        <td>{row.city || '—'}</td>
-                        <td>
-                          <span style={{ fontSize: '11px', textTransform: 'capitalize' }}>
-                            {row.stage}
-                          </span>
-                        </td>
-                        <td style={{ color: row.status === 'ready' ? '#166534' : '#b45309' }}>
-                          {row.reason}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {analyzedRows.length > 15 && (
-              <div style={{ textAlign: 'center', fontSize: '12px', color: '#64748b', marginTop: '10px' }}>
-                + {analyzedRows.length - 15} more rows evaluated
-              </div>
-            )}
-          </div>
-
-          {/* Action Bar */}
-          <div className="csv-actions-bar">
-            <button
-              type="button"
-              className="csv-btn-secondary"
-              onClick={() => setStep('map')}
-              disabled={isImporting}
-            >
-              Back to Mapping
-            </button>
-            <button
-              type="button"
-              className="csv-btn-primary"
-              onClick={handleExecuteImport}
-              disabled={stats.valid === 0 || isImporting}
-            >
-              <UploadCloud size={14} strokeWidth={2} />
-              <span>Import {stats.valid} Leads</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 4: Importing Execution */}
-      {step === 'importing' && (
-        <div className="csv-loading-card">
-          <RefreshCw size={28} className="spin-animate" style={{ color: '#0f172a', margin: '0 auto 14px' }} />
-          <h2 className="csv-loading-title">Importing Leads...</h2>
-          <p className="csv-loading-desc">
-            Inserting unique leads and applying routing rules. Please do not close this window.
-          </p>
-
-          <div className="csv-progress-wrapper">
-            <div className="csv-progress-bar">
-              <div className="csv-progress-fill" style={{ width: `${progress}%` }} />
-            </div>
-            <div className="csv-progress-text">{progress}% Completed</div>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 5: Results */}
-      {step === 'result' && importResult && (
-        <div className="csv-result-card">
-          <div className="csv-result-box">
-            <div className="csv-result-icon">
-              <CheckCircle2 size={32} />
-            </div>
-            <h2 className="csv-result-title">Import Successfully Completed!</h2>
-            <p className="csv-result-desc">
-              Your leads have been imported and are now visible across your pipeline board and leads table.
-            </p>
-
-            <div className="csv-stats-row" style={{ width: '100%', maxWidth: '580px', marginBottom: '20px' }}>
-              <div className="csv-stat-box success">
-                <span className="csv-stat-val">{importResult.imported}</span>
-                <span className="csv-stat-lbl">Leads Imported</span>
-              </div>
-              <div className="csv-stat-box warning">
-                <span className="csv-stat-val">{importResult.skippedDuplicates}</span>
-                <span className="csv-stat-lbl">Duplicates Skipped</span>
-              </div>
-              {importResult.invalid > 0 && (
-                <div className="csv-stat-box danger">
-                  <span className="csv-stat-val">{importResult.invalid}</span>
-                  <span className="csv-stat-lbl">Invalid Rows</span>
+                <div className="csv-setting-row">
+                  <label className="csv-setting-info csv-toggle-label" htmlFor="routing-toggle">
+                    <span className="csv-toggle-title">Apply Automatic Lead Routing Rules</span>
+                    <span className="csv-toggle-desc">
+                      Distributes imported leads according to your active pipeline routing rules ({routingSummaryText.toLowerCase()}).
+                    </span>
+                  </label>
+                  <label className="csv-switch">
+                    <input
+                      id="routing-toggle"
+                      type="checkbox"
+                      role="switch"
+                      aria-checked={applyRouting}
+                      checked={applyRouting}
+                      onChange={(e) => setApplyRouting(e.target.checked)}
+                    />
+                    <span className="csv-slider" />
+                  </label>
                 </div>
-              )}
-            </div>
 
-            {/* Duplicates Detail Dropdown */}
-            {importResult.skippedDuplicates > 0 && (
-              <details className="csv-duplicates-detail">
-                <summary className="csv-duplicates-summary">
-                  View {importResult.skippedDuplicates} Skipped Duplicate Leads
-                </summary>
-                <div className="csv-duplicates-list">
-                  {importResult.duplicatesList.map((d, i) => (
-                    <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid #f1f5f9' }}>
-                      <span style={{ fontWeight: 500, color: '#0f172a' }}>{d.name} ({d.phone || d.email})</span>
-                      <span style={{ color: '#b45309' }}>{d.reason}</span>
+                {!applyRouting && (
+                  <div className="csv-setting-row">
+                    <div className="csv-setting-info">
+                      <span className="csv-toggle-title">Assign All Leads To</span>
+                      <span className="csv-toggle-desc">
+                        All imported leads will be assigned to this team member.
+                      </span>
                     </div>
-                  ))}
-                </div>
-              </details>
-            )}
+                    <div className="csv-setting-control">
+                      <CustomSelect
+                        className="csv-mapping-select"
+                        value={defaultAssignee}
+                        onChange={(val) => setDefaultAssignee(val)}
+                        options={assigneeOptions}
+                        placeholder="Select Assignee"
+                      />
+                    </div>
+                  </div>
+                )}
 
-            <div className="csv-result-actions">
+                <div className="csv-setting-row">
+                  <label className="csv-setting-info csv-toggle-label" htmlFor="enrich-toggle">
+                    <span className="csv-toggle-title">Enrich Existing Duplicate Leads</span>
+                    <span className="csv-toggle-desc">
+                      When a lead already exists in CRM, fill in any missing fields (email, city, notes, custom fields) instead of skipping.
+                    </span>
+                  </label>
+                  <label className="csv-switch">
+                    <input
+                      id="enrich-toggle"
+                      type="checkbox"
+                      role="switch"
+                      aria-checked={enrichDuplicates}
+                      checked={enrichDuplicates}
+                      onChange={(e) => setEnrichDuplicates(e.target.checked)}
+                    />
+                    <span className="csv-slider" />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Column Mapping Table Panel (Deactivated until a Target Pipeline is selected) */}
+            <div
+              className={`csv-panel csv-panel-overflow ${!selectedPipelineId ? 'csv-panel-disabled' : ''}`}
+              aria-disabled={!selectedPipelineId}
+            >
+              <div className="csv-list-head">
+                <span className="csv-list-head-cell">CRM Field</span>
+                <span className="csv-list-head-cell">CSV Column</span>
+                <span className="csv-list-head-cell">Sample Value</span>
+              </div>
+
+              <div className="csv-map-rows">
+                {mappableFields.map((field) => {
+                  const sampleVal = selectedPipelineId && mapping[field.key]
+                    ? getColumnSample(mapping[field.key], field.storageKey || field.key)
+                    : '';
+                  const fieldOptions = field.required ? requiredNameOptions : columnOptions;
+                  const fieldPlaceholder = field.required ? '-- Select Column --' : '-- Skip Column --';
+                  return (
+                    <div key={field.key} className="csv-map-row">
+                      <div className="csv-map-col-field">
+                        <span className="csv-map-field-name">
+                          {field.label}
+                          {field.required && (
+                            <span className="csv-map-required-asterisk" aria-label="required">*</span>
+                          )}
+                        </span>
+                      </div>
+
+                      <div className="csv-map-col-select">
+                        <CustomSelect
+                          className="csv-mapping-select"
+                          value={selectedPipelineId ? (mapping[field.key] || '') : ''}
+                          onChange={(val) => setMapping({ ...mapping, [field.key]: val })}
+                          options={fieldOptions}
+                          placeholder={fieldPlaceholder}
+                          disabled={!selectedPipelineId}
+                        />
+                      </div>
+
+                      <div className="csv-map-col-sample">
+                        {sampleVal ? (
+                          <span className="csv-sample-pill" title={sampleVal}>
+                            {sampleVal}
+                          </span>
+                        ) : (
+                          <span className="csv-sample-empty">—</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="csv-map-footer">
+                <span className="csv-map-footer-count">
+                  {selectedPipelineId
+                    ? `${mappedFieldCount} of ${mappableFields.length} fields mapped`
+                    : 'Select a target pipeline above to enable column mapping'}
+                </span>
+                <span className="csv-map-footer-note">
+                  Phone &amp; email are used to detect and skip duplicate leads
+                </span>
+              </div>
+            </div>
+
+            {/* Deduplication Guarantee Notice */}
+            <div className="csv-dedup-badge">
+              <ShieldCheck size={16} strokeWidth={2} className="csv-dedup-icon" />
+              <div>
+                <span className="csv-dedup-title">
+                  {enrichDuplicates ? 'Duplicate Enrichment Active:' : 'Duplicate Prevention Active:'}
+                </span>{' '}
+                {enrichDuplicates
+                  ? 'Existing leads matched by phone or email will have any blank fields filled in without overwriting existing data.'
+                  : 'Every row is checked against existing CRM leads and within your file by normalized phone and email. Duplicates are safely skipped.'}
+              </div>
+            </div>
+
+            {/* Navigation Actions */}
+            <div className="csv-actions-bar">
               <button
                 type="button"
                 className="csv-btn-secondary"
                 onClick={handleReset}
               >
-                Import Another File
+                Cancel
               </button>
-              {onNavigate && (
+              <button
+                type="button"
+                className="csv-btn-primary"
+                onClick={handleAnalyzeAndPreview}
+                disabled={!selectedPipelineId || !mapping[requiredNameFieldKey] || isAnalyzing}
+              >
+                {isAnalyzing ? (
+                  <>
+                    <RefreshCw size={14} className="spin-animate" />
+                    <span>Checking Duplicates...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Proceed to Preview</span>
+                    <ArrowRight size={14} strokeWidth={2} />
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 3: Preview & Verify */}
+        {step === 'preview' && (
+          <div className="csv-step-container">
+            {/* Unified Filter + Search Toolbar */}
+            <div className="csv-preview-bar">
+              <div className="csv-filter-pills" role="tablist" aria-label="Filter preview rows">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === 'all'}
+                  className={`csv-filter-pill ${statusFilter === 'all' ? 'is-selected' : ''}`}
+                  onClick={() => { setStatusFilter('all'); setShowAllPreview(false); }}
+                >
+                  <span>All</span>
+                  <span className="csv-filter-count">
+                    {isAnalyzing ? '—' : stats.total}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === 'ready'}
+                  className={`csv-filter-pill is-ready ${statusFilter === 'ready' ? 'is-selected' : ''}`}
+                  onClick={() => { setStatusFilter('ready'); setShowAllPreview(false); }}
+                >
+                  <span>Ready</span>
+                  <span className="csv-filter-count">
+                    {isAnalyzing ? '—' : stats.valid}
+                  </span>
+                </button>
+
+                {(enrichDuplicates || stats.enrich > 0) && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={statusFilter === 'enrich'}
+                    className={`csv-filter-pill is-enrich ${statusFilter === 'enrich' ? 'is-selected' : ''}`}
+                    onClick={() => { setStatusFilter('enrich'); setShowAllPreview(false); }}
+                  >
+                    <span>Enrich</span>
+                    <span className="csv-filter-count">
+                      {isAnalyzing ? '—' : stats.enrich}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === 'duplicate'}
+                  className={`csv-filter-pill is-duplicate ${statusFilter === 'duplicate' ? 'is-selected' : ''}`}
+                  onClick={() => { setStatusFilter('duplicate'); setShowAllPreview(false); }}
+                >
+                  <span>{enrichDuplicates ? 'Skipped' : 'Duplicates'}</span>
+                  <span className="csv-filter-count">
+                    {isAnalyzing ? '—' : stats.duplicates}
+                  </span>
+                </button>
+
+                {(stats.invalid > 0 || isAnalyzing) && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={statusFilter === 'invalid'}
+                    className={`csv-filter-pill is-invalid ${statusFilter === 'invalid' ? 'is-selected' : ''}`}
+                    onClick={() => { setStatusFilter('invalid'); setShowAllPreview(false); }}
+                  >
+                    <span>Invalid</span>
+                    <span className="csv-filter-count">
+                      {isAnalyzing ? '—' : stats.invalid}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              <div className="csv-search-wrapper">
+                <Search size={15} strokeWidth={1.75} className="csv-search-icon" />
+                <input
+                  type="text"
+                  className="csv-search-input"
+                  placeholder="Search preview..."
+                  value={previewSearch}
+                  onChange={(e) => setPreviewSearch(e.target.value)}
+                  aria-label="Search preview rows"
+                />
+                {previewSearch && (
+                  <button
+                    type="button"
+                    className="csv-search-clear"
+                    onClick={() => setPreviewSearch('')}
+                    aria-label="Clear search"
+                  >
+                    <X size={13} strokeWidth={2} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Preview Table Panel */}
+            <div className="csv-panel">
+              <div className="csv-table-wrapper">
+                <table className="csv-table">
+                  <thead>
+                    <tr>
+                      <th>Row</th>
+                      <th>Status</th>
+                      <th>Contact Name</th>
+                      <th>Phone</th>
+                      <th>Email</th>
+                      <th>Remarks</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {isAnalyzing ? (
+                      [1, 2, 3, 4, 5].map((i) => (
+                        <tr key={i}>
+                          <td><Skeleton width="28px" height="13px" borderRadius="3px" /></td>
+                          <td><Skeleton width="68px" height="22px" borderRadius="6px" /></td>
+                          <td><Skeleton width={i % 2 === 0 ? '125px' : '155px'} height="14px" borderRadius="4px" /></td>
+                          <td><Skeleton width="95px" height="13px" borderRadius="3px" /></td>
+                          <td><Skeleton width="130px" height="13px" borderRadius="3px" /></td>
+                          <td><Skeleton width="145px" height="13px" borderRadius="3px" /></td>
+                        </tr>
+                      ))
+                    ) : visiblePreviewRows.length > 0 ? (
+                      visiblePreviewRows.map((row) => (
+                        <tr
+                          key={row.rowNum}
+                          className={
+                            row.status === 'duplicate'
+                              ? 'row-duplicate'
+                              : row.status === 'invalid'
+                              ? 'row-invalid'
+                              : ''
+                          }
+                        >
+                          <td className="csv-td-row">#{row.rowNum}</td>
+                          <td>
+                            {row.status === 'ready' && (
+                              <span className="csv-badge ready">
+                                <Check size={11} strokeWidth={2.5} /> Ready
+                              </span>
+                            )}
+                            {row.status === 'enrich' && (
+                              <span className="csv-badge enrich">
+                                <RefreshCw size={11} strokeWidth={2.2} /> Enrich
+                              </span>
+                            )}
+                            {row.status === 'duplicate' && (
+                              <span className="csv-badge duplicate">
+                                <AlertTriangle size={11} strokeWidth={2.2} /> {enrichDuplicates ? 'Skipped' : 'Duplicate'}
+                              </span>
+                            )}
+                            {row.status === 'invalid' && (
+                              <span className="csv-badge invalid">
+                                <XCircle size={11} strokeWidth={2.2} /> Invalid
+                              </span>
+                            )}
+                          </td>
+                          <td className="csv-td-name">{row.name}</td>
+                          <td className="csv-td-mono">{row.phone || '—'}</td>
+                          <td>{row.email || '—'}</td>
+                          <td
+                            className={`csv-td-reason ${
+                              row.status === 'ready'
+                                ? 'is-ready'
+                                : row.status === 'enrich'
+                                ? 'is-enrich'
+                                : row.status === 'invalid'
+                                ? 'is-invalid'
+                                : 'is-duplicate'
+                            }`}
+                          >
+                            {row.reason}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={6} className="csv-table-empty">
+                          No rows match the current filter.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {!isAnalyzing && filteredPreviewRows.length > 25 && (
+                <div className="csv-table-footer">
+                  <span className="csv-table-footer-count">
+                    Showing {visiblePreviewRows.length} of {filteredPreviewRows.length} rows
+                  </span>
+                  <button
+                    type="button"
+                    className="csv-show-all-btn"
+                    onClick={() => setShowAllPreview((prev) => !prev)}
+                  >
+                    {showAllPreview ? 'Show fewer rows' : `Show all ${filteredPreviewRows.length} rows`}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Action Bar */}
+            <div className="csv-actions-bar csv-actions-bar-split">
+              <span className="csv-preview-subinfo">
+                {applyRouting ? `Routing: ${routingSummaryText}` : `Assignee: ${defaultAssignee}`}
+              </span>
+              <div className="csv-actions-right">
+                <button
+                  type="button"
+                  className="csv-btn-secondary"
+                  onClick={() => setStep('map')}
+                  disabled={isImporting}
+                >
+                  Back to Mapping
+                </button>
                 <button
                   type="button"
                   className="csv-btn-primary"
-                  onClick={() => onNavigate('Leads')}
+                  onClick={handleExecuteImport}
+                  disabled={(stats.valid === 0 && stats.enrich === 0) || isImporting || isAnalyzing}
                 >
-                  <span>View Leads in Pipeline</span>
-                  <ArrowRight size={14} strokeWidth={2} />
+                  <UploadCloud size={14} strokeWidth={2} />
+                  <span>
+                    {stats.valid > 0 && stats.enrich > 0
+                      ? `Import ${stats.valid} & Enrich ${stats.enrich}`
+                      : stats.enrich > 0 && stats.valid === 0
+                      ? `Enrich ${stats.enrich} ${stats.enrich === 1 ? 'Lead' : 'Leads'}`
+                      : `Import ${stats.valid} ${stats.valid === 1 ? 'Lead' : 'Leads'}`}
+                  </span>
                 </button>
-              )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+
+        {/* STEP 4: Importing Execution */}
+        {step === 'importing' && (
+          <div className="csv-panel">
+            <div className="csv-loading-card">
+              <RefreshCw size={26} className="spin-animate csv-loading-spinner" />
+              <h2 className="csv-loading-title">Importing Leads...</h2>
+              <p className="csv-loading-desc">
+                Inserting unique leads and applying routing rules. Please keep this tab open.
+              </p>
+
+              <div className="csv-progress-wrapper">
+                <div className="csv-progress-bar">
+                  <div className="csv-progress-fill" style={{ width: `${progress}%` }} />
+                </div>
+                <div className="csv-progress-meta">
+                  <span>{importedSoFar} of {totalToImport} leads</span>
+                  <span>{progress}%</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 5: Results */}
+        {step === 'result' && importResult && (
+          <div className="csv-panel">
+            <div className="csv-result-box">
+              <div className="csv-result-icon">
+                <CheckCircle2 size={28} strokeWidth={1.8} />
+              </div>
+              <h2 className="csv-result-title">Import Completed</h2>
+              <p className="csv-result-desc">
+                Your leads have been imported and are now visible across your pipeline board and leads table.
+              </p>
+
+              <div className="csv-stats-row csv-result-stats">
+                <div className="csv-stat-box success is-static">
+                  <span className="csv-stat-val">{importResult.imported}</span>
+                  <span className="csv-stat-lbl">Leads Imported</span>
+                </div>
+                {importResult.enriched > 0 && (
+                  <div className="csv-stat-box enrich is-static">
+                    <span className="csv-stat-val">{importResult.enriched}</span>
+                    <span className="csv-stat-lbl">Leads Enriched</span>
+                  </div>
+                )}
+                <div className="csv-stat-box warning is-static">
+                  <span className="csv-stat-val">{importResult.skippedDuplicates}</span>
+                  <span className="csv-stat-lbl">Duplicates Skipped</span>
+                </div>
+                {importResult.invalid > 0 && (
+                  <div className="csv-stat-box danger is-static">
+                    <span className="csv-stat-val">{importResult.invalid}</span>
+                    <span className="csv-stat-lbl">Invalid Rows</span>
+                  </div>
+                )}
+              </div>
+
+              {(importResult.skippedDuplicates > 0 || importResult.invalid > 0) && (
+                <details className="csv-duplicates-detail">
+                  <summary className="csv-duplicates-summary">
+                    <span>
+                      View {importResult.skippedDuplicates + importResult.invalid} skipped rows
+                    </span>
+                    <button
+                      type="button"
+                      className="csv-download-skipped-btn"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleDownloadSkipped();
+                      }}
+                    >
+                      <Download size={12} strokeWidth={2} />
+                      <span>Download Report</span>
+                    </button>
+                  </summary>
+                  <div className="csv-duplicates-list">
+                    {[...(importResult.duplicatesList || []), ...(importResult.invalidList || [])].map((d, i) => (
+                      <div key={i} className="csv-duplicate-item">
+                        <span className="csv-duplicate-name">
+                          #{d.rowNum} • {d.name} {d.phone || d.email ? `(${d.phone || d.email})` : ''}
+                        </span>
+                        <span className="csv-duplicate-reason">{d.reason}</span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+
+              <div className="csv-result-actions">
+                <button
+                  type="button"
+                  className="csv-btn-secondary"
+                  onClick={handleReset}
+                >
+                  Import Another File
+                </button>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    className="csv-btn-primary"
+                    onClick={() => onNavigate('Leads')}
+                  >
+                    <span>View Leads in Pipeline</span>
+                    <ArrowRight size={14} strokeWidth={2} />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

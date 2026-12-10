@@ -412,7 +412,7 @@ export default function WebsiteFormsView() {
                 type="button"
                 className="btn-minimal"
                 onClick={() => setIsPixelModalOpen(true)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 12px', fontSize: '12.5px' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 12px', fontSize: '12px' }}
               >
                 <Code size={14} />
                 <span>Pixel Code</span>
@@ -424,7 +424,7 @@ export default function WebsiteFormsView() {
                   setDetectFeedback(null);
                   setIsDetectModalOpen(true);
                 }}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 14px', fontSize: '12.5px' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 14px', fontSize: '12px' }}
               >
                 <Search size={14} />
                 <span>Detect Forms</span>
@@ -453,10 +453,10 @@ export default function WebsiteFormsView() {
           >
             <FileText size={22} strokeWidth={1.6} color="#64748b" />
             <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: '14.5px', fontWeight: 600, color: '#0f172a' }}>
+              <div style={{ fontSize: '14px', fontWeight: 500, color: '#0f172a' }}>
                 Paste this 1-line pixel in your website&apos;s &lt;head&gt;
               </div>
-              <div style={{ fontSize: '12.5px', color: '#64748b', marginTop: '3px' }}>
+              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
                 Once added, click Detect Forms to import your forms automatically.
               </div>
             </div>
@@ -506,7 +506,7 @@ export default function WebsiteFormsView() {
                 setDetectFeedback(null);
                 setIsDetectModalOpen(true);
               }}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 16px', fontSize: '12.5px', marginTop: '2px' }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 16px', fontSize: '12px', marginTop: '2px' }}
             >
               <Search size={14} />
               <span>Detect Forms</span>
@@ -574,7 +574,7 @@ export default function WebsiteFormsView() {
                             height: '26px',
                             padding: '0 6px',
                             fontSize: '14px',
-                            fontWeight: 600,
+                            fontWeight: 500,
                             color: '#0f172a',
                             border: '1px solid #3b82f6',
                             borderRadius: '4px',
@@ -588,7 +588,7 @@ export default function WebsiteFormsView() {
                           title="Click to rename"
                           style={{
                             fontSize: '14px',
-                            fontWeight: 600,
+                            fontWeight: 500,
                             color: '#0f172a',
                             cursor: 'pointer',
                             overflow: 'hidden',
@@ -601,7 +601,7 @@ export default function WebsiteFormsView() {
                       )}
                       <div
                         style={{
-                          fontSize: '11.5px',
+                          fontSize: '12px',
                           color: '#64748b',
                           marginTop: '2px',
                           overflow: 'hidden',
@@ -620,7 +620,7 @@ export default function WebsiteFormsView() {
                         style={{
                           height: '26px',
                           padding: '0 9px',
-                          fontSize: '11.5px',
+                          fontSize: '12px',
                           fontWeight: 500,
                           borderRadius: '4px',
                           border: `1px solid ${isActive ? '#a7f3d0' : '#cbd5e1'}`,
@@ -696,7 +696,7 @@ export default function WebsiteFormsView() {
                               borderRadius: '4px',
                               display: 'flex',
                               alignItems: isLong ? 'flex-start' : 'center',
-                              fontSize: '11.5px',
+                              fontSize: '12px',
                               color: '#334155',
                               overflow: 'hidden',
                               whiteSpace: isLong ? 'normal' : 'nowrap',
@@ -881,7 +881,7 @@ export default function WebsiteFormsView() {
                     style={{
                       padding: '9px 12px',
                       borderRadius: '7px',
-                      fontSize: '12.5px',
+                      fontSize: '12px',
                       display: 'flex',
                       alignItems: 'center',
                       gap: '8px',
