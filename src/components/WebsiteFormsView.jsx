@@ -18,8 +18,21 @@ import { supabase } from '../lib/supabase';
 import { getActiveCompanyId } from '../lib/tenant';
 import Skeleton from './common/Skeleton';
 import '../styles/meta.css';
-import '../styles/admin.css';
-import '../styles/pipeline.css';
+import '../styles/website.css';
+
+const timestamp = () => new Date().toISOString();
+
+const formatEventTime = (iso) => {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit'
+  });
+};
 
 export default function WebsiteFormsView() {
   const [forms, setForms] = useState([]);
@@ -39,11 +52,9 @@ export default function WebsiteFormsView() {
   const [editingFormId, setEditingFormId] = useState(null);
   const [editingFormName, setEditingFormName] = useState('');
 
-  // Optional Manual / Advanced fallback inside Pixel modal
-  const [showManual, setShowManual] = useState(false);
-  const [manualName, setManualName] = useState('');
-  const [manualPipelineId, setManualPipelineId] = useState('');
-  const [isCreatingManual, setIsCreatingManual] = useState(false);
+  const [pageFeedback, setPageFeedback] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
 
@@ -87,14 +98,10 @@ export default function WebsiteFormsView() {
       setPixelId(resolvedPid);
 
       if (formsRes.data) setForms(formsRes.data);
-      if (pipesRes.data) {
-        setPipelines(pipesRes.data);
-        if (pipesRes.data.length > 0 && !manualPipelineId) {
-          setManualPipelineId(pipesRes.data[0].id);
-        }
-      }
+      if (pipesRes.data) setPipelines(pipesRes.data);
       if (pixelRes.data && pixelRes.data.length > 0) {
-        setLastPixelEvent(pixelRes.data[0]);
+        const event = pixelRes.data[0];
+        setLastPixelEvent({ ...event, display_time: formatEventTime(event.created_at) });
       }
 
       if (Array.isArray(detectedEventsRes.data)) {
@@ -126,6 +133,14 @@ export default function WebsiteFormsView() {
     if (!supabaseUrl || !pixelId) return '';
     return `<script src="${supabaseUrl}/functions/v1/website-pixel?script=1&pid=${pixelId}" async></script>`;
   }, [supabaseUrl, pixelId]);
+
+  const isPixelActive = Boolean(lastPixelEvent);
+
+  const pixelStatusSub = isPixelActive
+    ? `Last event from ${lastPixelEvent.site_domain || 'your site'}${
+        lastPixelEvent.display_time ? ` · ${lastPixelEvent.display_time}` : ''
+      }`
+    : 'Not receiving events yet. Install the snippet below on your website.';
 
   const handleCopyPixel = () => {
     if (!oneLinePixelSnippet) return;
@@ -239,7 +254,7 @@ export default function WebsiteFormsView() {
 
       const existingKeys = new Set((latestForms || forms).map((f) => f.form_id));
       const defaultPipelineId = pipelines[0]?.id || null;
-      const nowIso = new Date().toISOString();
+      const nowIso = timestamp();
       const toInsert = discovered
         .filter((d) => !existingKeys.has(d.form_key))
         .map((d) => ({
@@ -296,14 +311,21 @@ export default function WebsiteFormsView() {
   const handleUpdateFormPipeline = async (formId, newPipelineId) => {
     const companyId = getActiveCompanyId();
     if (!companyId) return;
+    const previous = forms.find((f) => f.id === formId);
     setForms((prev) =>
       prev.map((f) => (f.id === formId ? { ...f, pipeline_id: newPipelineId } : f))
     );
-    await supabase
+    const { error } = await supabase
       .from('connected_forms')
-      .update({ pipeline_id: newPipelineId, updated_at: new Date().toISOString() })
+      .update({ pipeline_id: newPipelineId, updated_at: timestamp() })
       .eq('id', formId)
       .eq('company_id', companyId);
+    if (error) {
+      if (previous) {
+        setForms((prev) => prev.map((f) => (f.id === formId ? previous : f)));
+      }
+      setPageFeedback({ type: 'error', text: 'Failed to update the form pipeline.' });
+    }
   };
 
   const handleToggleFormActive = async (form) => {
@@ -313,23 +335,45 @@ export default function WebsiteFormsView() {
     setForms((prev) =>
       prev.map((f) => (f.id === form.id ? { ...f, is_active: nextActive } : f))
     );
-    await supabase
+    const { error } = await supabase
       .from('connected_forms')
-      .update({ is_active: nextActive, updated_at: new Date().toISOString() })
+      .update({ is_active: nextActive, updated_at: timestamp() })
       .eq('id', form.id)
       .eq('company_id', companyId);
+    if (error) {
+      setForms((prev) =>
+        prev.map((f) => (f.id === form.id ? { ...f, is_active: form.is_active !== false } : f))
+      );
+      setPageFeedback({ type: 'error', text: 'Failed to update form capture status.' });
+    }
   };
 
-  const handleDeleteForm = async (form) => {
-    if (!window.confirm(`Remove "${form.form_name}"? Existing leads will remain unchanged.`)) return;
+  const handleDeleteForm = async () => {
+    if (!deleteTarget) return;
     const companyId = getActiveCompanyId();
     if (!companyId) return;
-    await supabase
-      .from('connected_forms')
-      .delete()
-      .eq('id', form.id)
-      .eq('company_id', companyId);
-    setForms((prev) => prev.filter((f) => f.id !== form.id));
+    setIsDeleting(true);
+    try {
+      const { error } = await supabase
+        .from('connected_forms')
+        .delete()
+        .eq('id', deleteTarget.id)
+        .eq('company_id', companyId);
+      if (error) throw error;
+      setForms((prev) => prev.filter((f) => f.id !== deleteTarget.id));
+      setPageFeedback({
+        type: 'success',
+        text: `"${deleteTarget.form_name}" removed. Existing leads are unchanged.`
+      });
+      setDeleteTarget(null);
+    } catch (err) {
+      setPageFeedback({
+        type: 'error',
+        text: 'Failed to remove form: ' + (err?.message || 'Unknown error')
+      });
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const handleStartRename = (form) => {
@@ -346,476 +390,454 @@ export default function WebsiteFormsView() {
     setForms((prev) =>
       prev.map((f) => (f.id === form.id ? { ...f, form_name: trimmed } : f))
     );
-    await supabase
+    const { error } = await supabase
       .from('connected_forms')
-      .update({ form_name: trimmed, updated_at: new Date().toISOString() })
+      .update({ form_name: trimmed, updated_at: timestamp() })
       .eq('id', form.id)
       .eq('company_id', companyId);
-  };
-
-  const handleCreateManualForm = async (e) => {
-    e.preventDefault();
-    const name = manualName.trim();
-    const companyId = getActiveCompanyId();
-    if (!name || !companyId || isCreatingManual) return;
-
-    setIsCreatingManual(true);
-    try {
-      const uniqueId = `wf_${Math.random().toString(36).substring(2, 9)}_${Date.now().toString(36)}`;
-      const { data, error } = await supabase
-        .from('connected_forms')
-        .insert([
-          {
-            company_id: companyId,
-            form_id: uniqueId,
-            form_name: name,
-            source: 'website',
-            pipeline_id: manualPipelineId || pipelines[0]?.id || null,
-            entry_stage_id: 'new',
-            allocation_mode: 'inherit_global',
-            is_active: true,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
-          }
-        ])
-        .select()
-        .single();
-      if (error) throw error;
-      if (data) setForms((prev) => [data, ...prev]);
-      setManualName('');
-      setIsPixelModalOpen(false);
-    } catch (err) {
-      alert('Could not create form: ' + (err.message || 'Unknown error'));
-    } finally {
-      setIsCreatingManual(false);
+    if (error) {
+      setForms((prev) =>
+        prev.map((f) => (f.id === form.id ? { ...f, form_name: form.form_name } : f))
+      );
+      setPageFeedback({ type: 'error', text: 'Failed to rename form.' });
     }
   };
 
-  return (
-    <div className="meta-container">
-      <div className="meta-inner">
-        {/* Minimal Single-Row Header */}
-        <div className="meta-master-header" style={{ flexWrap: 'wrap', gap: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <h1 className="meta-master-title">Website Forms</h1>
-            {lastPixelEvent && (
-              <span style={{ fontSize: '12px', color: '#047857', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#10b981' }} />
-                Active
-              </span>
-            )}
-          </div>
-
-          {forms.length > 0 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <button
-                type="button"
-                className="btn-minimal"
-                onClick={() => setIsPixelModalOpen(true)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 12px', fontSize: '12px' }}
-              >
-                <Code size={14} />
-                <span>Pixel Code</span>
-              </button>
-              <button
-                type="button"
-                className="btn-minimal-save"
-                onClick={() => {
-                  setDetectFeedback(null);
-                  setIsDetectModalOpen(true);
-                }}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 14px', fontSize: '12px' }}
-              >
-                <Search size={14} />
-                <span>Detect Forms</span>
-              </button>
+  if (isLoading) {
+    return (
+      <div className="website-forms-view">
+        <div className="fb-master-header">
+          <div className="fb-master-title-group">
+            <div className="fb-master-title-row">
+              <h1 className="meta-master-title">Website Forms</h1>
             </div>
-          )}
+          </div>
+          <div className="fb-header-actions">
+            <Skeleton width="108px" height="36px" borderRadius="8px" />
+            <Skeleton width="124px" height="36px" borderRadius="8px" />
+          </div>
         </div>
 
-        {/* Main Content */}
-        {isLoading ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <Skeleton width="100%" height="68px" borderRadius="6px" />
-            <Skeleton width="100%" height="68px" borderRadius="6px" />
+        <div className="fb-morph-stack">
+          <div className="fb-panel">
+            <div className="fb-panel-head">
+              <span className="fb-panel-title">Website Pixel</span>
+            </div>
+            <div className="fb-account-strip">
+              <div className="fb-account-identity">
+                <Skeleton width="36px" height="36px" borderRadius="9px" />
+                <div className="fb-account-meta">
+                  <Skeleton width="132px" height="15px" borderRadius="4px" />
+                  <Skeleton width="240px" height="12px" borderRadius="3px" style={{ marginTop: 4 }} />
+                </div>
+              </div>
+              <Skeleton width="118px" height="24px" borderRadius="6px" />
+            </div>
+            <div className="website-pixel-body">
+              <Skeleton width="100%" height="42px" borderRadius="8px" />
+            </div>
           </div>
-        ) : forms.length === 0 ? (
-          <div
-            style={{
-              padding: '32px 24px',
-              border: '1px solid #e2e8f0',
-              borderRadius: '8px',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: '12px'
+
+          <div className="fb-panel">
+            <div className="fb-panel-head">
+              <div className="fb-panel-head-left">
+                <span className="fb-panel-title">Connected Forms</span>
+                <Skeleton width="22px" height="20px" borderRadius="6px" />
+              </div>
+            </div>
+            <div className="website-forms-grid">
+              {[1, 2].map((i) => (
+                <div key={i} className="website-form-card">
+                  <div className="website-form-card-head">
+                    <div className="fb-account-identity">
+                      <Skeleton width="34px" height="34px" borderRadius="8px" />
+                      <div className="fb-account-meta">
+                        <Skeleton width={i === 1 ? '158px' : '188px'} height="14px" borderRadius="4px" />
+                        <Skeleton width="160px" height="12px" borderRadius="3px" style={{ marginTop: 4 }} />
+                      </div>
+                    </div>
+                    <Skeleton width="66px" height="22px" borderRadius="11px" />
+                  </div>
+                  <div className="website-form-preview">
+                    {[1, 2, 3].map((j) => (
+                      <Skeleton key={j} width="100%" height="32px" borderRadius="6px" />
+                    ))}
+                    <Skeleton width="100%" height="48px" borderRadius="6px" style={{ gridColumn: '1 / -1' }} />
+                  </div>
+                  <div className="website-form-card-foot">
+                    <Skeleton width="76px" height="12px" borderRadius="4px" />
+                    <Skeleton width="132px" height="30px" borderRadius="8px" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="website-forms-view">
+      {/* Master Header */}
+      <div className="fb-master-header">
+        <div className="fb-master-title-group">
+          <div className="fb-master-title-row">
+            <h1 className="meta-master-title">Website Forms</h1>
+          </div>
+        </div>
+
+        <div className="fb-header-actions">
+          <button
+            type="button"
+            className="fb-btn-secondary"
+            onClick={() => setIsPixelModalOpen(true)}
+          >
+            <Code size={13} />
+            <span>Pixel Code</span>
+          </button>
+          <button
+            type="button"
+            className="fb-btn-primary"
+            onClick={() => {
+              setDetectFeedback(null);
+              setIsDetectModalOpen(true);
             }}
           >
-            <FileText size={22} strokeWidth={1.6} color="#64748b" />
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: '14px', fontWeight: 500, color: '#0f172a' }}>
-                Paste this 1-line pixel in your website&apos;s &lt;head&gt;
+            <Search size={13} />
+            <span>Detect Forms</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Page feedback */}
+      {pageFeedback && (
+        <div
+          className={`meta-sync-banner ${pageFeedback.type === 'error' ? 'error fb-error-banner' : 'success fb-error-banner'}`}
+          role={pageFeedback.type === 'error' ? 'alert' : 'status'}
+        >
+          {pageFeedback.type === 'error' ? (
+            <AlertCircle size={16} className="fb-error-icon" />
+          ) : (
+            <Check size={16} className="fb-error-icon" />
+          )}
+          <span className="fb-error-text">{pageFeedback.text}</span>
+          <button
+            type="button"
+            className="fb-error-close"
+            onClick={() => setPageFeedback(null)}
+            aria-label="Dismiss message"
+            title="Dismiss"
+          >
+            <X size={14} strokeWidth={2} />
+          </button>
+        </div>
+      )}
+
+      <div className="fb-morph-stack">
+        {/* Panel 1: Website Pixel */}
+        <div className="fb-panel">
+          <div className="fb-panel-head">
+            <span className="fb-panel-title">Website Pixel</span>
+            <div className="fb-panel-head-actions">
+              <button
+                type="button"
+                className="fb-head-link fb-head-link-btn"
+                onClick={handleCopyPixel}
+                disabled={!oneLinePixelSnippet}
+              >
+                {pixelCopied ? <Check size={12} /> : <Copy size={12} />}
+                <span>{pixelCopied ? 'Copied' : 'Copy Script'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="fb-account-strip">
+            <div className="fb-account-identity">
+              <div className="fb-brand-tile">
+                <Globe size={18} color="#111827" />
               </div>
-              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
-                Once added, click Detect Forms to import your forms automatically.
+              <div className="fb-account-meta">
+                <span className="fb-account-name">Tracking Pixel</span>
+                <span className="fb-account-sub">{pixelStatusSub}</span>
               </div>
             </div>
 
-            <div
-              style={{
-                width: '100%',
-                maxWidth: '640px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '8px 10px',
-                borderRadius: '6px',
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                marginTop: '4px'
-              }}
-            >
-              <code
-                style={{
-                  flex: 1,
-                  color: '#0f172a',
-                  fontSize: '12px',
-                  overflowX: 'auto',
-                  whiteSpace: 'nowrap',
-                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace'
-                }}
-              >
-                {oneLinePixelSnippet || 'Loading pixel...'}
+            <span className={`fb-status-pill ${isPixelActive ? 'is-connected' : 'is-disconnected'}`}>
+              <span className="fb-status-dot" />
+              {isPixelActive ? 'Receiving Events' : 'No Events Yet'}
+            </span>
+          </div>
+
+          <div className="website-pixel-body">
+            <div className="website-pixel-snippet-row">
+              <code className="website-pixel-code">
+                {oneLinePixelSnippet || 'Loading pixel snippet…'}
               </code>
               <button
                 type="button"
-                className="btn-minimal"
+                className="fb-btn-secondary fb-btn-sm"
                 onClick={handleCopyPixel}
                 disabled={!oneLinePixelSnippet}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', height: '30px', padding: '0 10px', fontSize: '12px', flexShrink: 0 }}
               >
                 {pixelCopied ? <Check size={13} /> : <Copy size={13} />}
                 <span>{pixelCopied ? 'Copied' : 'Copy'}</span>
               </button>
             </div>
-
-            <button
-              type="button"
-              className="btn-minimal-save"
-              onClick={() => {
-                setDetectFeedback(null);
-                setIsDetectModalOpen(true);
-              }}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 16px', fontSize: '12px', marginTop: '2px' }}
-            >
-              <Search size={14} />
-              <span>Detect Forms</span>
-            </button>
+            <p className="website-pixel-note">
+              Paste this single line inside your website&apos;s <code>&lt;head&gt;</code>. Once added,
+              run Detect Forms to import your existing forms automatically.
+            </p>
           </div>
-        ) : (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))',
-              gap: '16px'
-            }}
-          >
-            {forms.map((form) => {
-              const meta = detectedFieldsMap[form.form_id];
-              const isActive = form.is_active !== false;
-              const fieldsList =
-                meta?.fields?.length > 0
-                  ? meta.fields
-                  : Array.isArray(form.tags)
-                  ? form.tags.map((name) => ({ name }))
-                  : [];
-              const isEditing = editingFormId === form.id;
-              const displaySource = String(form.form_id || '').replace(':/', ' · /');
+        </div>
 
-              return (
-                <div
-                  key={form.id}
-                  style={{
-                    background: '#ffffff',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '8px',
-                    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.06)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    overflow: 'hidden',
-                    opacity: isActive ? 1 : 0.65
+        {/* Panel 2: Connected Forms */}
+        <div className="fb-panel">
+          <div className="fb-panel-head">
+            <div className="fb-panel-head-left">
+              <span className="fb-panel-title">Connected Forms</span>
+              <span className="fb-panel-count">{forms.length}</span>
+            </div>
+            <div className="fb-panel-head-actions">
+              <button
+                type="button"
+                className="fb-btn-secondary fb-btn-sm"
+                onClick={() => {
+                  setDetectFeedback(null);
+                  setIsDetectModalOpen(true);
+                }}
+              >
+                <Search size={13} />
+                <span>Detect Forms</span>
+              </button>
+            </div>
+          </div>
+
+          {forms.length === 0 ? (
+            <div className="fb-empty-state">
+              <FileText size={22} color="#94a3b8" />
+              <p className="fb-empty-text">
+                No website forms connected yet. Install the pixel and detect forms to start capturing
+                leads from your site.
+              </p>
+              <div className="website-empty-actions">
+                <button
+                  type="button"
+                  className="fb-btn-secondary fb-btn-sm"
+                  onClick={() => setIsPixelModalOpen(true)}
+                >
+                  <Code size={13} />
+                  <span>Pixel Code</span>
+                </button>
+                <button
+                  type="button"
+                  className="fb-btn-primary fb-btn-sm"
+                  onClick={() => {
+                    setDetectFeedback(null);
+                    setIsDetectModalOpen(true);
                   }}
                 >
-                  {/* Form Card Header */}
-                  <div
-                    style={{
-                      padding: '14px 16px',
-                      borderBottom: '1px solid #e2e8f0',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '12px'
-                    }}
+                  <Search size={13} />
+                  <span>Detect Forms</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="website-forms-grid">
+              {forms.map((form) => {
+                const meta = detectedFieldsMap[form.form_id];
+                const isActive = form.is_active !== false;
+                const fieldsList =
+                  meta?.fields?.length > 0
+                    ? meta.fields
+                    : Array.isArray(form.tags)
+                    ? form.tags.map((name) => ({ name }))
+                    : [];
+                const isEditing = editingFormId === form.id;
+                const displaySource = String(form.form_id || '').replace(':/', ' · /');
+
+                return (
+                  <article
+                    key={form.id}
+                    className={`website-form-card ${isActive ? '' : 'is-paused'}`}
                   >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      {isEditing ? (
-                        <input
-                          type="text"
-                          autoFocus
-                          value={editingFormName}
-                          onChange={(e) => setEditingFormName(e.target.value)}
-                          onBlur={() => handleSaveRename(form)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleSaveRename(form);
-                            if (e.key === 'Escape') setEditingFormId(null);
-                          }}
-                          style={{
-                            width: '100%',
-                            height: '26px',
-                            padding: '0 6px',
-                            fontSize: '14px',
-                            fontWeight: 500,
-                            color: '#0f172a',
-                            border: '1px solid #3b82f6',
-                            borderRadius: '4px',
-                            outline: 'none',
-                            boxSizing: 'border-box'
-                          }}
-                        />
-                      ) : (
-                        <div
-                          onClick={() => handleStartRename(form)}
-                          title="Click to rename"
-                          style={{
-                            fontSize: '14px',
-                            fontWeight: 500,
-                            color: '#0f172a',
-                            cursor: 'pointer',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          {form.form_name}
+                    <div className="website-form-card-head">
+                      <div className="fb-account-identity">
+                        <div className={`fb-doc-tile ${isActive ? '' : 'is-muted'}`}>
+                          <FileText size={15} color={isActive ? '#475569' : '#94a3b8'} />
                         </div>
+                        <div className="fb-account-meta">
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              autoFocus
+                              className="website-form-name-input"
+                              value={editingFormName}
+                              onChange={(e) => setEditingFormName(e.target.value)}
+                              onBlur={() => handleSaveRename(form)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleSaveRename(form);
+                                if (e.key === 'Escape') setEditingFormId(null);
+                              }}
+                              aria-label="Form name"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              className="website-form-name-btn"
+                              onClick={() => handleStartRename(form)}
+                              title="Click to rename"
+                            >
+                              <span>{form.form_name}</span>
+                              <Pencil size={11} />
+                            </button>
+                          )}
+                          <span className="fb-form-id website-form-source">
+                            {displaySource}
+                            {fieldsList.length > 0
+                              ? ` · ${fieldsList.length} ${fieldsList.length === 1 ? 'field' : 'fields'}`
+                              : ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="website-form-card-tools">
+                        <label
+                          className="fb-switch"
+                          title={isActive ? 'Pause form capture' : 'Resume form capture'}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isActive}
+                            onChange={() => handleToggleFormActive(form)}
+                            aria-label={`${isActive ? 'Pause' : 'Resume'} ${form.form_name}`}
+                          />
+                          <span className="fb-slider" />
+                        </label>
+
+                        <button
+                          type="button"
+                          className="fb-btn-icon-trash"
+                          onClick={() => setDeleteTarget(form)}
+                          data-tooltip="Remove form"
+                          data-tooltip-pos="right-edge"
+                          aria-label={`Remove ${form.form_name}`}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="website-form-preview">
+                      {fieldsList.length === 0 ? (
+                        <div className="website-form-preview-empty">No field preview available</div>
+                      ) : (
+                        fieldsList.slice(0, 6).map((f, i) => {
+                          const fieldLabel = f.placeholder || f.name || `Field ${i + 1}`;
+                          const isLong =
+                            f.type === 'textarea' ||
+                            /message|feedback|note|system|comment|detail|desc/i.test(fieldLabel) ||
+                            fieldLabel.length > 22;
+                          return (
+                            <div
+                              key={i}
+                              className={`website-preview-field ${isLong ? 'is-long' : ''}`}
+                              title={fieldLabel}
+                            >
+                              {fieldLabel}
+                            </div>
+                          );
+                        })
                       )}
-                      <div
-                        style={{
-                          fontSize: '12px',
-                          color: '#64748b',
-                          marginTop: '2px',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        {displaySource}
-                      </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleFormActive(form)}
-                        style={{
-                          height: '26px',
-                          padding: '0 9px',
-                          fontSize: '12px',
-                          fontWeight: 500,
-                          borderRadius: '4px',
-                          border: `1px solid ${isActive ? '#a7f3d0' : '#cbd5e1'}`,
-                          background: isActive ? '#ecfdf5' : '#f8fafc',
-                          color: isActive ? '#047857' : '#475569',
-                          cursor: 'pointer'
-                        }}
-                      >
+                    <div className="website-form-card-foot">
+                      <span className={`website-form-state ${isActive ? 'is-on' : 'is-off'}`}>
+                        <span className="website-form-state-dot" />
                         {isActive ? 'Capturing' : 'Paused'}
-                      </button>
+                      </span>
 
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteForm(form)}
-                        title="Remove form"
-                        style={{
-                          width: '26px',
-                          height: '26px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          borderRadius: '4px',
-                          border: 'none',
-                          background: 'transparent',
-                          color: '#64748b',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Miniature Form Preview Body */}
-                  <div
-                    style={{
-                      padding: '12px 14px',
-                      background: '#f1f5f9',
-                      flex: 1,
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                      gap: '8px',
-                      alignContent: 'start'
-                    }}
-                  >
-                    {fieldsList.length === 0 ? (
-                      <div
-                        style={{
-                          gridColumn: '1 / -1',
-                          fontSize: '12px',
-                          color: '#64748b',
-                          padding: '8px 0'
-                        }}
-                      >
-                        No field preview available
-                      </div>
-                    ) : (
-                      fieldsList.slice(0, 6).map((f, i) => {
-                        const fieldLabel = f.placeholder || f.name || `Field ${i + 1}`;
-                        const isLong =
-                          f.type === 'textarea' ||
-                          /message|feedback|note|system|comment|detail|desc/i.test(fieldLabel) ||
-                          fieldLabel.length > 22;
-                        return (
-                          <div
-                            key={i}
-                            style={{
-                              gridColumn: isLong ? '1 / -1' : 'span 1',
-                              height: isLong ? '46px' : '30px',
-                              padding: isLong ? '6px 9px' : '0 9px',
-                              background: '#ffffff',
-                              border: '1px solid #cbd5e1',
-                              borderRadius: '4px',
-                              display: 'flex',
-                              alignItems: isLong ? 'flex-start' : 'center',
-                              fontSize: '12px',
-                              color: '#334155',
-                              overflow: 'hidden',
-                              whiteSpace: isLong ? 'normal' : 'nowrap',
-                              textOverflow: 'ellipsis'
-                            }}
-                            title={fieldLabel}
+                      {pipelines.length > 0 ? (
+                        <label className="website-form-pipeline">
+                          <span className="website-form-pipeline-label">Pipeline</span>
+                          <select
+                            className="website-pipeline-select"
+                            value={form.pipeline_id || ''}
+                            onChange={(e) => handleUpdateFormPipeline(form.id, e.target.value)}
+                            aria-label={`Pipeline for ${form.form_name}`}
+                            title="Pipeline for new leads"
                           >
-                            {fieldLabel}
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-
-                  {/* Form Card Footer */}
-                  <div
-                    style={{
-                      padding: '10px 14px',
-                      borderTop: '1px solid #e2e8f0',
-                      background: '#ffffff',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '10px'
-                    }}
-                  >
-                    <span style={{ fontSize: '12px', color: '#334155', fontWeight: 500 }}>
-                      Pipeline
-                    </span>
-                    <select
-                      value={form.pipeline_id || ''}
-                      onChange={(e) => handleUpdateFormPipeline(form.id, e.target.value)}
-                      style={{
-                        height: '28px',
-                        padding: '0 8px',
-                        fontSize: '12px',
-                        border: '1px solid #cbd5e1',
-                        borderRadius: '4px',
-                        background: '#ffffff',
-                        color: '#0f172a',
-                        maxWidth: '190px'
-                      }}
-                      aria-label={`Pipeline for ${form.form_name}`}
-                    >
-                      {pipelines.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+                            {pipelines.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : (
+                        <span className="website-pipeline-empty">No pipeline</span>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Modal: 1-Line Pixel Code */}
+      {/* MODAL 1: PIXEL CODE */}
       {isPixelModalOpen && createPortal(
-        <div className="admin-modal-backdrop" onClick={() => setIsPixelModalOpen(false)}>
-          <div
-            className="admin-modal-card"
-            style={{ maxWidth: '520px' }}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="admin-modal-header">
-              <div className="admin-modal-title-group">
-                <h2 className="admin-modal-title">Website Pixel</h2>
-                <span className="admin-modal-subtitle">Paste inside &lt;head&gt; on your website</span>
+        <div className="meta-modal-backdrop" onClick={() => setIsPixelModalOpen(false)}>
+          <div className="meta-modal website-pixel-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="meta-modal-header">
+              <div>
+                <div className="website-modal-title-row">
+                  <Globe size={20} color="#111827" />
+                  <h3 className="meta-modal-title">Website Pixel</h3>
+                </div>
+                <p className="meta-modal-subtitle" style={{ marginTop: '4px' }}>
+                  Paste this one-line script inside your website&apos;s &lt;head&gt;.
+                </p>
               </div>
               <button
                 type="button"
-                className="admin-modal-close-btn"
+                className="meta-modal-close-btn"
                 onClick={() => setIsPixelModalOpen(false)}
                 aria-label="Close"
               >
-                <X size={16} />
+                <X size={18} />
               </button>
             </div>
 
-            <div className="admin-modal-body" style={{ padding: '18px 24px' }}>
-              <div
-                style={{
-                  padding: '12px 14px',
-                  borderRadius: '6px',
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  overflowX: 'auto'
-                }}
-              >
-                <code
-                  style={{
-                    color: '#0f172a',
-                    fontSize: '12px',
-                    lineHeight: 1.5,
-                    whiteSpace: 'nowrap',
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace'
-                  }}
-                >
-                  {oneLinePixelSnippet}
+            <div className="meta-modal-body">
+              <div className="website-pixel-snippet-row is-modal">
+                <code className="website-pixel-code">
+                  {oneLinePixelSnippet || 'Loading pixel snippet…'}
                 </code>
               </div>
+              <p className="website-pixel-note" style={{ margin: 0 }}>
+                After adding the script, open your website once. The pixel will start reporting
+                events and detected forms to this workspace.
+              </p>
             </div>
 
-            <div className="admin-modal-footer">
-              <button type="button" className="btn-minimal" onClick={() => setIsPixelModalOpen(false)}>
+            <div className="meta-modal-footer">
+              <button
+                type="button"
+                className="meta-modal-btn-cancel"
+                onClick={() => setIsPixelModalOpen(false)}
+              >
                 Close
               </button>
               <button
                 type="button"
-                className="btn-minimal-save"
+                className="fb-btn-primary fb-btn-sm"
                 onClick={handleCopyPixel}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                disabled={!oneLinePixelSnippet}
               >
-                {pixelCopied ? <Check size={14} /> : <Copy size={14} />}
-                <span>{pixelCopied ? 'Copied' : 'Copy Pixel'}</span>
+                {pixelCopied ? <Check size={13} /> : <Copy size={13} />}
+                <span>{pixelCopied ? 'Copied' : 'Copy Script'}</span>
               </button>
             </div>
           </div>
@@ -823,108 +845,139 @@ export default function WebsiteFormsView() {
         document.body
       )}
 
-      {/* Modal: Detect Forms */}
+      {/* MODAL 2: DETECT FORMS */}
       {isDetectModalOpen && createPortal(
-        <div className="admin-modal-backdrop" onClick={() => !isDetecting && setIsDetectModalOpen(false)}>
-          <div
-            className="admin-modal-card"
-            style={{ maxWidth: '480px' }}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
-            <form onSubmit={handleDetectForms}>
-              <div className="admin-modal-header">
-                <div className="admin-modal-title-group">
-                  <h2 className="admin-modal-title">Detect Website Forms</h2>
-                  <span className="admin-modal-subtitle">Scan a page URL or sync forms found by your pixel</span>
+        <div className="meta-modal-backdrop" onClick={() => !isDetecting && setIsDetectModalOpen(false)}>
+          <div className="meta-modal website-detect-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="meta-modal-header">
+              <div>
+                <div className="website-modal-title-row">
+                  <Search size={20} color="#111827" />
+                  <h3 className="meta-modal-title">Detect Website Forms</h3>
                 </div>
-                <button
-                  type="button"
-                  className="admin-modal-close-btn"
-                  onClick={() => setIsDetectModalOpen(false)}
-                  disabled={isDetecting}
-                  aria-label="Close"
-                >
-                  <X size={16} />
-                </button>
+                <p className="meta-modal-subtitle" style={{ marginTop: '4px' }}>
+                  Scan a page URL or sync forms already reported by your pixel.
+                </p>
               </div>
+              <button
+                type="button"
+                className="meta-modal-close-btn"
+                onClick={() => !isDetecting && setIsDetectModalOpen(false)}
+                disabled={isDetecting}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
 
-              <div className="admin-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                <div style={{ position: 'relative' }}>
-                  <Globe
-                    size={15}
-                    style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}
-                  />
-                  <input
-                    type="text"
-                    autoFocus
-                    value={scanUrl}
-                    onChange={(e) => setScanUrl(e.target.value)}
-                    placeholder="https://yourwebsite.com/contact (optional)"
-                    disabled={isDetecting}
-                    style={{
-                      width: '100%',
-                      height: '38px',
-                      padding: '0 12px 0 34px',
-                      fontSize: '13px',
-                      border: '1px solid #cbd5e1',
-                      borderRadius: '7px',
-                      outline: 'none',
-                      boxSizing: 'border-box'
-                    }}
-                  />
-                </div>
-
+            <form onSubmit={handleDetectForms} className="website-detect-form">
+              <div className="meta-modal-body">
                 {detectFeedback && (
-                  <div
-                    style={{
-                      padding: '9px 12px',
-                      borderRadius: '7px',
-                      fontSize: '12px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      backgroundColor:
-                        detectFeedback.type === 'success'
-                          ? '#ecfdf5'
-                          : detectFeedback.type === 'warning'
-                          ? '#fffbeb'
-                          : '#fef2f2',
-                      color:
-                        detectFeedback.type === 'success'
-                          ? '#065f46'
-                          : detectFeedback.type === 'warning'
-                          ? '#92400e'
-                          : '#991b1b'
-                    }}
-                  >
-                    {detectFeedback.type === 'success' ? <ShieldCheck size={15} /> : <AlertCircle size={15} />}
+                  <div className={`website-detect-feedback is-${detectFeedback.type}`}>
+                    {detectFeedback.type === 'success' ? (
+                      <ShieldCheck size={16} className="website-detect-feedback-icon" />
+                    ) : (
+                      <AlertCircle size={16} className="website-detect-feedback-icon" />
+                    )}
                     <span>{detectFeedback.text}</span>
                   </div>
                 )}
+
+                <div className="meta-modal-field">
+                  <label className="meta-modal-label">Page URL (optional)</label>
+                  <div className="website-detect-input-wrap">
+                    <Globe size={15} className="website-detect-input-icon" />
+                    <input
+                      type="text"
+                      autoFocus
+                      className="meta-wa-input website-detect-input"
+                      value={scanUrl}
+                      onChange={(e) => setScanUrl(e.target.value)}
+                      placeholder="https://yourwebsite.com/contact"
+                      disabled={isDetecting}
+                    />
+                  </div>
+                  <span className="meta-wa-hint">
+                    Leave blank to only sync forms already discovered by the pixel.
+                  </span>
+                </div>
               </div>
 
-              <div className="admin-modal-footer">
+              <div className="meta-modal-footer">
                 <button
                   type="button"
-                  className="btn-minimal"
+                  className="meta-modal-btn-cancel"
                   onClick={() => setIsDetectModalOpen(false)}
                   disabled={isDetecting}
                 >
-                  Close
+                  {detectFeedback?.type === 'success' ? 'Close' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
-                  className="btn-minimal-save"
+                  className="fb-btn-primary fb-btn-sm"
                   disabled={isDetecting}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                 >
-                  {isDetecting ? <RefreshCw size={14} className="spin" /> : <Search size={14} />}
-                  <span>{isDetecting ? 'Detecting...' : 'Detect Forms'}</span>
+                  {isDetecting ? (
+                    <RefreshCw size={13} className="meta-spin" />
+                  ) : (
+                    <Search size={13} />
+                  )}
+                  <span>{isDetecting ? 'Detecting…' : 'Detect Forms'}</span>
                 </button>
               </div>
             </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* MODAL 3: DELETE CONFIRMATION */}
+      {deleteTarget && createPortal(
+        <div className="meta-modal-backdrop" onClick={() => !isDeleting && setDeleteTarget(null)}>
+          <div className="meta-modal website-confirm-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="meta-modal-header">
+              <div className="website-confirm-heading">
+                <div className="website-confirm-icon">
+                  <Trash2 size={18} />
+                </div>
+                <div>
+                  <h3 className="meta-modal-title">Remove website form?</h3>
+                  <p className="meta-modal-subtitle" style={{ marginTop: '4px' }}>
+                    &quot;{deleteTarget.form_name}&quot; will stop capturing new leads. Existing leads
+                    will remain unchanged.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="meta-modal-close-btn"
+                onClick={() => !isDeleting && setDeleteTarget(null)}
+                disabled={isDeleting}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="meta-modal-footer">
+              <button
+                type="button"
+                className="meta-modal-btn-cancel"
+                onClick={() => setDeleteTarget(null)}
+                disabled={isDeleting}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="fb-btn-danger-ghost"
+                onClick={handleDeleteForm}
+                disabled={isDeleting}
+              >
+                <Trash2 size={13} />
+                <span>{isDeleting ? 'Removing…' : 'Remove Form'}</span>
+              </button>
+            </div>
           </div>
         </div>,
         document.body

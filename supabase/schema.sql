@@ -95,6 +95,7 @@ create table if not exists public.meta_config (
   connected_page_name text,
   connected_account_name text,
   whatsapp_phone_number_id text,
+  whatsapp_display_phone_number text default '',
   whatsapp_business_account_id text,
   whatsapp_access_token text,
   whatsapp_template text default 'welcome_lead_intro',

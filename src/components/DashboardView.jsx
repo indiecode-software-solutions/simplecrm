@@ -1422,7 +1422,6 @@ export default function DashboardView({
                           onClick={() => navigateTo(item.name, item.name === 'Operations' ? (operationsSubTab || 'overview') : 'users')}
                           disabled={isConversionMode}
                           style={isConversionMode ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
-                          title={isConversionMode ? 'Activate your workspace plan to unlock' : (item.label || item.name)}
                         >
                           <Icon size={20} strokeWidth={1.75} />
                           <span>{item.label || item.name}</span>
@@ -1450,7 +1449,6 @@ export default function DashboardView({
                           onClick={() => navigateTo(tool.name)}
                           disabled={isConversionMode}
                           style={isConversionMode ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
-                          title={isConversionMode ? 'Activate your workspace plan to unlock' : tool.name}
                         >
                           <ToolIcon size={20} strokeWidth={1.75} />
                           <span>{tool.label}</span>
@@ -1468,7 +1466,6 @@ export default function DashboardView({
                   type="button"
                   className={`nav-item-btn ${activeTab === 'Admin' ? 'active' : ''}`}
                   onClick={() => navigateTo('Admin', adminSubTab || 'users')}
-                  title="Admin Settings"
                 >
                   <Settings size={20} strokeWidth={1.75} />
                   <span>Admin</span>
@@ -1980,6 +1977,7 @@ export default function DashboardView({
                       ].map((sub) => {
                         const SubIcon = sub.icon;
                         const subDisabled = isConversionMode && sub.id !== 'users';
+                        const showTooltip = !isSettingsSubnavCollapsed && !subDisabled;
                         return (
                           <li key={sub.id}>
                             <button
@@ -1988,8 +1986,8 @@ export default function DashboardView({
                               onClick={() => navigateTo('Admin', sub.id)}
                               disabled={subDisabled}
                               style={subDisabled ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
-                              title={subDisabled ? 'Activate your workspace plan to unlock' : undefined}
-                              data-tooltip={isSettingsSubnavCollapsed ? sub.label : undefined}
+                              title={showTooltip ? sub.label : undefined}
+                              data-tooltip={showTooltip ? sub.label : undefined}
                             >
                               <SubIcon size={20} strokeWidth={1.75} />
                               <span>{sub.label}</span>

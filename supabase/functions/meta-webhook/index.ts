@@ -2,6 +2,7 @@ import {
   constantTimeEqual,
   corsHeaders,
   createServiceClients,
+  getAuthenticatedCrmCaller,
   jsonResponse,
 } from "../_shared/authBridge.ts";
 import { isCompanySubscriptionActive } from "../_shared/billing.ts";
@@ -106,21 +107,7 @@ Deno.serve(async (req) => {
         return jsonResponse({ error: "Invalid JSON payload." }, 400);
       }
 
-      if (payload.object !== "page") {
-        return new Response("Not a page object", { status: 400, headers: corsHeaders });
-      }
-
-      const signatureHeader = (req.headers.get("x-hub-signature-256") ?? "").trim();
-      const platformAppSecret = (Deno.env.get("META_APP_SECRET") ?? "").trim();
-      const platformSignatureValid =
-        Boolean(signatureHeader && platformAppSecret) &&
-        (await verifyMetaSignature(rawBody, signatureHeader, platformAppSecret));
-
       const metaConfigCache = new Map<string, Record<string, any> | null>();
-      const companyRecordCache = new Map<string, Record<string, any> | null>();
-      let processedCount = 0;
-      const skippedReasons: string[] = [];
-
       const getCompanyMetaConfig = async (companyId: string) => {
         if (metaConfigCache.has(companyId)) return metaConfigCache.get(companyId) || null;
         const { data } = await adminClient
@@ -133,6 +120,77 @@ Deno.serve(async (req) => {
         metaConfigCache.set(companyId, data || null);
         return data || null;
       };
+
+      // 2a. Authenticated CRM user token exchange (short-lived OAuth -> 60-day User token -> permanent Page token)
+      if (payload.action === "exchange_long_lived_token") {
+        const caller = await getAuthenticatedCrmCaller(req, adminClient);
+        if (!caller) {
+          return jsonResponse({ error: "Unauthorized" }, 401);
+        }
+
+        const shortToken = String(payload.short_token || "").trim();
+        if (!shortToken) {
+          return jsonResponse({ error: "Missing short_token." }, 400);
+        }
+
+        const companyId = caller.crmUser?.company_id || null;
+        const tenantCfg = companyId ? await getCompanyMetaConfig(companyId) : null;
+
+        const platformAppId = String(Deno.env.get("META_APP_ID") || "977193864751819").trim();
+        const platformAppSecret = String(Deno.env.get("META_APP_SECRET") || "").trim();
+        const effectiveAppId = String(
+          payload.app_id || tenantCfg?.app_id || platformAppId
+        ).trim();
+        const effectiveAppSecret =
+          effectiveAppId === platformAppId
+            ? platformAppSecret || String(tenantCfg?.app_secret || "").trim()
+            : String(tenantCfg?.app_secret || platformAppSecret || "").trim();
+
+        if (!effectiveAppSecret) {
+          return jsonResponse({ error: "META_APP_SECRET is not configured on the server." }, 400);
+        }
+
+        const exchangeParams = new URLSearchParams({
+          grant_type: "fb_exchange_token",
+          client_id: effectiveAppId,
+          client_secret: effectiveAppSecret,
+          fb_exchange_token: shortToken,
+        });
+
+        const exRes = await fetch(
+          `https://graph.facebook.com/v20.0/oauth/access_token?${exchangeParams.toString()}`
+        );
+        const exData = await exRes.json();
+        if (exData.error || !exData.access_token) {
+          return jsonResponse(
+            {
+              error: exData.error?.message || "Meta rejected long-lived token exchange.",
+              code: exData.error?.code || null,
+            },
+            400
+          );
+        }
+
+        return jsonResponse({
+          access_token: exData.access_token,
+          token_type: exData.token_type || "bearer",
+          expires_in: exData.expires_in || null,
+        });
+      }
+
+      if (payload.object !== "page") {
+        return new Response("Not a page object", { status: 400, headers: corsHeaders });
+      }
+
+      const signatureHeader = (req.headers.get("x-hub-signature-256") ?? "").trim();
+      const platformAppSecret = (Deno.env.get("META_APP_SECRET") ?? "").trim();
+      const platformSignatureValid =
+        Boolean(signatureHeader && platformAppSecret) &&
+        (await verifyMetaSignature(rawBody, signatureHeader, platformAppSecret));
+
+      const companyRecordCache = new Map<string, Record<string, any> | null>();
+      let processedCount = 0;
+      const skippedReasons: string[] = [];
 
       const getCompanyBillingRecord = async (companyId: string) => {
         if (companyRecordCache.has(companyId)) return companyRecordCache.get(companyId) || null;

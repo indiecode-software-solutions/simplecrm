@@ -260,6 +260,7 @@ export async function sendWhatsAppMessage({
   to,
   leadName,
   templateName,
+  templateLanguage,
   overrideConfig,
   leadId,
   pipelineId,
@@ -288,10 +289,11 @@ export async function sendWhatsAppMessage({
     throw new Error(`Invalid recipient phone number: "${to}". Must include country code and valid digits.`);
   }
 
-  // Determine message body preview text
+  // Determine message body preview text and the exact template metadata
   let renderedBody = '';
+  let tmplObj = null;
   if (config.whatsapp_templates && Array.isArray(config.whatsapp_templates)) {
-    const tmplObj = config.whatsapp_templates.find(t => t.name === template);
+    tmplObj = config.whatsapp_templates.find(t => t.name === template);
     if (tmplObj?.bodyText) {
       renderedBody = tmplObj.bodyText.replace(/\{\{1\}\}/g, leadName || 'there');
     }
@@ -299,6 +301,13 @@ export async function sendWhatsAppMessage({
   if (!renderedBody) {
     renderedBody = `Hello ${leadName || 'there'}, thank you for connecting with us! We have received your inquiry and our team will get in touch shortly.`;
   }
+
+  // Meta matches templates by name AND language, so use the language that was
+  // synced with the template instead of assuming en_US.
+  const languageCode =
+    (typeof templateLanguage === 'string' && templateLanguage.trim()) ||
+    tmplObj?.language ||
+    'en_US';
 
   // Construct template payload
   const payload = {
@@ -309,22 +318,26 @@ export async function sendWhatsAppMessage({
     template: {
       name: template,
       language: {
-        code: 'en_US'
+        code: languageCode
       }
     }
   };
 
-  // If template has variables (like {{1}} for contact name)
-  if (template !== 'hello_world') {
+  // Only send body parameters when the template actually declares placeholders.
+  const bodyText = tmplObj?.bodyText || '';
+  const placeholderCount = bodyText
+    ? new Set(bodyText.match(/\{\{\s*\d+\s*\}\}/g) || []).size
+    : 0;
+  const parameterCount = bodyText ? placeholderCount : (template === 'hello_world' ? 0 : 1);
+
+  if (parameterCount > 0) {
     payload.template.components = [
       {
         type: 'body',
-        parameters: [
-          {
-            type: 'text',
-            text: leadName || 'there'
-          }
-        ]
+        parameters: Array.from({ length: parameterCount }, () => ({
+          type: 'text',
+          text: leadName || 'there'
+        }))
       }
     ];
   }

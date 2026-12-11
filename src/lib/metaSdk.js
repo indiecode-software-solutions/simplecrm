@@ -468,21 +468,43 @@ export const validateMetaToken = async (token) => {
 };
 
 /**
- * Exchange short-lived token for 60-day long-lived token
+ * Exchange short-lived token (1-2 hr OAuth token) for a 60-day long-lived user token.
+ * Fetching /me/accounts with a long-lived user token then issues a never-expiring Page access token.
+ * Uses the Supabase Edge Function securely when no client-side appSecret is stored.
  */
 export const exchangeForLongLivedUserToken = async (shortUserToken, appId = DEFAULT_APP_ID, appSecret = '') => {
-  const secret = appSecret;
-  if (!secret) return shortUserToken;
+  if (!shortUserToken) return shortUserToken;
+
+  if (appSecret) {
+    try {
+      const res = await fetch(
+        `https://graph.facebook.com/${API_VERSION}/oauth/access_token?grant_type=fb_exchange_token&client_id=${encodeURIComponent(appId)}&client_secret=${encodeURIComponent(appSecret)}&fb_exchange_token=${encodeURIComponent(shortUserToken)}`
+      );
+      const data = await res.json();
+      if (data.access_token) {
+        return data.access_token;
+      }
+    } catch (e) {
+      console.warn('Could not exchange with client appSecret, trying server exchange:', e);
+    }
+  }
+
   try {
-    const res = await fetch(
-      `https://graph.facebook.com/${API_VERSION}/oauth/access_token?grant_type=fb_exchange_token&client_id=${appId}&client_secret=${secret}&fb_exchange_token=${shortUserToken}`
-    );
-    const data = await res.json();
-    if (data.access_token) {
+    const { data, error } = await supabase.functions.invoke('meta-webhook', {
+      body: {
+        action: 'exchange_long_lived_token',
+        short_token: shortUserToken,
+        app_id: appId || DEFAULT_APP_ID
+      }
+    });
+    if (!error && data?.access_token) {
       return data.access_token;
     }
-  } catch (e) {
-    console.warn('Could not exchange for long-lived token:', e);
+    if (error || data?.error) {
+      console.warn('Server long-lived Meta token exchange notice:', error?.message || data?.error);
+    }
+  } catch (err) {
+    console.warn('Could not exchange token via Edge Function:', err);
   }
   return shortUserToken;
 };

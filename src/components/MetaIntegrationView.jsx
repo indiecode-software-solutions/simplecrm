@@ -596,6 +596,7 @@ export default function MetaIntegrationView({ currentUser }) {
   // WhatsApp Cloud API States
   const [waIsConnected, setWaIsConnected] = useState(false);
   const [waAccountName, setWaAccountName] = useState('');
+  const [waDisplayNumber, setWaDisplayNumber] = useState('');
   const [waPhoneId, setWaPhoneId] = useState('');
   const [waWabaId, setWaWabaId] = useState('');
   const [waToken, setWaToken] = useState('');
@@ -831,6 +832,34 @@ export default function MetaIntegrationView({ currentUser }) {
     }
   };
 
+  // Resolves a human-readable WhatsApp number (e.g. "+91 98765 43210")
+  // from Meta's Graph API when we only have the internal Phone Number ID.
+  const resolveWaDisplayNumber = async ({ phoneId, token }) => {
+    if (!phoneId || !token) return '';
+    try {
+      const info = await testWhatsAppCredentials({ phoneId, token });
+      const number = info?.phoneNumber || '';
+      return number && number !== phoneId ? number : '';
+    } catch (err) {
+      console.warn('Could not resolve WhatsApp display number:', err);
+      return '';
+    }
+  };
+
+  const persistWaDisplayNumber = async (displayNumber, targetRowId, companyId) => {
+    if (!displayNumber || !targetRowId || !companyId) return;
+    try {
+      const { error } = await supabase
+        .from('meta_config')
+        .update({ whatsapp_display_phone_number: displayNumber })
+        .eq('id', targetRowId)
+        .eq('company_id', companyId);
+      if (error) console.warn('Could not persist WhatsApp display number:', error.message);
+    } catch (err) {
+      console.warn('Could not persist WhatsApp display number:', err);
+    }
+  };
+
   useEffect(() => {
     let isMounted = true;
     const companyId = activeCompanyId;
@@ -886,11 +915,25 @@ export default function MetaIntegrationView({ currentUser }) {
           // Populate WhatsApp Cloud API state
           setWaIsConnected(Boolean(data.whatsapp_is_connected || (data.whatsapp_phone_number_id && data.whatsapp_access_token)));
           setWaAccountName(data.whatsapp_account_name || '');
+          setWaDisplayNumber(data.whatsapp_display_phone_number || '');
           setWaPhoneId(data.whatsapp_phone_number_id || '');
           setWaWabaId(data.whatsapp_business_account_id || '');
           setWaToken(data.whatsapp_access_token || '');
           if (Array.isArray(data.whatsapp_templates)) {
             setWaTemplates(data.whatsapp_templates);
+          }
+
+          // Backfill the readable phone number for connections saved before we
+          // started storing it, so we never have to surface the raw Phone ID.
+          if (!data.whatsapp_display_phone_number && data.whatsapp_phone_number_id && data.whatsapp_access_token) {
+            resolveWaDisplayNumber({
+              phoneId: data.whatsapp_phone_number_id,
+              token: data.whatsapp_access_token
+            }).then((displayNumber) => {
+              if (!isMounted || !displayNumber) return;
+              setWaDisplayNumber(displayNumber);
+              persistWaDisplayNumber(displayNumber, data.id, companyId);
+            });
           }
 
           if (newConf.access_token) {
@@ -1799,9 +1842,30 @@ export default function MetaIntegrationView({ currentUser }) {
     try {
       const companyId = activeCompanyId;
       if (!companyId) throw new Error('No active workspace selected.');
-      const name = account.verifiedName || account.wabaName || 'WhatsApp Business';
+      let name = account.verifiedName || account.wabaName || 'WhatsApp Business';
+      let displayNumber =
+        account.displayNumber && account.displayNumber !== account.phoneId
+          ? account.displayNumber
+          : '';
+
+      // Embedded Signup only returns IDs, so fetch the readable number before saving.
+      if (!displayNumber) {
+        try {
+          const details = await testWhatsAppCredentials({ phoneId: account.phoneId, token });
+          displayNumber = details.phoneNumber && details.phoneNumber !== account.phoneId
+            ? details.phoneNumber
+            : '';
+          if ((!account.verifiedName || account.verifiedName === 'WhatsApp Business') && details.displayName) {
+            name = details.displayName;
+          }
+        } catch (detailsErr) {
+          console.warn('Could not resolve WhatsApp number details:', detailsErr);
+        }
+      }
+
       setWaIsConnected(true);
       setWaAccountName(name);
+      setWaDisplayNumber(displayNumber);
       setWaPhoneId(account.phoneId);
       setWaWabaId(account.wabaId);
       setWaToken(token);
@@ -1826,6 +1890,8 @@ export default function MetaIntegrationView({ currentUser }) {
         }
       }
 
+      await persistWaDisplayNumber(displayNumber, targetRowId, companyId);
+
       // Auto-sync templates immediately
       try {
         const templates = await fetchWhatsAppTemplates({ wabaId: account.wabaId, token });
@@ -1840,7 +1906,7 @@ export default function MetaIntegrationView({ currentUser }) {
       setIsWaAssetModalOpen(false);
       setWaFeedback({
         type: 'success',
-        text: `Connected successfully to "${name}" (${account.displayNumber || account.phoneId})!`
+        text: `Connected successfully to "${name}"${displayNumber ? ` (${displayNumber})` : ''}!`
       });
       setTimeout(() => setWaFeedback(null), 5000);
     } catch (err) {
@@ -1855,6 +1921,7 @@ export default function MetaIntegrationView({ currentUser }) {
 
     setWaIsConnected(false);
     setWaAccountName('');
+    setWaDisplayNumber('');
     setWaPhoneId('');
     setWaWabaId('');
     setWaToken('');
@@ -1889,6 +1956,13 @@ export default function MetaIntegrationView({ currentUser }) {
       if (!companyId) throw new Error('No active workspace selected.');
       const isConnected = Boolean(waPhoneId.trim() && waToken.trim());
       const accountName = waVerifiedInfo?.displayName || waAccountName || 'WhatsApp Business';
+      let displayNumber =
+        waVerifiedInfo?.phoneNumber && waVerifiedInfo.phoneNumber !== waPhoneId.trim()
+          ? waVerifiedInfo.phoneNumber
+          : waDisplayNumber;
+      if (isConnected && !displayNumber) {
+        displayNumber = await resolveWaDisplayNumber({ phoneId: waPhoneId.trim(), token: waToken.trim() });
+      }
       const dbPayload = {
         whatsapp_is_connected: isConnected,
         whatsapp_account_name: accountName,
@@ -1913,6 +1987,8 @@ export default function MetaIntegrationView({ currentUser }) {
 
       setWaIsConnected(isConnected);
       setWaAccountName(accountName);
+      setWaDisplayNumber(displayNumber || '');
+      await persistWaDisplayNumber(displayNumber, targetRowId, companyId);
 
       // If WABA ID is provided, auto-sync templates
       if (waWabaId.trim() && waToken.trim()) {
@@ -1944,6 +2020,10 @@ export default function MetaIntegrationView({ currentUser }) {
     try {
       const result = await testWhatsAppCredentials({ phoneId: waPhoneId, token: waToken });
       setWaVerifiedInfo(result);
+      if (result.phoneNumber && result.phoneNumber !== waPhoneId.trim()) {
+        setWaDisplayNumber(result.phoneNumber);
+        await persistWaDisplayNumber(result.phoneNumber, rowId, activeCompanyId);
+      }
       setWaFeedback({
         type: 'success',
         text: `Connection verified! Name: ${result.displayName} • Phone: ${result.phoneNumber} • Status: ${result.status}`
@@ -2003,11 +2083,7 @@ export default function MetaIntegrationView({ currentUser }) {
     setTestModalFeedback(null);
     setTestRecipientPhone('');
     setTestLeadName(currentUser?.name || currentUser?.full_name || 'Admin');
-    if (waTemplates.length > 0) {
-      setTestTemplateName(waTemplates[0].name);
-    } else {
-      setTestTemplateName('welcome_lead_intro');
-    }
+    setTestTemplateName(approvedWaTemplates[0]?.name || '');
     setIsTestModalOpen(true);
   };
 
@@ -2016,13 +2092,21 @@ export default function MetaIntegrationView({ currentUser }) {
     setTestModalFeedback(null);
 
     try {
+      if (!testTemplateName.trim()) {
+        throw new Error('No approved WhatsApp template selected. Create or approve a template in Meta, then sync templates.');
+      }
+      if (!approvedWaTemplates.some(t => t.name === testTemplateName)) {
+        throw new Error('The selected template is no longer approved. Sync templates and choose another one.');
+      }
+
       await sendWhatsAppMessage({
         to: testRecipientPhone,
         leadName: testLeadName,
         templateName: testTemplateName,
         overrideConfig: {
           whatsapp_phone_number_id: waPhoneId,
-          whatsapp_access_token: waToken
+          whatsapp_access_token: waToken,
+          whatsapp_templates: waTemplates
         }
       });
 
@@ -2044,7 +2128,7 @@ export default function MetaIntegrationView({ currentUser }) {
     }
   };
 
-  if (isLoading && activeChannel !== 'facebook' && activeChannel !== 'whatsapp') {
+  if (isLoading && activeChannel !== 'facebook' && activeChannel !== 'whatsapp' && activeChannel !== 'email' && activeChannel !== 'website' && activeChannel !== 'pixel') {
     return (
       <div className="meta-container">
         {/* Mobile Skeleton View (<= 900px) */}
@@ -2081,13 +2165,15 @@ export default function MetaIntegrationView({ currentUser }) {
           </aside>
 
           {/* Right Content Pane Skeleton */}
-          <div className={`meta-content-pane ${activeChannel === 'facebook' || activeChannel === 'whatsapp' ? 'fb-ads-pane' : ''}`}>
-            <div className={`meta-inner ${activeChannel === 'facebook' || activeChannel === 'whatsapp' ? 'fb-ads-inner' : ''}`}>
+          <div className={`meta-content-pane ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'pixel' ? 'fb-ads-pane' : ''}`}>
+            <div className={`meta-inner ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'pixel' ? 'fb-ads-inner' : ''}`}>
               {/* Master Header Skeleton */}
               <div className="fb-master-header">
                 <div className="fb-master-title-group">
                   <div className="fb-master-title-row">
-                    <h1 className="meta-master-title">Facebook Ads</h1>
+                    <h1 className="meta-master-title">
+                      {INTEGRATION_CHANNELS.find((ch) => ch.id === activeChannel)?.label || 'Integrations'}
+                    </h1>
                   </div>
                 </div>
                 <Skeleton width="108px" height="36px" borderRadius="8px" />
@@ -2179,6 +2265,9 @@ export default function MetaIntegrationView({ currentUser }) {
   const websiteFormsCount = forms.filter(f => f.source === 'website').length;
   const isFbConnected = Boolean(config.is_connected && config.access_token);
   const isWaConnected = Boolean(waIsConnected || (waPhoneId.trim() && waToken.trim()));
+  const approvedWaTemplates = waTemplates.filter(
+    (t) => (t.status || 'APPROVED').toUpperCase() === 'APPROVED'
+  );
   const isEmailConnected = Boolean(emailConfig?.is_connected || (emailConfig?.api_key && emailConfig.api_key.trim()));
   const isWebsiteActive = websiteFormsCount > 0;
 
@@ -2310,8 +2399,8 @@ export default function MetaIntegrationView({ currentUser }) {
         </aside>
 
         {/* Channels Content Pane */}
-        <div className={`meta-content-pane ${activeChannel === 'facebook' || activeChannel === 'whatsapp' ? 'fb-ads-pane' : ''}`}>
-          <div className={`meta-inner ${activeChannel === 'facebook' || activeChannel === 'whatsapp' ? 'fb-ads-inner' : ''}`}>
+        <div className={`meta-content-pane ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'pixel' ? 'fb-ads-pane' : ''}`}>
+          <div className={`meta-inner ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'pixel' ? 'fb-ads-inner' : ''}`}>
         {activeChannel === 'facebook' && (
           <>
             {/* Master Header */}
@@ -3280,11 +3369,9 @@ export default function MetaIntegrationView({ currentUser }) {
                       </div>
                       <div className="fb-account-meta">
                         <span className="fb-account-name">{waAccountName || 'WhatsApp Business'}</span>
-                        {(waPhoneId || waWabaId) && (
-                          <span className="fb-account-sub">
-                            {waPhoneId ? `Phone ID: ${waPhoneId}` : `WABA ID: ${waWabaId}`}
-                          </span>
-                        )}
+                        <span className="fb-account-sub">
+                          {waDisplayNumber || 'Connected via WhatsApp Cloud API'}
+                        </span>
                       </div>
                     </div>
 
@@ -3481,7 +3568,7 @@ export default function MetaIntegrationView({ currentUser }) {
         {/* Website Pixel Channel Content (persisted once visited for instant switching) */}
         {visitedChannels.pixel && (
           <div style={{ display: activeChannel === 'pixel' ? 'block' : 'none', width: '100%' }}>
-            <WebsitePixelView currentUser={currentUser} />
+            <WebsitePixelView />
           </div>
         )}
 
@@ -3761,66 +3848,74 @@ export default function MetaIntegrationView({ currentUser }) {
                 </div>
               )}
 
-              <div className="meta-modal-field">
-                <label className="meta-modal-label">Template</label>
-                <CustomDropdown
-                  value={testTemplateName}
-                  onChange={setTestTemplateName}
-                  searchable={true}
-                  searchPlaceholder="Search approved templates..."
-                  options={
-                    waTemplates.length > 0
-                      ? waTemplates.map(t => ({
-                        value: t.name,
-                        label: t.name
-                      }))
-                      : [{ value: 'welcome_lead_intro', label: 'welcome_lead_intro' }]
-                  }
-                />
-              </div>
-
-              <div className="meta-modal-field">
-                <label className="meta-modal-label">
-                  Lead Name <span style={{ fontWeight: 400, color: '#64748b' }}>(for <code>&#123;&#123;1&#125;&#125;</code> placeholder)</span>
-                </label>
-                <input
-                  type="text"
-                  className="meta-wa-input"
-                  placeholder={currentUser?.name || 'Enter name...'}
-                  value={testLeadName}
-                  onChange={e => setTestLeadName(e.target.value)}
-                />
-              </div>
-
-              {/* Live WhatsApp Template Preview */}
-              {(() => {
-                const currentTemplate = waTemplates.find(t => t.name === testTemplateName);
-                if (!currentTemplate || !currentTemplate.bodyText) return null;
-                const previewBody = currentTemplate.bodyText.replace(/\{\{1\}\}/g, testLeadName.trim() || currentUser?.name || 'John Doe');
-                return (
-                  <div className="meta-wa-template-preview-bubble">
-                    <div className="meta-wa-bubble-label">
-                      <MessageCircle size={13} color="#166534" />
-                      Template Preview
-                    </div>
-                    <div className="meta-wa-bubble-text">{previewBody}</div>
+              {approvedWaTemplates.length === 0 ? (
+                <div className="meta-sync-banner error" style={{ margin: 0 }}>
+                  <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                  <div style={{ flex: 1, fontSize: '13px', lineHeight: 1.5 }}>
+                    No approved WhatsApp templates found on this WABA. Create or approve a template in Meta, then click <strong>Sync Templates</strong> before sending a test message.
                   </div>
-                );
-              })()}
+                </div>
+              ) : (
+                <>
+                  <div className="meta-modal-field">
+                    <label className="meta-modal-label">Template</label>
+                    <CustomDropdown
+                      value={testTemplateName}
+                      onChange={setTestTemplateName}
+                      searchable={true}
+                      searchPlaceholder="Search approved templates..."
+                      options={approvedWaTemplates.map(t => ({
+                        value: t.name,
+                        label: t.name,
+                        sublabel: t.language || ''
+                      }))}
+                    />
+                  </div>
 
-              <div className="meta-modal-field">
-                <label className="meta-modal-label">
-                  Recipient Phone Number <span style={{ color: '#ef4444' }}>*</span>
-                </label>
-                <input
-                  type="text"
-                  className="meta-wa-input"
-                  placeholder="e.g. 919876543210 or +91 98765 43210"
-                  value={testRecipientPhone}
-                  onChange={e => setTestRecipientPhone(e.target.value)}
-                />
-                <span className="meta-wa-hint">Include country code (e.g. 91 for India, 1 for US) with no symbols.</span>
-              </div>
+                  <div className="meta-modal-field">
+                    <label className="meta-modal-label">
+                      Lead Name <span style={{ fontWeight: 400, color: '#64748b' }}>(for <code>&#123;&#123;1&#125;&#125;</code> placeholder)</span>
+                    </label>
+                    <input
+                      type="text"
+                      className="meta-wa-input"
+                      placeholder={currentUser?.name || 'Enter name...'}
+                      value={testLeadName}
+                      onChange={e => setTestLeadName(e.target.value)}
+                    />
+                  </div>
+
+                  {/* Live WhatsApp Template Preview */}
+                  {(() => {
+                    const currentTemplate = waTemplates.find(t => t.name === testTemplateName);
+                    if (!currentTemplate || !currentTemplate.bodyText) return null;
+                    const previewBody = currentTemplate.bodyText.replace(/\{\{1\}\}/g, testLeadName.trim() || currentUser?.name || 'John Doe');
+                    return (
+                      <div className="meta-wa-template-preview-bubble">
+                        <div className="meta-wa-bubble-label">
+                          <MessageCircle size={13} color="#166534" />
+                          Template Preview
+                        </div>
+                        <div className="meta-wa-bubble-text">{previewBody}</div>
+                      </div>
+                    );
+                  })()}
+
+                  <div className="meta-modal-field">
+                    <label className="meta-modal-label">
+                      Recipient Phone Number <span style={{ color: '#ef4444' }}>*</span>
+                    </label>
+                    <input
+                      type="text"
+                      className="meta-wa-input"
+                      placeholder="e.g. 919876543210 or +91 98765 43210"
+                      value={testRecipientPhone}
+                      onChange={e => setTestRecipientPhone(e.target.value)}
+                    />
+                    <span className="meta-wa-hint">Include country code (e.g. 91 for India, 1 for US) with no symbols.</span>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="meta-modal-footer">
@@ -3832,24 +3927,26 @@ export default function MetaIntegrationView({ currentUser }) {
               >
                 Close
               </button>
-              <button
-                type="button"
-                className="btn-send-wa-test"
-                onClick={handleSendTestMessage}
-                disabled={isSendingTest || !testRecipientPhone.trim() || !testTemplateName.trim()}
-              >
-                {isSendingTest ? (
-                  <>
-                    <RefreshCw size={15} className="meta-spin" />
-                    Sending...
-                  </>
-                ) : (
-                  <>
-                    <Send size={15} />
-                    Send Test Message
-                  </>
-                )}
-              </button>
+              {approvedWaTemplates.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-send-wa-test"
+                  onClick={handleSendTestMessage}
+                  disabled={isSendingTest || !testRecipientPhone.trim() || !testTemplateName.trim()}
+                >
+                  {isSendingTest ? (
+                    <>
+                      <RefreshCw size={15} className="meta-spin" />
+                      Sending...
+                    </>
+                  ) : (
+                    <>
+                      <Send size={15} />
+                      Send Test Message
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </div>,

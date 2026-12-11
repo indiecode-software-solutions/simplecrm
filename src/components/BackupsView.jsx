@@ -6,16 +6,12 @@ import {
   RotateCcw,
   Plus,
   ShieldCheck,
-  Calendar,
   HardDrive,
-  FileText,
   AlertTriangle,
   CheckCircle2,
   Upload,
   Clock,
-  Sparkles,
   Loader2,
-  MoreVertical,
   Eye,
   X,
   Monitor
@@ -29,6 +25,7 @@ import {
 } from '../lib/backups';
 import Skeleton from './common/Skeleton';
 import '../styles/backups.css';
+import '../styles/admin.css';
 
 export default function BackupsView({ currentUser }) {
   const [backups, setBackups] = useState([]);
@@ -36,10 +33,8 @@ export default function BackupsView({ currentUser }) {
   const [isCreating, setIsCreating] = useState(false);
   const [selectedBackupToRestore, setSelectedBackupToRestore] = useState(null);
   const [selectedBackupForDetails, setSelectedBackupForDetails] = useState(null);
-  const [openDropdownId, setOpenDropdownId] = useState(null);
-  const [dropdownCoords, setDropdownCoords] = useState(null);
-  const [activeDropdownBackup, setActiveDropdownBackup] = useState(null);
   const [isRestoring, setIsRestoring] = useState(false);
+  const [restoreError, setRestoreError] = useState('');
   const [restoreSuccess, setRestoreSuccess] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
   const fileInputRef = useRef(null);
@@ -48,53 +43,6 @@ export default function BackupsView({ currentUser }) {
     if (!b?.backup_name) return b?.backup_type === 'auto' ? 'Daily Auto-Backup' : 'Manual Snapshot';
     return b.backup_name.replace(/\s*-\s*[A-Za-z]{3}\s*\d{1,2}.*$/, '');
   };
-
-  const closeDropdown = () => {
-    setOpenDropdownId(null);
-    setDropdownCoords(null);
-    setActiveDropdownBackup(null);
-  };
-
-  const handleToggleDropdown = (e, b) => {
-    e.stopPropagation();
-    const backupKey = b.id || b.created_at;
-    if (openDropdownId === backupKey) {
-      closeDropdown();
-      return;
-    }
-
-    const rect = e.currentTarget.getBoundingClientRect();
-    const menuHeight = 125;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const isUp = spaceBelow < menuHeight + 10;
-
-    setDropdownCoords({
-      top: isUp ? rect.top - menuHeight - 4 : rect.bottom + 4,
-      right: window.innerWidth - rect.right,
-    });
-    setOpenDropdownId(backupKey);
-    setActiveDropdownBackup(b);
-  };
-
-  useEffect(() => {
-    const handleOutsideClick = (e) => {
-      if (!e.target.closest('.backup-dropdown-menu') && !e.target.closest('.backup-more-btn')) {
-        closeDropdown();
-      }
-    };
-    const handleScrollOrResize = () => {
-      closeDropdown();
-    };
-
-    document.addEventListener('mousedown', handleOutsideClick);
-    window.addEventListener('scroll', handleScrollOrResize, true);
-    window.addEventListener('resize', handleScrollOrResize);
-    return () => {
-      document.removeEventListener('mousedown', handleOutsideClick);
-      window.removeEventListener('scroll', handleScrollOrResize, true);
-      window.removeEventListener('resize', handleScrollOrResize);
-    };
-  }, []);
 
   const loadBackups = async () => {
     setIsLoading(true);
@@ -134,13 +82,14 @@ export default function BackupsView({ currentUser }) {
       await downloadBackupToDisk(backup);
     } catch (err) {
       console.error('Download error:', err);
-      alert('Could not download backup file: ' + err.message);
+      setErrorMsg('Could not download backup file: ' + err.message);
     }
   };
 
   const handleConfirmRestore = async () => {
     if (!selectedBackupToRestore) return;
     setIsRestoring(true);
+    setRestoreError('');
     setErrorMsg('');
     try {
       const payload = await loadBackupPayload(selectedBackupToRestore);
@@ -151,10 +100,15 @@ export default function BackupsView({ currentUser }) {
       window.dispatchEvent(new CustomEvent('crm-followups-updated'));
     } catch (err) {
       console.error('Restore error:', err);
-      setErrorMsg('Failed to restore backup: ' + err.message);
+      setRestoreError('Failed to restore backup: ' + err.message);
     } finally {
       setIsRestoring(false);
     }
+  };
+
+  const openRestoreModal = (backup) => {
+    setRestoreError('');
+    setSelectedBackupToRestore(backup);
   };
 
   const handleUploadFile = (e) => {
@@ -166,17 +120,17 @@ export default function BackupsView({ currentUser }) {
       try {
         const parsed = JSON.parse(event.target.result);
         if (!parsed.data || !parsed.version) {
-          alert('Invalid simplecrm backup file structure.');
+          setErrorMsg('Invalid simplecrm backup file structure.');
           return;
         }
-        setSelectedBackupToRestore({
+        openRestoreModal({
           backup_name: file.name,
           created_at: parsed.created_at || new Date().toISOString(),
           record_counts: parsed.record_counts || {},
           payload: parsed
         });
       } catch (err) {
-        alert('Invalid JSON file: ' + err.message);
+        setErrorMsg('Invalid JSON file: ' + err.message);
       }
     };
     reader.readAsText(file);
@@ -190,6 +144,21 @@ export default function BackupsView({ currentUser }) {
     if (kb < 1024) return `${kb} KB`;
     return `${(kb / 1024).toFixed(2)} MB`;
   };
+
+  const formatDateTime = (value) => new Date(value).toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+
+  const formatDateTimeShort = (value) => new Date(value).toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
 
   const latestBackup = backups[0];
 
@@ -208,9 +177,9 @@ export default function BackupsView({ currentUser }) {
               [1, 2, 3].map((i) => (
                 <div key={i} className="backups-mobile-overview-row">
                   <div className="backups-mobile-overview-left">
-                    <Skeleton width="38px" height="38px" borderRadius="10px" />
+                    <Skeleton width="36px" height="36px" borderRadius="10px" />
                     <div className="backups-mobile-overview-info">
-                      <Skeleton width="130px" height="15px" borderRadius="4px" />
+                      <Skeleton width="130px" height="14px" borderRadius="4px" />
                       <Skeleton width="90px" height="11px" borderRadius="3px" />
                     </div>
                   </div>
@@ -236,7 +205,7 @@ export default function BackupsView({ currentUser }) {
                   <div key={b.id || b.created_at} className="backups-mobile-overview-row">
                     <div className="backups-mobile-overview-left">
                       <div className="backups-mobile-overview-icon-box">
-                        <Database size={18} style={{ color: '#0f172a' }} />
+                        <Database size={17} strokeWidth={1.75} style={{ color: '#475569' }} />
                       </div>
                       <div className="backups-mobile-overview-info">
                         <span className="backups-mobile-overview-name">{getCleanBackupName(b)}</span>
@@ -248,7 +217,7 @@ export default function BackupsView({ currentUser }) {
 
                     <div className="backups-mobile-overview-right">
                       <span className="backups-mobile-status-badge">
-                        READY
+                        Ready
                       </span>
                     </div>
                   </div>
@@ -280,281 +249,335 @@ export default function BackupsView({ currentUser }) {
       {/* Desktop Full-Featured View (Hidden on mobile <= 900px) */}
       <div className="backups-desktop-full-view">
         <div className="backups-view-inner">
-        {/* Master Header */}
-        <div className="backups-master-header">
-          <div className="backups-master-title-group">
-            <h1 className="backups-master-title">Backups</h1>
-            <span className="backups-master-count">{backups.length}</span>
-          </div>
+          {/* Master Header */}
+          <div className="backups-master-header">
+            <div className="backups-master-title-group">
+              <div className="backups-master-title-row">
+                <h1 className="backups-master-title">Backups</h1>
+                {isLoading ? (
+                  <Skeleton width="24px" height="20px" borderRadius="6px" />
+                ) : (
+                  <span className="backups-master-count">{backups.length}</span>
+                )}
+              </div>
+            </div>
 
-          <div className="backups-header-actions">
-            <input
-              type="file"
-              ref={fileInputRef}
-              onChange={handleUploadFile}
-              accept=".json"
-              style={{ display: 'none' }}
-            />
-            <button
-              type="button"
-              className="backups-secondary-btn"
-              onClick={() => fileInputRef.current?.click()}
-              title="Restore from an external .json backup file"
-            >
-              <Upload size={14} strokeWidth={2} />
-              <span>Upload & Restore</span>
-            </button>
+            <div className="backups-header-actions">
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleUploadFile}
+                accept=".json"
+                style={{ display: 'none' }}
+              />
 
-            <button
-              type="button"
-              className="backups-primary-btn"
-              onClick={handleCreateBackup}
-              disabled={isCreating}
-            >
-              {isCreating ? (
-                <>
-                  <Loader2 size={15} className="spin-animate" />
-                  <span>Creating Snapshot...</span>
-                </>
-              ) : (
-                <>
-                  <Plus size={15} strokeWidth={2} />
-                  <span>Create Backup Now</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-      {/* Success / Error Messages */}
-      {restoreSuccess && (
-        <div className="backups-alert-box success">
-          <CheckCircle2 size={16} />
-          <div>
-            <strong>Backup Restored Successfully!</strong> Restored{' '}
-            {restoreSuccess.leadsRestored} leads and {restoreSuccess.followUpsRestored} follow-ups.
-          </div>
-          <button
-            type="button"
-            className="backups-alert-dismiss"
-            onClick={() => setRestoreSuccess(null)}
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
-      {errorMsg && (
-        <div className="backups-alert-box error">
-          <AlertTriangle size={16} />
-          <div>{errorMsg}</div>
-          <button
-            type="button"
-            className="backups-alert-dismiss"
-            onClick={() => setErrorMsg('')}
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
-      {/* Metric Strip */}
-      <div className="backups-metric-strip">
-        <div className="backups-metric-item">
-          <div className="backups-metric-top">
-            <ShieldCheck size={16} strokeWidth={2} className="backups-metric-icon" />
-            <span className="backups-metric-label">Retention Policy</span>
-          </div>
-          <div className="backups-metric-value">7-Day Rolling</div>
-          <div className="backups-metric-hint">Older snapshots automatically pruned</div>
-        </div>
-
-        <div className="backups-metric-divider" />
-
-        <div className="backups-metric-item">
-          <div className="backups-metric-top">
-            <Clock size={16} strokeWidth={2} className="backups-metric-icon" />
-            <span className="backups-metric-label">Latest Snapshot</span>
-          </div>
-          <div className="backups-metric-value">
-            {latestBackup ? new Date(latestBackup.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'No Snapshots Yet'}
-          </div>
-          <div className="backups-metric-hint">
-            {latestBackup ? `${formatFileSize(latestBackup.file_size_bytes)} total size` : 'Take your first backup today'}
-          </div>
-        </div>
-
-        <div className="backups-metric-divider" />
-
-        <div className="backups-metric-item">
-          <div className="backups-metric-top">
-            <HardDrive size={16} strokeWidth={2} className="backups-metric-icon" />
-            <span className="backups-metric-label">Snapshots Stored</span>
-          </div>
-          <div className="backups-metric-value">{backups.length} / 7 Days</div>
-          <div className="backups-metric-hint">Dual-layer (Supabase + Local disk ready)</div>
-        </div>
-      </div>
-
-      {/* Snapshots Table Section */}
-      <div className="backups-table-section">
-        <div className="backups-table-toolbar">
-          <div className="backups-table-title-group">
-            <h2 className="backups-table-title">Available Snapshots</h2>
-            <span className="backups-count-badge">
               {isLoading ? (
-                <Skeleton width="55px" height="12px" borderRadius="999px" />
+                <>
+                  <Skeleton width="136px" height="38px" borderRadius="8px" />
+                  <Skeleton width="152px" height="38px" borderRadius="8px" />
+                </>
               ) : (
-                `${backups.length} available`
+                <>
+                  <button
+                    type="button"
+                    className="backups-secondary-btn"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Restore from an external .json backup file"
+                  >
+                    <Upload size={14} strokeWidth={2} />
+                    <span>Upload & Restore</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="backups-primary-btn"
+                    onClick={handleCreateBackup}
+                    disabled={isCreating}
+                  >
+                    {isCreating ? (
+                      <>
+                        <Loader2 size={15} className="spin-animate" />
+                        <span>Creating Snapshot...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus size={15} strokeWidth={2} />
+                        <span>Create Backup Now</span>
+                      </>
+                    )}
+                  </button>
+                </>
               )}
-            </span>
+            </div>
           </div>
-        </div>
 
-        {isLoading ? (
-          <div className="backups-table-wrapper">
-            <table className="backups-table">
-              <thead>
-                <tr>
-                  <th>Snapshot / Date</th>
-                  <th>Records Protected</th>
-                  <th>Size</th>
-                  <th style={{ textAlign: 'right', width: '60px' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[1, 2, 3, 4].map((i) => (
-                  <tr key={i}>
-                    <td>
-                      <div className="backup-col-name" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <Skeleton width={i % 2 === 0 ? '160px' : '190px'} height="15px" borderRadius="4px" />
-                        <Skeleton width="120px" height="11px" borderRadius="3px" />
-                      </div>
-                    </td>
-                    <td>
-                      <Skeleton width="130px" height="20px" borderRadius="4px" />
-                    </td>
-                    <td>
-                      <Skeleton width="48px" height="13px" borderRadius="3px" />
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      <div className="backup-row-actions" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                        <Skeleton width="26px" height="26px" borderRadius="6px" />
-                        <Skeleton width="26px" height="26px" borderRadius="6px" />
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : backups.length === 0 ? (
-          <div className="backups-empty-state">
-            <Database size={36} strokeWidth={1.5} />
-            <h3>No Backup Snapshots Available</h3>
-            <p>Click "Create Backup Now" above to capture your first full CRM disk snapshot.</p>
-          </div>
-        ) : (
-          <div className="backups-table-wrapper">
-            <table className="backups-table">
-              <thead>
-                <tr>
-                  <th>Snapshot / Date</th>
-                  <th>Records Protected</th>
-                  <th>Size</th>
-                  <th style={{ textAlign: 'right', width: '60px' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {backups.map((b) => {
-                  const counts = b.record_counts || {};
-                  const dateFormatted = new Date(b.created_at).toLocaleDateString('en-US', {
-                    month: 'short',
-                    day: 'numeric',
-                    year: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit'
-                  });
-
-                  return (
-                    <tr key={b.id || b.created_at}>
-                      <td className="backup-col-name">
-                        <div className="backup-name-title">{getCleanBackupName(b)}</div>
-                        <div className="backup-name-date">{dateFormatted}</div>
-                      </td>
-                      <td>
-                        <div className="backup-counts-cluster">
-                          <span className="backup-count-tag" title="Leads">
-                            <strong>{counts.leads || 0}</strong> Leads
-                          </span>
-                          <span className="backup-count-tag" title="Follow-ups">
-                            <strong>{counts.follow_ups || 0}</strong> Follow-ups
-                          </span>
-                          <span className="backup-count-tag" title="Users">
-                            <strong>{counts.users || 0}</strong> Users
-                          </span>
-                        </div>
-                      </td>
-                      <td className="backup-col-size">{formatFileSize(b.file_size_bytes)}</td>
-                      <td style={{ textAlign: 'right' }}>
-                        <div className="backup-actions-dropdown-wrapper">
-                          <button
-                            type="button"
-                            className={`backup-more-btn ${openDropdownId === (b.id || b.created_at) ? 'active' : ''}`}
-                            onClick={(e) => handleToggleDropdown(e, b)}
-                            title="Snapshot actions"
-                            aria-label="Actions"
-                          >
-                            <MoreVertical size={16} strokeWidth={2} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-      </div>
-      </div>
-
-      {/* Snapshot Details Modal */}
-      {selectedBackupForDetails && (
-        <div className="lead-modal-backdrop" onClick={() => setSelectedBackupForDetails(null)}>
-          <div className="backups-details-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="backups-details-modal-header">
-              <div className="backups-details-title-row">
-                <Database size={18} strokeWidth={2} className="modal-db-icon" />
-                <h3>{getCleanBackupName(selectedBackupForDetails)}</h3>
-                <span className={`backup-type-pill ${selectedBackupForDetails.backup_type === 'auto' ? 'auto' : 'manual'}`}>
-                  {selectedBackupForDetails.backup_type === 'auto' ? 'Automated' : 'Manual'}
-                </span>
+          {/* Success / Error Messages */}
+          {restoreSuccess && (
+            <div className="backups-alert-box success" role="status">
+              <CheckCircle2 size={16} strokeWidth={2} />
+              <div>
+                <strong>Backup Restored Successfully!</strong> Restored{' '}
+                {restoreSuccess.leadsRestored} leads and {restoreSuccess.followUpsRestored} follow-ups.
               </div>
               <button
                 type="button"
-                className="lead-modal-close-btn"
-                onClick={() => setSelectedBackupForDetails(null)}
+                className="backups-alert-dismiss"
+                onClick={() => setRestoreSuccess(null)}
+                aria-label="Dismiss message"
               >
-                <X size={16} strokeWidth={2} />
+                <X size={14} strokeWidth={2} />
+              </button>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="backups-alert-box error" role="alert">
+              <AlertTriangle size={16} strokeWidth={2} />
+              <div>{errorMsg}</div>
+              <button
+                type="button"
+                className="backups-alert-dismiss"
+                onClick={() => setErrorMsg('')}
+                aria-label="Dismiss message"
+              >
+                <X size={14} strokeWidth={2} />
+              </button>
+            </div>
+          )}
+
+          {/* Overview Panel */}
+          <div className="backups-overview-panel">
+            <div className="backups-overview-grid">
+              <div className="backups-overview-cell">
+                <div className="backups-overview-label">
+                  <ShieldCheck size={14} strokeWidth={2} />
+                  <span>Retention Policy</span>
+                </div>
+                <div className="backups-overview-value">7-Day Rolling</div>
+                <div className="backups-overview-hint">Older snapshots automatically pruned</div>
+              </div>
+
+              <div className="backups-overview-cell">
+                <div className="backups-overview-label">
+                  <Clock size={14} strokeWidth={2} />
+                  <span>Latest Snapshot</span>
+                </div>
+                {isLoading ? (
+                  <>
+                    <Skeleton width="136px" height="18px" borderRadius="4px" />
+                    <Skeleton width="104px" height="12px" borderRadius="3px" />
+                  </>
+                ) : (
+                  <>
+                    <div className="backups-overview-value">
+                      {latestBackup ? formatDateTimeShort(latestBackup.created_at) : 'No Snapshots Yet'}
+                    </div>
+                    <div className="backups-overview-hint">
+                      {latestBackup ? `${formatFileSize(latestBackup.file_size_bytes)} total size` : 'Take your first backup today'}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="backups-overview-cell">
+                <div className="backups-overview-label">
+                  <HardDrive size={14} strokeWidth={2} />
+                  <span>Snapshots Stored</span>
+                </div>
+                {isLoading ? (
+                  <Skeleton width="80px" height="18px" borderRadius="4px" />
+                ) : (
+                  <div className="backups-overview-value">{backups.length} / 7 Days</div>
+                )}
+                <div className="backups-overview-hint">Dual-layer (Supabase + Local disk ready)</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Snapshots Panel */}
+          <div className="backups-panel">
+            <div className="backups-list-head">
+              <span className="backups-list-head-cell">Snapshot</span>
+              <span className="backups-list-head-cell is-records">Records</span>
+              <span className="backups-list-head-cell is-size">Size</span>
+              <span className="backups-list-head-cell is-actions">Actions</span>
+            </div>
+
+            {isLoading ? (
+              <div className="backups-list-body">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="backups-list-row" style={{ pointerEvents: 'none' }}>
+                    <div className="backups-row-identity">
+                      <Skeleton width="36px" height="36px" borderRadius="10px" />
+                      <div className="backups-row-text">
+                        <Skeleton
+                          width={i === 1 ? '180px' : i === 2 ? '220px' : i === 3 ? '150px' : '190px'}
+                          height="14px"
+                          borderRadius="4px"
+                        />
+                        <Skeleton width="128px" height="11px" borderRadius="3px" />
+                      </div>
+                    </div>
+                    <div className="backups-row-records">
+                      <Skeleton width="180px" height="20px" borderRadius="5px" />
+                    </div>
+                    <div className="backups-row-size">
+                      <Skeleton width="52px" height="13px" borderRadius="3px" />
+                    </div>
+                    <div className="backups-row-actions">
+                      <Skeleton width="32px" height="32px" borderRadius="7px" />
+                      <Skeleton width="32px" height="32px" borderRadius="7px" />
+                      <Skeleton width="32px" height="32px" borderRadius="7px" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : backups.length === 0 ? (
+              <div className="backups-empty-state">
+                <div className="backups-empty-icon">
+                  <Database size={20} strokeWidth={1.75} />
+                </div>
+                <h3 className="backups-empty-title">No Backup Snapshots Yet</h3>
+                <p className="backups-empty-text">
+                  Create your first snapshot to protect leads, follow-ups, pipelines, and users. You can restore it at any time.
+                </p>
+                <button
+                  type="button"
+                  className="backups-primary-btn"
+                  onClick={handleCreateBackup}
+                  disabled={isCreating}
+                >
+                  {isCreating ? (
+                    <>
+                      <Loader2 size={15} className="spin-animate" />
+                      <span>Creating Snapshot...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus size={15} strokeWidth={2} />
+                      <span>Create Backup Now</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <div className="backups-list-body">
+                {backups.map((b) => {
+                  const counts = b.record_counts || {};
+
+                  return (
+                    <div key={b.id || b.created_at} className="backups-list-row">
+                      <div className="backups-row-identity">
+                        <div className="backups-row-icon">
+                          <Database size={16} strokeWidth={1.75} />
+                        </div>
+                        <div className="backups-row-text">
+                          <div className="backups-row-name-row">
+                            <span className="backups-row-name" title={getCleanBackupName(b)}>
+                              {getCleanBackupName(b)}
+                            </span>
+                            <span className="backups-row-badge">
+                              {b.backup_type === 'auto' ? 'Auto' : 'Manual'}
+                            </span>
+                          </div>
+                          <span className="backups-row-date">{formatDateTime(b.created_at)}</span>
+                        </div>
+                      </div>
+
+                      <div className="backups-row-records">
+                        <span className="backup-count-tag" title="Leads">
+                          <strong>{counts.leads || 0}</strong> Leads
+                        </span>
+                        <span className="backup-count-tag" title="Follow-ups">
+                          <strong>{counts.follow_ups || 0}</strong> Follow-ups
+                        </span>
+                        <span className="backup-count-tag" title="Users">
+                          <strong>{counts.users || 0}</strong> Users
+                        </span>
+                      </div>
+
+                      <div className="backups-row-size">{formatFileSize(b.file_size_bytes)}</div>
+
+                      <div className="backups-row-actions">
+                        <button
+                          type="button"
+                          className="backups-row-action"
+                          onClick={() => setSelectedBackupForDetails(b)}
+                          title="View details"
+                          aria-label={`View details for ${getCleanBackupName(b)}`}
+                        >
+                          <Eye size={15} strokeWidth={1.8} />
+                        </button>
+                        <button
+                          type="button"
+                          className="backups-row-action"
+                          onClick={() => handleDownload(b)}
+                          title="Download to disk"
+                          aria-label={`Download ${getCleanBackupName(b)}`}
+                        >
+                          <Download size={15} strokeWidth={1.8} />
+                        </button>
+                        <button
+                          type="button"
+                          className="backups-row-action is-restore"
+                          onClick={() => openRestoreModal(b)}
+                          title="Restore snapshot"
+                          aria-label={`Restore ${getCleanBackupName(b)}`}
+                        >
+                          <RotateCcw size={15} strokeWidth={1.8} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Snapshot Details Modal */}
+      {selectedBackupForDetails && createPortal(
+        <div
+          className="admin-modal-backdrop"
+          onClick={() => setSelectedBackupForDetails(null)}
+        >
+          <div
+            className="admin-modal-card backups-details-modal"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="backup-details-title"
+          >
+            <div className="admin-modal-header">
+              <div
+                className="admin-modal-title-group"
+                style={{ flexDirection: 'row', alignItems: 'center', gap: '10px' }}
+              >
+                <div className="backups-modal-icon-badge">
+                  <Database size={16} strokeWidth={2} />
+                </div>
+                <div>
+                  <h2 className="admin-modal-title" id="backup-details-title">
+                    {getCleanBackupName(selectedBackupForDetails)}
+                  </h2>
+                  <span className="admin-modal-subtitle">
+                    {formatDateTime(selectedBackupForDetails.created_at)}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="admin-modal-close-btn"
+                onClick={() => setSelectedBackupForDetails(null)}
+                aria-label="Close"
+              >
+                <X size={16} strokeWidth={1.8} />
               </button>
             </div>
 
-            <div className="backups-details-modal-body">
+            <div className="admin-modal-body">
               <div className="backup-details-meta-grid">
-                <div className="backup-details-meta-item">
-                  <span className="backup-details-label">Created At</span>
-                  <span className="backup-details-value">
-                    {new Date(selectedBackupForDetails.created_at).toLocaleString('en-US', {
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit'
-                    })}
-                  </span>
-                </div>
                 <div className="backup-details-meta-item">
                   <span className="backup-details-label">Created By</span>
                   <span className="backup-details-value">
@@ -565,6 +588,12 @@ export default function BackupsView({ currentUser }) {
                   <span className="backup-details-label">File Size</span>
                   <span className="backup-details-value">
                     {formatFileSize(selectedBackupForDetails.file_size_bytes)}
+                  </span>
+                </div>
+                <div className="backup-details-meta-item">
+                  <span className="backup-details-label">Snapshot Type</span>
+                  <span className="backup-details-value">
+                    {selectedBackupForDetails.backup_type === 'auto' ? 'Automated' : 'Manual'}
                   </span>
                 </div>
                 <div className="backup-details-meta-item">
@@ -604,22 +633,20 @@ export default function BackupsView({ currentUser }) {
               </div>
             </div>
 
-            <div className="backups-details-modal-footer">
+            <div className="admin-modal-footer">
               <button
                 type="button"
-                className="backups-details-download-btn"
-                onClick={() => {
-                  handleDownload(selectedBackupForDetails);
-                }}
+                className="backups-secondary-btn"
+                onClick={() => handleDownload(selectedBackupForDetails)}
               >
                 <Download size={14} strokeWidth={2} />
                 <span>Download to Disk</span>
               </button>
               <button
                 type="button"
-                className="backups-details-restore-btn"
+                className="backups-primary-btn"
                 onClick={() => {
-                  setSelectedBackupToRestore(selectedBackupForDetails);
+                  openRestoreModal(selectedBackupForDetails);
                   setSelectedBackupForDetails(null);
                 }}
               >
@@ -628,48 +655,85 @@ export default function BackupsView({ currentUser }) {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Restore Confirmation Modal */}
-      {selectedBackupToRestore && (
-        <div className="lead-modal-backdrop" onClick={() => !isRestoring && setSelectedBackupToRestore(null)}>
-          <div className="backups-restore-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="backups-modal-icon-wrap">
-              <AlertTriangle size={24} className="modal-warning-icon" />
-            </div>
-            <h3>Confirm Snapshot Restoration</h3>
-            <p>
-              You are about to restore CRM data from{' '}
-              <strong>"{getCleanBackupName(selectedBackupToRestore)}"</strong>. Existing leads and follow-ups will be updated with snapshot data.
-            </p>
-
-            <div className="backup-restore-summary-box">
-              <div className="restore-summary-row">
-                <span>Leads in Snapshot:</span>
-                <strong>{selectedBackupToRestore.record_counts?.leads || 'All'}</strong>
+      {selectedBackupToRestore && createPortal(
+        <div
+          className="admin-modal-backdrop"
+          onClick={() => !isRestoring && setSelectedBackupToRestore(null)}
+        >
+          <div
+            className="admin-modal-card admin-modal-delete"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="backup-restore-title"
+          >
+            <div className="admin-modal-header">
+              <div
+                className="admin-modal-title-group"
+                style={{ flexDirection: 'row', alignItems: 'center', gap: '10px' }}
+              >
+                <div className="admin-delete-icon-badge">
+                  <AlertTriangle size={16} strokeWidth={2} />
+                </div>
+                <div>
+                  <h2 className="admin-modal-title" id="backup-restore-title">
+                    Restore Snapshot
+                  </h2>
+                  <span className="admin-modal-subtitle">Confirm data replacement</span>
+                </div>
               </div>
-              <div className="restore-summary-row">
-                <span>Follow-ups in Snapshot:</span>
-                <strong>{selectedBackupToRestore.record_counts?.follow_ups || 'All'}</strong>
-              </div>
-              <div className="restore-summary-row">
-                <span>Snapshot Date:</span>
-                <strong>
-                  {new Date(selectedBackupToRestore.created_at).toLocaleString('en-US', {
-                    month: 'short',
-                    day: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit'
-                  })}
-                </strong>
-              </div>
-            </div>
-
-            <div className="backups-modal-actions">
               <button
                 type="button"
-                className="lead-modal-cancel-btn"
+                className="admin-modal-close-btn"
+                onClick={() => setSelectedBackupToRestore(null)}
+                aria-label="Close"
+                disabled={isRestoring}
+              >
+                <X size={16} strokeWidth={1.8} />
+              </button>
+            </div>
+
+            <div className="admin-modal-body">
+              {restoreError && (
+                <div className="admin-modal-error-banner">{restoreError}</div>
+              )}
+              <p className="admin-delete-prompt">
+                You are about to restore CRM data from{' '}
+                <strong>"{getCleanBackupName(selectedBackupToRestore)}"</strong>. Existing leads and
+                follow-ups will be updated with snapshot data.
+              </p>
+
+              <div className="backup-restore-summary-box">
+                <div className="restore-summary-row">
+                  <span>Leads in Snapshot</span>
+                  <strong>{selectedBackupToRestore.record_counts?.leads || 'All'}</strong>
+                </div>
+                <div className="restore-summary-row">
+                  <span>Follow-ups in Snapshot</span>
+                  <strong>{selectedBackupToRestore.record_counts?.follow_ups || 'All'}</strong>
+                </div>
+                <div className="restore-summary-row">
+                  <span>Snapshot Date</span>
+                  <strong>{formatDateTime(selectedBackupToRestore.created_at)}</strong>
+                </div>
+              </div>
+
+              <div className="admin-delete-warning-banner">
+                <span>
+                  Restoring will overwrite current CRM records. This action cannot be undone.
+                </span>
+              </div>
+            </div>
+
+            <div className="admin-modal-footer">
+              <button
+                type="button"
+                className="backups-secondary-btn"
                 onClick={() => setSelectedBackupToRestore(null)}
                 disabled={isRestoring}
               >
@@ -677,7 +741,7 @@ export default function BackupsView({ currentUser }) {
               </button>
               <button
                 type="button"
-                className="backups-confirm-restore-btn"
+                className="btn-danger-confirm"
                 onClick={handleConfirmRestore}
                 disabled={isRestoring}
               >
@@ -695,56 +759,6 @@ export default function BackupsView({ currentUser }) {
               </button>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Floating 3-Dots Dropdown Portal */}
-      {openDropdownId && dropdownCoords && activeDropdownBackup && createPortal(
-        <div
-          className="backup-dropdown-menu portal-menu"
-          style={{
-            position: 'fixed',
-            top: `${dropdownCoords.top}px`,
-            right: `${dropdownCoords.right}px`,
-            zIndex: 99999
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            className="backup-dropdown-item"
-            onClick={() => {
-              setSelectedBackupForDetails(activeDropdownBackup);
-              closeDropdown();
-            }}
-          >
-            <Eye size={14} strokeWidth={1.8} />
-            <span>View Details</span>
-          </button>
-
-          <button
-            type="button"
-            className="backup-dropdown-item"
-            onClick={() => {
-              handleDownload(activeDropdownBackup);
-              closeDropdown();
-            }}
-          >
-            <Download size={14} strokeWidth={1.8} />
-            <span>Download to Disk</span>
-          </button>
-
-          <button
-            type="button"
-            className="backup-dropdown-item restore"
-            onClick={() => {
-              setSelectedBackupToRestore(activeDropdownBackup);
-              closeDropdown();
-            }}
-          >
-            <RotateCcw size={14} strokeWidth={1.8} />
-            <span>Restore Snapshot</span>
-          </button>
         </div>,
         document.body
       )}

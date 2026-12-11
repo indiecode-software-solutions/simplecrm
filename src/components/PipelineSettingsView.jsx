@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useLayoutEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronUp,
   ChevronDown,
@@ -32,7 +33,6 @@ import {
   Info,
   Monitor,
   Compass,
-  Sparkles,
   Play,
   Search,
   ShieldCheck,
@@ -71,6 +71,7 @@ import CustomSelect from './common/CustomSelect';
 import { META_CAPI_EVENTS } from '../lib/metaCapi';
 import { generatePipelineConfigFromPrompt } from '../lib/pipelineAiGenerator';
 import '../styles/pipeline.css';
+import '../styles/admin.css';
 
 export const DAYS_OF_WEEK = [
   { key: 1, label: 'Monday', short: 'M' },
@@ -332,6 +333,8 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
 
   // State A: null = viewing Master Pipelines List; string id = viewing Detail Stage Editor
   const [editingPipelineId, setEditingPipelineId] = useState(null);
+  const [pipelineToDelete, setPipelineToDelete] = useState(null);
+  const [isDeletingPipeline, setIsDeletingPipeline] = useState(false);
 
   // Sub-tabs inside Pipeline Configure sidebar: 'general' | 'stages' | 'distribution'
   const [configureSubTab, setConfigureSubTab] = useState('stages');
@@ -1944,16 +1947,25 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
   };
 
   // Delete pipeline
-  const handleDeletePipeline = async (pipeToDelete, e) => {
+  const handleDeletePipeline = (pipeToDelete, e) => {
     if (e) e.stopPropagation();
+
+    if (pipelineType === 'sales' && pipelines.length <= 1) {
+      showToast('You must have at least one sales pipeline in your CRM.');
+      return;
+    }
+
+    setPipelineToDelete(pipeToDelete);
+  };
+
+  const handleConfirmDeletePipeline = async () => {
+    const pipeToDelete = pipelineToDelete;
+    if (!pipeToDelete) return;
 
     const companyId = activeCompanyId;
     if (!companyId) return;
 
-    if (pipelineType === 'sales' && pipelines.length <= 1) {
-      alert('You must have at least one sales pipeline in your CRM.');
-      return;
-    }
+    setIsDeletingPipeline(true);
 
     const pLeads = allLeads.filter(l => l.pipeline_id === pipeToDelete.id || (!l.pipeline_id && pipeToDelete.is_default));
     const otherPipes = pipelines.filter(p => p.id !== pipeToDelete.id);
@@ -1961,7 +1973,6 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
 
     // If deleting the only cold pipeline
     if (!targetFallbackPipe) {
-      if (!window.confirm(`Delete pipeline "${pipeToDelete.name}"?`)) return;
       try {
         const { error } = await supabase.from('pipelines').delete().eq('id', pipeToDelete.id).eq('company_id', companyId);
         if (error) throw error;
@@ -1973,20 +1984,16 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
           setInitialStages([]);
           if (onConfigureStateChange) onConfigureStateChange(false);
         }
+        setPipelineToDelete(null);
         showToast(`Pipeline "${pipeToDelete.name}" deleted.`);
-        return;
       } catch (err) {
         console.error('Error deleting pipeline:', err);
         showToast('Failed to delete pipeline.');
-        return;
+      } finally {
+        setIsDeletingPipeline(false);
       }
+      return;
     }
-
-    const confirmMsg = pLeads.length > 0
-      ? `Delete pipeline "${pipeToDelete.name}"? ${pLeads.length} lead(s) will be transferred to "${targetFallbackPipe.name}".`
-      : `Delete pipeline "${pipeToDelete.name}"?`;
-
-    if (!window.confirm(confirmMsg)) return;
 
     try {
       if (pipeToDelete.is_default && targetFallbackPipe && pipelineType !== 'cold') {
@@ -2028,10 +2035,13 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
         if (onConfigureStateChange) onConfigureStateChange(false);
       }
 
+      setPipelineToDelete(null);
       showToast(`Pipeline deleted.${pLeads.length > 0 ? ` Leads moved to "${targetFallbackPipe.name}".` : ''}`);
     } catch (err) {
       console.error('Error deleting pipeline:', err);
       showToast('Failed to delete pipeline.');
+    } finally {
+      setIsDeletingPipeline(false);
     }
   };
 
@@ -2570,34 +2580,56 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
         <div className="pipeline-view-inner">
           <div className="pipeline-master-header">
             <div className="pipeline-master-title-group">
-              <h1 className="pipeline-master-title">
-                {pipelineType === 'cold' ? 'Discovery Pipelines' : 'Pipelines'}
-              </h1>
-              <span className="pipeline-master-count" style={{ minWidth: 26, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Skeleton width="18px" height="14px" borderRadius="4px" />
-              </span>
+              <div className="pipeline-master-title-row">
+                <h1 className="pipeline-master-title">
+                  {pipelineType === 'cold' ? 'Discovery Pipelines' : 'Pipelines'}
+                </h1>
+                <Skeleton width="24px" height="20px" borderRadius="6px" />
+              </div>
             </div>
 
-            <Skeleton width="115px" height="32px" borderRadius="6px" />
+            <Skeleton width="132px" height="38px" borderRadius="8px" />
           </div>
 
-          <div className="pipeline-cards-list">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="pipeline-card-row" style={{ cursor: 'default', pointerEvents: 'none' }}>
-                <div className="pipeline-card-main">
-                  <Skeleton width={i === 1 ? '190px' : i === 2 ? '230px' : '160px'} height="17px" borderRadius="4px" />
-                  <div className="pipeline-card-meta" style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Skeleton width="55px" height="12px" borderRadius="3px" />
-                    <span className="pipeline-card-dot" style={{ opacity: 0.4 }}>·</span>
-                    <Skeleton width="48px" height="12px" borderRadius="3px" />
+          <div className="pipeline-panel">
+            <div className="pipeline-list-head">
+              <span className="pipeline-list-head-cell">
+                {pipelineType === 'cold' ? 'Discovery Pipeline' : 'Pipeline'}
+              </span>
+              <span className="pipeline-list-head-cell">Details</span>
+              <span className="pipeline-list-head-cell is-actions">Actions</span>
+            </div>
+
+            <div className="pipeline-list-body">
+              {[1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="pipeline-list-row"
+                  style={{ pointerEvents: 'none' }}
+                >
+                  <div className="pipeline-row-identity">
+                    <Skeleton width="36px" height="36px" borderRadius="10px" />
+                    <div className="pipeline-row-text">
+                      <Skeleton
+                        width={i === 1 ? '170px' : i === 2 ? '210px' : '140px'}
+                        height="14px"
+                        borderRadius="4px"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pipeline-row-details">
+                    <Skeleton width="150px" height="12px" borderRadius="3px" />
+                    <Skeleton width="104px" height="11px" borderRadius="3px" />
+                  </div>
+
+                  <div className="pipeline-row-actions">
+                    <Skeleton width="104px" height="32px" borderRadius="7px" />
+                    <Skeleton width="32px" height="32px" borderRadius="7px" />
                   </div>
                 </div>
-
-                <div className="pipeline-card-actions" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Skeleton width="110px" height="28px" borderRadius="6px" />
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -2650,7 +2682,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                   <div key={pipe.id} className="pipeline-mobile-overview-row">
                     <div className="pipeline-mobile-overview-left">
                       <div className="pipeline-mobile-overview-icon-box">
-                        <GitFork size={18} style={{ color: '#0f172a' }} />
+                        <GitFork size={17} strokeWidth={1.75} style={{ color: '#475569' }} />
                       </div>
                       <div className="pipeline-mobile-overview-info">
                         <div className="pipeline-mobile-overview-name-row">
@@ -2701,16 +2733,18 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
           <div className="pipeline-view-inner">
             <div className="pipeline-master-header">
               <div className="pipeline-master-title-group">
-                <h1 className="pipeline-master-title">
-                  {pipelineType === 'cold' ? 'Discovery Pipelines' : 'Pipelines'}
-                </h1>
-                <span className="pipeline-master-count">{pipelines.length}</span>
+                <div className="pipeline-master-title-row">
+                  <h1 className="pipeline-master-title">
+                    {pipelineType === 'cold' ? 'Discovery Pipelines' : 'Pipelines'}
+                  </h1>
+                  <span className="pipeline-master-count">{pipelines.length}</span>
+                </div>
               </div>
 
               {canEdit && (
                 <button
                   type="button"
-                  className="btn-minimal-save"
+                  className="pipeline-btn-primary"
                   onClick={handleCreatePipeline}
                 >
                   <Plus size={15} strokeWidth={2} />
@@ -2719,40 +2753,28 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
               )}
             </div>
 
-            <div className="pipeline-cards-list">
+            <div className="pipeline-panel">
+              <div className="pipeline-list-head">
+                <span className="pipeline-list-head-cell">
+                  {pipelineType === 'cold' ? 'Discovery Pipeline' : 'Pipeline'}
+                </span>
+                <span className="pipeline-list-head-cell">Details</span>
+                <span className="pipeline-list-head-cell is-actions">Actions</span>
+              </div>
+
               {pipelines.length === 0 ? (
-                <div
-                  className="pipeline-card-row"
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '48px 24px',
-                    textAlign: 'center',
-                    cursor: 'default',
-                    background: '#ffffff'
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      width: 44,
-                      height: 44,
-                      borderRadius: '50%',
-                      background: '#f8fafc',
-                      color: '#64748b',
-                      marginBottom: 12
-                    }}
-                  >
-                    <Compass size={22} strokeWidth={1.75} />
+                <div className="pipeline-empty-state">
+                  <div className="pipeline-empty-icon">
+                    {pipelineType === 'cold' ? (
+                      <Compass size={20} strokeWidth={1.75} />
+                    ) : (
+                      <GitFork size={20} strokeWidth={1.75} />
+                    )}
                   </div>
-                  <h3 style={{ fontSize: '15px', fontWeight: 600, color: '#0f172a', margin: '0 0 6px 0' }}>
+                  <h3 className="pipeline-empty-title">
                     No {pipelineType === 'cold' ? 'Discovery ' : ''}Pipelines Configured
                   </h3>
-                  <p style={{ fontSize: '13px', color: '#64748b', maxWidth: 380, margin: '0 0 16px 0', lineHeight: 1.5 }}>
+                  <p className="pipeline-empty-text">
                     {pipelineType === 'cold'
                       ? 'Create your first discovery pipeline to configure custom qualification stages, lead distribution, and stage automations.'
                       : 'Create a pipeline to define stages and track your inbound leads.'}
@@ -2760,7 +2782,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                   {canEdit && (
                     <button
                       type="button"
-                      className="btn-minimal-save"
+                      className="pipeline-btn-primary"
                       onClick={handleCreatePipeline}
                     >
                       <Plus size={15} strokeWidth={2} />
@@ -2769,65 +2791,73 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                   )}
                 </div>
               ) : (
-                pipelines.map((pipe) => {
-                  const pipeStages = Array.isArray(pipe.stages) ? pipe.stages : [];
-                  const pipeLeads = allLeads.filter(l => {
-                    if (pipelineType === 'cold') return l.pipeline_id === pipe.id;
-                    return l.pipeline_id === pipe.id || (!l.pipeline_id && pipe.is_default);
-                  });
-                  const form = pipelineType === 'sales' ? connectedForms.find(f => f.pipeline_id === pipe.id) : null;
+                <div className="pipeline-list-body">
+                  {pipelines.map((pipe) => {
+                    const pipeStages = Array.isArray(pipe.stages) ? pipe.stages : [];
+                    const pipeLeads = allLeads.filter(l => {
+                      if (pipelineType === 'cold') return l.pipeline_id === pipe.id;
+                      return l.pipeline_id === pipe.id || (!l.pipeline_id && pipe.is_default);
+                    });
 
-                  return (
-                    <div
-                      key={pipe.id}
-                      className="pipeline-card-row"
-                      onClick={() => handleOpenConfigure(pipe)}
-                    >
-                      <div className="pipeline-card-main">
-                        <h3 className="pipeline-card-title">{pipe.name}</h3>
-                        <div className="pipeline-card-meta">
-                          <span>{pipeStages.length} {pipeStages.length === 1 ? 'stage' : 'stages'}</span>
-                          <span className="pipeline-card-dot">·</span>
-                          <span>{pipeLeads.length} {pipeLeads.length === 1 ? 'lead' : 'leads'}</span>
-                          {form && (
-                            <>
-                              <span className="pipeline-card-dot">·</span>
-                              <span className="pipeline-card-form">
-                                {form.form_name || `Form ${form.form_id}`}
-                              </span>
-                            </>
+                    return (
+                      <div
+                        key={pipe.id}
+                        className="pipeline-list-row"
+                        onClick={() => handleOpenConfigure(pipe)}
+                      >
+                        <div className="pipeline-row-identity">
+                          <div className="pipeline-row-icon">
+                            <GitFork size={16} strokeWidth={1.75} />
+                          </div>
+                          <div className="pipeline-row-text">
+                            <div className="pipeline-row-name-row">
+                              <span className="pipeline-row-name" title={pipe.name}>{pipe.name}</span>
+                              {pipe.is_default && pipe.pipeline_type !== 'cold' && (
+                                <span className="pipeline-row-badge">Default</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="pipeline-row-details">
+                          <span className="pipeline-row-stat">
+                            {pipeStages.length} {pipeStages.length === 1 ? 'stage' : 'stages'}
+                            {' · '}
+                            {pipeLeads.length} {pipeLeads.length === 1 ? 'lead' : 'leads'}
+                          </span>
+                        </div>
+
+                        <div className="pipeline-row-actions">
+                          <button
+                            type="button"
+                            className="pipeline-row-configure"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenConfigure(pipe);
+                            }}
+                          >
+                            <span>Configure</span>
+                            <ArrowRight size={14} strokeWidth={2} />
+                          </button>
+
+                          {canDelete && (
+                            <button
+                              type="button"
+                              className="pipeline-row-delete"
+                              disabled={pipelines.length <= 1}
+                              onClick={(e) => handleDeletePipeline(pipe, e)}
+                              title={pipelines.length <= 1 ? 'Minimum 1 pipeline required' : 'Delete pipeline'}
+                              aria-label={`Delete ${pipe.name}`}
+                            >
+                              <Trash2 size={15} />
+                            </button>
                           )}
                         </div>
                       </div>
-
-                      <div className="pipeline-card-actions">
-                        <button
-                          type="button"
-                          className="btn-card-configure"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleOpenConfigure(pipe);
-                          }}
-                        >
-                          <span>Configure</span>
-                          <ArrowRight size={14} strokeWidth={2} />
-                        </button>
-
-                        {canDelete && (
-                          <button
-                            type="button"
-                            className="btn-card-delete"
-                            disabled={pipelines.length <= 1}
-                            onClick={(e) => handleDeletePipeline(pipe, e)}
-                            title={pipelines.length <= 1 ? 'Minimum 1 pipeline required' : 'Delete pipeline'}
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                }))}
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -4660,6 +4690,90 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
           <span>{toast}</span>
         </div>
       )}
+
+      {/* Delete Pipeline Confirmation Modal */}
+      {pipelineToDelete && (() => {
+        const deleteLeads = allLeads.filter(
+          l => l.pipeline_id === pipelineToDelete.id || (!l.pipeline_id && pipelineToDelete.is_default)
+        );
+        const otherPipelines = pipelines.filter(p => p.id !== pipelineToDelete.id);
+        const fallbackPipeline = otherPipelines.find(p => p.is_default) || otherPipelines[0] || null;
+
+        return createPortal(
+          <div
+            className="admin-modal-backdrop"
+            onClick={() => !isDeletingPipeline && setPipelineToDelete(null)}
+          >
+            <div
+              className="admin-modal-card admin-modal-delete"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="pipeline-delete-title"
+            >
+              <div className="admin-modal-header">
+                <div
+                  className="admin-modal-title-group"
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: '10px' }}
+                >
+                  <div className="admin-delete-icon-badge">
+                    <Trash2 size={16} strokeWidth={2} />
+                  </div>
+                  <div>
+                    <h2 className="admin-modal-title" id="pipeline-delete-title">
+                      Delete Pipeline
+                    </h2>
+                    <span className="admin-modal-subtitle">Confirm permanent removal</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="admin-modal-close-btn"
+                  onClick={() => setPipelineToDelete(null)}
+                  aria-label="Close"
+                  disabled={isDeletingPipeline}
+                >
+                  <X size={16} strokeWidth={1.8} />
+                </button>
+              </div>
+
+              <div className="admin-modal-body">
+                <p className="admin-delete-prompt">
+                  Are you sure you want to delete <strong>{pipelineToDelete.name}</strong>?
+                </p>
+
+                <div className="admin-delete-warning-banner">
+                  <span>
+                    {deleteLeads.length > 0 && fallbackPipeline
+                      ? `${deleteLeads.length} ${deleteLeads.length === 1 ? 'lead' : 'leads'} will be moved to "${fallbackPipeline.name}". This action cannot be undone.`
+                      : 'This action cannot be undone.'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="admin-modal-footer">
+                <button
+                  type="button"
+                  className="btn-minimal"
+                  onClick={() => setPipelineToDelete(null)}
+                  disabled={isDeletingPipeline}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn-danger-confirm"
+                  onClick={handleConfirmDeletePipeline}
+                  disabled={isDeletingPipeline}
+                >
+                  {isDeletingPipeline ? 'Deleting…' : 'Delete Pipeline'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
 
       {/* Discovery Run Modal / Preview Dialog */}
       {discoveryRunModal && (
