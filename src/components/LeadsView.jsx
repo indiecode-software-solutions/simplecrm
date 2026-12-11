@@ -5210,6 +5210,32 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                         </div>
                       </div>
 
+                      {activePipelineFields
+                        .filter((f) => !['name', 'phone', 'email', 'city'].includes(f.key?.toLowerCase()))
+                        .map((field) => {
+                          const currentVal = getLeadFieldValue(selectedLead, field);
+                          const targetKey = field.mapped_question || field.key;
+
+                          return (
+                            <div key={field.key} className="lead-admin-row">
+                              <div className="lead-admin-field">{field.label}</div>
+                              <div className="lead-admin-val">
+                                {canEditLead ? (
+                                  <input
+                                    type="text"
+                                    className="lead-prop-custom-input"
+                                    placeholder={`Enter ${field.label.toLowerCase()}...`}
+                                    value={currentVal || ''}
+                                    onChange={(e) => handleUpdateCustomProperty(selectedLead.id, targetKey, e.target.value)}
+                                  />
+                                ) : (
+                                  currentVal || '—'
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+
                       <div className="lead-admin-row">
                         <div className="lead-admin-field is-top">Internal Notes</div>
                         <div className="lead-admin-val">
@@ -5224,49 +5250,6 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                       </div>
                     </div>
                   </div>
-
-                  {/* PIPELINE CONFIGURED FIELDS SECTION */}
-                  {(() => {
-                    const extraPipelineFields = activePipelineFields.filter(
-                      (f) => !['name', 'phone', 'email', 'city'].includes(f.key?.toLowerCase())
-                    );
-                    if (extraPipelineFields.length === 0) return null;
-                    return (
-                      <div className="lead-admin-panel">
-                        <div className="lead-admin-panel-head">
-                          <span className="lead-admin-panel-title">Pipeline Fields</span>
-                          <span className="lead-admin-panel-count">
-                            {extraPipelineFields.length}
-                          </span>
-                        </div>
-                        <div className="lead-admin-rows">
-                          {extraPipelineFields.map((field) => {
-                            const currentVal = getLeadFieldValue(selectedLead, field);
-                            const targetKey = field.mapped_question || field.key;
-
-                            return (
-                              <div key={field.key} className="lead-admin-row">
-                                <div className="lead-admin-field">{field.label}</div>
-                                <div className="lead-admin-val">
-                                  {canEditLead ? (
-                                    <input
-                                      type="text"
-                                      className="lead-prop-custom-input"
-                                      placeholder={`Enter ${field.label.toLowerCase()}...`}
-                                      value={currentVal || ''}
-                                      onChange={(e) => handleUpdateCustomProperty(selectedLead.id, targetKey, e.target.value)}
-                                    />
-                                  ) : (
-                                    currentVal || '—'
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })()}
 
                   {/* Unmapped / Form Submission / Discovery Data */}
                   {(() => {
