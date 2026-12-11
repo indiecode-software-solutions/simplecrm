@@ -824,6 +824,8 @@
   flex-direction: column;
   gap: 7px;
   background-color: #ffffff;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
   transition: background-color 0.15s ease, box-shadow 0.15s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
   flex-shrink: 0;
   cursor: pointer;
@@ -4247,41 +4249,30 @@
 
 
 /* ==========================================================================
-   Lead Card Cinematic 3D Cascade Entrance
+   Lead Card Cinematic Diagonal Wave Entrance (Pure GPU transform + opacity)
    ========================================================================== */
 @keyframes leadCardEntrance {
   0% {
     opacity: 0;
-    transform: perspective(1000px) translate3d(0, 38px, -45px) rotateX(9deg) scale(0.93);
-    filter: blur(5px);
-    box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0);
+    transform: translate3d(0, 28px, 0) scale(0.955);
   }
-  58% {
+  65% {
     opacity: 1;
-    transform: perspective(1000px) translate3d(0, -4px, 8px) rotateX(-1.4deg) scale(1.012);
-    filter: blur(0px);
-    box-shadow: 0 20px 38px -10px rgba(15, 23, 42, 0.16);
-  }
-  82% {
-    transform: perspective(1000px) translate3d(0, 1px, 0) rotateX(0.3deg) scale(0.998);
-    box-shadow: 0 4px 10px -2px rgba(15, 23, 42, 0.08);
+    transform: translate3d(0, -3px, 0) scale(1.006);
   }
   100% {
     opacity: 1;
-    transform: perspective(1000px) translate3d(0, 0, 0) rotateX(0deg) scale(1);
-    filter: blur(0px);
-    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.06), 0 1px 2px -1px rgba(0, 0, 0, 0.05);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 .lead-card-item.lead-card-entrance {
-  animation: leadCardEntrance 0.78s cubic-bezier(0.22, 1, 0.36, 1) var(--lead-enter-delay, 0ms) backwards;
-  transform-origin: center top;
+  animation: leadCardEntrance 0.62s cubic-bezier(0.22, 1, 0.36, 1) var(--lead-enter-delay, 0ms) backwards;
 }
 
 /* Subtle hover lift without fighting drag or open dropdowns */
 .lead-card-item:not(.is-dragging):not(.has-open-dropdown):hover {
-  transform: translateY(-2px);
+  transform: translate3d(0, -2px, 0);
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
 }
 

@@ -2439,7 +2439,12 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     cardIndex = 0
   ) => {
     const anim = animatingLeads[lead.id];
-    const shouldEnter = !anim && !suppressEntranceRef.current.has(lead.id);
+    // Only animate above-the-fold cards (first 7 per column) so large boards render at 120fps without compositor flicker
+    const shouldEnter =
+      !anim &&
+      colIndex < 8 &&
+      cardIndex < 7 &&
+      !suppressEntranceRef.current.has(lead.id);
     let animClass = shouldEnter ? 'lead-card-entrance' : '';
     if (anim) {
       if (anim.phase === 'exit') {
@@ -2449,7 +2454,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       }
     }
 
-    const enterDelayMs = Math.min(colIndex, 6) * 55 + Math.min(cardIndex, 9) * 48;
+    const enterDelayMs = colIndex * 50 + cardIndex * 42;
     const isStageOpen = openDropdownLeadId === lead.id;
     const isAssigneeOpen = openAssigneeLeadId === lead.id;
     const isOpen = isStageOpen || isAssigneeOpen;
