@@ -786,17 +786,31 @@ export default function DashboardView({
     return `₹${num.toLocaleString('en-IN')}`;
   };
 
+  // Exclude discovery/cold leads from all dashboard & analytics data measurements
+  const coldPipelineIds = useMemo(() => {
+    const set = new Set();
+    (pipelinesList || []).forEach((p) => {
+      if (p.pipeline_type === 'cold' && p.id) set.add(p.id);
+    });
+    return set;
+  }, [pipelinesList]);
+
+  const measuredLeads = useMemo(
+    () => (leads || []).filter((l) => l.pipeline_type !== 'cold' && !coldPipelineIds.has(l.pipeline_id)),
+    [leads, coldPipelineIds]
+  );
+
   // Scoped leads & deals based on user permissions
   const scopedLeads = useMemo(() => {
-    if (isDashboardGlobal) return leads;
+    if (isDashboardGlobal) return measuredLeads;
     const userName = (user.name || '').toLowerCase().trim();
     const userEmail = (user.email || '').toLowerCase().trim();
     const userId = (user.id || '').toLowerCase().trim();
-    return leads.filter((l) => {
+    return measuredLeads.filter((l) => {
       const assigned = (l.assigned_to || l.assignedTo || '').toLowerCase().trim();
       return assigned && (assigned === userName || assigned === userEmail || (userId && assigned === userId));
     });
-  }, [leads, isDashboardGlobal, user]);
+  }, [measuredLeads, isDashboardGlobal, user]);
 
   const scopedDeals = useMemo(() => {
     if (isDashboardGlobal) return deals;
@@ -811,9 +825,9 @@ export default function DashboardView({
 
   // Analytics leads & deals based on analytics permission scope
   const analyticsLeads = useMemo(() => {
-    if (isAnalyticsGlobal) return leads;
+    if (isAnalyticsGlobal) return measuredLeads;
     return scopedLeads;
-  }, [leads, scopedLeads, isAnalyticsGlobal]);
+  }, [measuredLeads, scopedLeads, isAnalyticsGlobal]);
 
   const analyticsDeals = useMemo(() => {
     if (isAnalyticsGlobal) return deals;

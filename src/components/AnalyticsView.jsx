@@ -878,10 +878,10 @@ function AnalyticsSkeleton({ isGlobal = true }) {
 }
 
 export default function AnalyticsView({
-  leads = [],
+  leads: rawLeads = [],
   deals = [],
   users = [],
-  pipelines = [],
+  pipelines: rawPipelines = [],
   activities = [],
   isLoading = false,
   isGlobal = true,
@@ -891,6 +891,25 @@ export default function AnalyticsView({
   isLoadingAdBudget = false,
   onNavigate = null
 }) {
+  // Exclude discovery/cold pipelines and their leads from all analytics measurements
+  const coldPipelineIds = useMemo(() => {
+    const set = new Set();
+    (rawPipelines || []).forEach((p) => {
+      if (p.pipeline_type === 'cold' && p.id) set.add(p.id);
+    });
+    return set;
+  }, [rawPipelines]);
+
+  const pipelines = useMemo(
+    () => (rawPipelines || []).filter((p) => p.pipeline_type !== 'cold'),
+    [rawPipelines]
+  );
+
+  const leads = useMemo(
+    () => (rawLeads || []).filter((l) => l.pipeline_type !== 'cold' && !coldPipelineIds.has(l.pipeline_id)),
+    [rawLeads, coldPipelineIds]
+  );
+
   const hasBudgetAccess = canViewAdBudget ?? (currentUser?.role === 'admin' || hasPermission(currentUser, 'admin', 'view_ad_budget') || hasPermission(currentUser, 'admin', 'manage_meta'));
 
   if (isLoading) {
