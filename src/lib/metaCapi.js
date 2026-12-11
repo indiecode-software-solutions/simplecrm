@@ -4,7 +4,7 @@
  */
 
 import { supabase } from './supabase';
-import { getActiveCompanyId } from './tenant';
+import { getActiveCompanyId, readTenantString } from './tenant';
 
 const API_VERSION = 'v20.0';
 
@@ -128,48 +128,93 @@ export function normalizeCity(city) {
 }
 
 /**
- * Fetch Meta Datasets and Pixels available under the connected Ad Account
+ * Fetch Meta Datasets and Pixels available under the connected Ad Account.
+ * Automatically tries candidate user/business tokens since Page tokens cannot read Ad Account edges.
  */
-export async function fetchAdAccountDatasets(adAccountId, accessToken) {
-  if (!adAccountId || !accessToken) return [];
+export async function fetchAdAccountDatasets(adAccountId, accessToken, fallbackTokens = []) {
+  if (!adAccountId && !accessToken && (!fallbackTokens || fallbackTokens.length === 0)) return [];
 
-  const cleanActId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+  const cleanActId = adAccountId
+    ? (String(adAccountId).startsWith('act_') ? String(adAccountId) : `act_${adAccountId}`)
+    : '';
+
+  const candidateTokens = Array.from(
+    new Set(
+      [
+        typeof localStorage !== 'undefined' ? readTenantString('crm_meta_user_token') : null,
+        accessToken,
+        ...(Array.isArray(fallbackTokens) ? fallbackTokens : [fallbackTokens])
+      ].filter((t) => t && typeof t === 'string' && t.trim().length > 15)
+    )
+  );
+
   const datasets = [];
+  const seenIds = new Set();
+  const pushItem = (item) => {
+    if (!item?.id || seenIds.has(String(item.id))) return;
+    seenIds.add(String(item.id));
+    datasets.push({ ...item, id: String(item.id) });
+  };
 
-  try {
-    // 1. Fetch Offline Conversion Datasets
-    const dsUrl = `https://graph.facebook.com/${API_VERSION}/${cleanActId}/offline_conversion_data_sets?fields=id,name,description&access_token=${accessToken}`;
-    const dsRes = await fetch(dsUrl);
-    const dsData = await dsRes.json();
-    if (Array.isArray(dsData?.data)) {
-      dsData.data.forEach(d => {
-        datasets.push({
-          id: d.id,
-          name: d.name || `Dataset ${d.id}`,
-          type: 'Dataset',
-          description: d.description || 'Offline / CRM Dataset'
-        });
-      });
-    }
+  for (const tok of candidateTokens) {
+    const cleanTok = tok.trim();
+    try {
+      if (cleanActId) {
+        const [dsRes, pxRes] = await Promise.all([
+          fetch(`https://graph.facebook.com/${API_VERSION}/${cleanActId}/offline_conversion_data_sets?fields=id,name,description&access_token=${cleanTok}`),
+          fetch(`https://graph.facebook.com/${API_VERSION}/${cleanActId}/adspixels?fields=id,name&access_token=${cleanTok}`)
+        ]);
+        const [dsData, pxData] = await Promise.all([
+          dsRes.json().catch(() => ({})),
+          pxRes.json().catch(() => ({}))
+        ]);
 
-    // 2. Fetch Ads Pixels (Datasets & Pixels are unified in modern Meta Graph API)
-    const pxUrl = `https://graph.facebook.com/${API_VERSION}/${cleanActId}/adspixels?fields=id,name&access_token=${accessToken}`;
-    const pxRes = await fetch(pxUrl);
-    const pxData = await pxRes.json();
-    if (Array.isArray(pxData?.data)) {
-      pxData.data.forEach(p => {
-        if (!datasets.some(d => d.id === p.id)) {
-          datasets.push({
-            id: p.id,
-            name: p.name || `Pixel ${p.id}`,
-            type: 'Pixel / Web Dataset',
-            description: 'Meta Pixel ID'
+        if (Array.isArray(dsData?.data)) {
+          dsData.data.forEach((d) =>
+            pushItem({
+              id: d.id,
+              name: d.name || `Dataset ${d.id}`,
+              type: 'Dataset',
+              description: d.description || 'Offline / CRM Dataset'
+            })
+          );
+        }
+        if (Array.isArray(pxData?.data)) {
+          pxData.data.forEach((p) =>
+            pushItem({
+              id: p.id,
+              name: p.name || `Pixel ${p.id}`,
+              type: 'Pixel / Web Dataset',
+              description: 'Meta Pixel ID'
+            })
+          );
+        }
+      }
+
+      // Fallback: Business Portfolio-owned Pixels
+      if (datasets.length === 0) {
+        const bizRes = await fetch(
+          `https://graph.facebook.com/${API_VERSION}/me/businesses?fields=id,name,owned_pixels{id,name}&limit=25&access_token=${cleanTok}`
+        );
+        const bizData = await bizRes.json().catch(() => ({}));
+        if (Array.isArray(bizData?.data)) {
+          bizData.data.forEach((biz) => {
+            (biz.owned_pixels?.data || []).forEach((p) =>
+              pushItem({
+                id: p.id,
+                name: p.name ? `${p.name} (${biz.name})` : `Pixel ${p.id}`,
+                type: 'Business Pixel',
+                description: biz.name || 'Meta Business Pixel'
+              })
+            );
           });
         }
-      });
+      }
+
+      if (datasets.length > 0) break;
+    } catch (err) {
+      console.warn('[Meta CAPI] Could not fetch Datasets from Graph API:', err);
     }
-  } catch (err) {
-    console.warn('[Meta CAPI] Could not fetch Datasets from Graph API:', err);
   }
 
   return datasets;

@@ -124,7 +124,7 @@ export const loadMetaSdk = (appId = DEFAULT_APP_ID) => {
 export const loginWithMeta = async (appId = DEFAULT_APP_ID) => {
   return openMetaOAuthPopup({
     appId,
-    scope: 'pages_show_list,pages_read_engagement,pages_manage_ads,leads_retrieval,pages_manage_metadata,ads_read'
+    scope: 'pages_show_list,pages_read_engagement,pages_manage_ads,leads_retrieval,pages_manage_metadata,ads_read,business_management'
   });
 };
 
@@ -147,7 +147,82 @@ export const fetchUserPages = async (userAccessToken) => {
     }
     url = data.paging?.next || null;
   }
+
+  // Fallback for Business Portfolio-owned Pages if /me/accounts returned empty
+  if (allPages.length === 0) {
+    try {
+      const bizRes = await fetch(
+        `https://graph.facebook.com/${API_VERSION}/me/businesses?fields=id,name,owned_pages{id,name,access_token,category},client_pages{id,name,access_token,category}&limit=50&access_token=${userAccessToken}`
+      );
+      const bizData = await bizRes.json();
+      if (Array.isArray(bizData?.data)) {
+        const seenIds = new Set();
+        bizData.data.forEach((biz) => {
+          const candidates = [
+            ...(biz.owned_pages?.data || []),
+            ...(biz.client_pages?.data || [])
+          ];
+          candidates.forEach((page) => {
+            if (page?.id && !seenIds.has(page.id)) {
+              seenIds.add(page.id);
+              allPages.push({
+                ...page,
+                access_token: page.access_token || userAccessToken
+              });
+            }
+          });
+        });
+      }
+    } catch (err) {
+      console.warn('Business pages fallback check skipped:', err);
+    }
+  }
+
   return allPages;
+};
+
+/**
+ * Inspect connected user, granted permissions, and lightweight /me/accounts fallback
+ * when fetchUserPages returns no pages so we can report the exact cause.
+ */
+export const diagnoseEmptyMetaPages = async (userAccessToken) => {
+  const result = {
+    user: null,
+    grantedPermissions: [],
+    declinedPermissions: [],
+    pagesWithoutToken: []
+  };
+
+  try {
+    const [meRes, permRes, litePagesRes] = await Promise.all([
+      fetch(`https://graph.facebook.com/${API_VERSION}/me?fields=id,name&access_token=${userAccessToken}`),
+      fetch(`https://graph.facebook.com/${API_VERSION}/me/permissions?access_token=${userAccessToken}`),
+      fetch(`https://graph.facebook.com/${API_VERSION}/me/accounts?fields=id,name,category&limit=25&access_token=${userAccessToken}`)
+    ]);
+
+    const [meData, permData, liteData] = await Promise.all([
+      meRes.json().catch(() => ({})),
+      permRes.json().catch(() => ({})),
+      litePagesRes.json().catch(() => ({}))
+    ]);
+
+    if (meData && !meData.error) {
+      result.user = meData;
+    }
+    if (Array.isArray(permData?.data)) {
+      permData.data.forEach((entry) => {
+        if (entry.status === 'granted') result.grantedPermissions.push(entry.permission);
+        else result.declinedPermissions.push(`${entry.permission} (${entry.status})`);
+      });
+    }
+    if (Array.isArray(liteData?.data)) {
+      result.pagesWithoutToken = liteData.data;
+    }
+  } catch (err) {
+    console.warn('Meta page diagnostics failed:', err);
+  }
+
+  return result;
 };
 
 /**

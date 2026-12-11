@@ -47,6 +47,7 @@ import {
 import {
   loginWithMeta,
   fetchUserPages,
+  diagnoseEmptyMetaPages,
   fetchUserAdAccounts,
   subscribePageWebhook,
   fetchPageLeadForms,
@@ -543,6 +544,7 @@ export default function MetaIntegrationView({ currentUser }) {
         setAdBudget(b);
         writeTenantCache('crm_cached_ad_budget', b, activeCompanyId);
       }
+      loadDatasets(cleanId, userTok || waAccess || config.access_token);
     } catch (err) {
       console.warn('Could not fetch budget after switching ad account:', err);
     } finally {
@@ -641,7 +643,9 @@ export default function MetaIntegrationView({ currentUser }) {
   };
 
   const loadDatasets = async (actId, token, isUserAction = false) => {
-    if (!actId || !token) {
+    const userTok = fbUserToken || readTenantString('crm_meta_user_token', null, activeCompanyId);
+    const primaryTok = userTok || token || config.whatsapp_access_token || config.access_token;
+    if (!actId || !primaryTok) {
       if (isUserAction) {
         setCapiTestFeedback({ type: 'error', message: 'No Ad Account ID or Access Token configured yet.' });
       }
@@ -650,7 +654,11 @@ export default function MetaIntegrationView({ currentUser }) {
     setIsLoadingDatasets(true);
     if (isUserAction) setCapiTestFeedback(null);
     try {
-      const dsets = await fetchAdAccountDatasets(actId, token);
+      const dsets = await fetchAdAccountDatasets(actId, primaryTok, [
+        token,
+        config.whatsapp_access_token,
+        config.access_token
+      ]);
       setAvailableDatasets(dsets);
       if (isUserAction) {
         if (dsets.length > 0) {
@@ -658,7 +666,7 @@ export default function MetaIntegrationView({ currentUser }) {
         } else {
           setCapiTestFeedback({
             type: 'info',
-            message: 'No Datasets or Pixels were found under this connected account via Graph API. If you only run Lead Gen forms, create a Dataset in Meta Events Manager in 1 minute and paste the ID below.'
+            message: 'No Datasets or Pixels were returned by Graph API for this Ad Account. You can still paste your Dataset / Pixel ID directly below.'
           });
         }
       }
@@ -1136,7 +1144,32 @@ export default function MetaIntegrationView({ currentUser }) {
       ]);
 
       if (!pages || pages.length === 0) {
-        throw new Error('No Facebook Pages found. Make sure the token has access to at least one Business Page.');
+        const diag = await diagnoseEmptyMetaPages(effectiveUserToken);
+        console.warn('Meta Empty Pages Diagnostics:', diag);
+
+        const who = diag.user?.name ? ` as ${diag.user.name}` : '';
+        const hasShowList = diag.grantedPermissions.includes('pages_show_list');
+        const grantedText = diag.grantedPermissions.length > 0 ? diag.grantedPermissions.join(', ') : 'none';
+
+        if (!hasShowList) {
+          const declinedText = diag.declinedPermissions.length > 0
+            ? ` Declined: ${diag.declinedPermissions.join(', ')}.`
+            : '';
+          throw new Error(
+            `Connected${who}, but Meta withheld "pages_show_list" permission (Granted: ${grantedText}).${declinedText} Remove SimpleCRM in facebook.com/settings?tab=business_tools and reconnect.`
+          );
+        }
+
+        if (diag.pagesWithoutToken.length > 0) {
+          const pageNames = diag.pagesWithoutToken.map((p) => p.name || p.id).join(', ');
+          throw new Error(
+            `Meta sees Page(s) (${pageNames}) for${who || ' this account'}, but did not issue a Page access token. Grant Full Control (Manage) access on the Page in Meta Business Settings.`
+          );
+        }
+
+        throw new Error(
+          `Connected${who} with pages_show_list granted (Granted: ${grantedText}), but Meta returned 0 Pages (Ad Accounts found: ${adAccounts?.length || 0}).`
+        );
       }
 
       setIsScanningPages(true);
@@ -1357,8 +1390,11 @@ export default function MetaIntegrationView({ currentUser }) {
       setFbSuccessBanner(`Connected successfully to "${selectedPage.name}" with ${chosenForms.length} form(s)!`);
       setTimeout(() => setFbSuccessBanner(''), 6000);
 
-      // Re-verify in background to confirm live token health
+      // Re-verify in background to confirm live token health & discover datasets
       checkTokenHealth(pageToken);
+      if (updatedConfig.ad_account_id) {
+        loadDatasets(updatedConfig.ad_account_id, fbUserToken || pageToken);
+      }
     } catch (err) {
       console.error('Error confirming asset selection:', err);
       setFbConnectError(err.message || 'Failed to complete connection.');
@@ -2653,9 +2689,30 @@ export default function MetaIntegrationView({ currentUser }) {
                 <>
                   {capiTestFeedback && (
                     <div className="fb-capi-feedback-wrap">
-                      <div className={`meta-sync-banner ${capiTestFeedback.type === 'error' ? 'error' : 'success'}`} style={{ margin: 0 }}>
-                        {capiTestFeedback.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
+                      <div
+                        className={`meta-sync-banner ${
+                          capiTestFeedback.type === 'error'
+                            ? 'error'
+                            : capiTestFeedback.type === 'info'
+                              ? 'info'
+                              : 'success'
+                        }`}
+                        style={{ margin: 0, alignItems: 'center' }}
+                      >
+                        {capiTestFeedback.type === 'error' || capiTestFeedback.type === 'info' ? (
+                          <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                        ) : (
+                          <CheckCircle2 size={15} style={{ flexShrink: 0 }} />
+                        )}
                         <div style={{ flex: 1 }}>{capiTestFeedback.message}</div>
+                        <button
+                          type="button"
+                          className="fb-btn-ghost"
+                          onClick={() => setCapiTestFeedback(null)}
+                          aria-label="Dismiss message"
+                        >
+                          <X size={13} />
+                        </button>
                       </div>
                     </div>
                   )}
@@ -2727,6 +2784,9 @@ export default function MetaIntegrationView({ currentUser }) {
                                   }}
                                   options={[
                                     { value: '', label: 'None (Do not sync)' },
+                                    ...(pipeDsVal && !availableDatasets.some((d) => String(d.id) === String(pipeDsVal))
+                                      ? [{ value: pipeDsVal, label: `Saved ID (${pipeDsVal})`, sublabel: 'Configured manually' }]
+                                      : []),
                                     ...availableDatasets.map((d) => ({
                                       value: d.id,
                                       label: d.name,
@@ -2800,6 +2860,9 @@ export default function MetaIntegrationView({ currentUser }) {
                               }}
                               options={[
                                 { value: '', label: 'None (Do not sync)' },
+                                ...(datasetId && !availableDatasets.some((d) => String(d.id) === String(datasetId))
+                                  ? [{ value: datasetId, label: `Saved ID (${datasetId})`, sublabel: 'Configured manually' }]
+                                  : []),
                                 ...availableDatasets.map((d) => ({
                                   value: d.id,
                                   label: d.name,
