@@ -257,6 +257,154 @@ export const fetchPageLeadForms = async (pageId, pageAccessToken) => {
 };
 
 /**
+ * Fetch leads submitted on a specific Facebook Lead Form within an inclusive date range (YYYY-MM-DD).
+ * Queries Meta /{formId}/leads newest-first (without Meta's flaky time_created filtering),
+ * resolves a fresh Page token if needed, and inspects leads_count for diagnostics when empty.
+ */
+export const fetchFormLeadsByDateRange = async ({
+  formId,
+  accessToken,
+  userToken = '',
+  pageId = '',
+  sinceDate,
+  untilDate,
+  maxLeads = 2500
+}) => {
+  if (!formId) {
+    throw new Error('Missing Facebook Lead Form ID.');
+  }
+
+  const parseMetaTime = (isoStr) => {
+    if (!isoStr) return 0;
+    const normalized = String(isoStr).trim().replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+    const ms = new Date(normalized).getTime();
+    return Number.isNaN(ms) ? 0 : ms;
+  };
+
+  const startMs = sinceDate ? new Date(`${sinceDate}T00:00:00`).getTime() : 0;
+  const endMs = untilDate ? new Date(`${untilDate}T23:59:59.999`).getTime() : Date.now();
+  if (sinceDate && untilDate && startMs > endMs) {
+    throw new Error('"From" date cannot be after "To" date.');
+  }
+
+  const resolvePageToken = async (uTok) => {
+    if (!uTok || !pageId) return '';
+    try {
+      const pRes = await fetch(
+        `https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(pageId)}?fields=access_token&access_token=${encodeURIComponent(uTok.trim())}`
+      );
+      const pData = await pRes.json();
+      return pData?.access_token || '';
+    } catch {
+      return '';
+    }
+  };
+
+  let effectiveToken = (accessToken || '').trim();
+  if (!effectiveToken && userToken && pageId) {
+    effectiveToken = await resolvePageToken(userToken);
+  }
+  if (!effectiveToken) {
+    throw new Error('Missing Meta access token. Reconnect Facebook first.');
+  }
+
+  const runUnfilteredFetch = async (tok) => {
+    const params = new URLSearchParams({
+      fields: 'id,created_time,field_data,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name',
+      limit: '100',
+      access_token: tok
+    });
+
+    let url = `https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(formId)}/leads?${params.toString()}`;
+    const matched = [];
+    let totalSeen = 0;
+    let latestCreatedTime = null;
+    let pageCount = 0;
+
+    while (url && matched.length < maxLeads && pageCount < 30) {
+      pageCount++;
+      const res = await fetch(url);
+      const data = await res.json();
+      if (data.error) {
+        const err = new Error(data.error.message || 'Failed to fetch leads from Meta.');
+        err.code = data.error.code;
+        throw err;
+      }
+
+      const batch = Array.isArray(data.data) ? data.data : [];
+      if (batch.length === 0) break;
+
+      let allOlderThanStart = true;
+      for (const item of batch) {
+        totalSeen++;
+        if (!latestCreatedTime && item.created_time) {
+          latestCreatedTime = item.created_time;
+        }
+        const createdMs = parseMetaTime(item.created_time);
+        if (!createdMs || !sinceDate || createdMs >= startMs) {
+          allOlderThanStart = false;
+        }
+        if ((!sinceDate || !createdMs || createdMs >= startMs) && (!untilDate || !createdMs || createdMs <= endMs)) {
+          matched.push(item);
+        }
+      }
+
+      // Meta returns leads newest-first; stop once an entire page predates the range start
+      if (sinceDate && allOlderThanStart) break;
+      url = data.paging?.next || null;
+    }
+
+    return { leads: matched, totalSeen, latestCreatedTime };
+  };
+
+  let outcome;
+  try {
+    outcome = await runUnfilteredFetch(effectiveToken);
+  } catch (err) {
+    const freshPageTok = await resolvePageToken(userToken);
+    if (freshPageTok && freshPageTok !== effectiveToken) {
+      effectiveToken = freshPageTok;
+      outcome = await runUnfilteredFetch(freshPageTok);
+    } else {
+      throw err;
+    }
+  }
+
+  // If 0 total leads came back on the current token, also try a fresh Page token once
+  if (outcome.totalSeen === 0 && userToken && pageId) {
+    const freshPageTok = await resolvePageToken(userToken);
+    if (freshPageTok && freshPageTok !== effectiveToken) {
+      effectiveToken = freshPageTok;
+      const retryOutcome = await runUnfilteredFetch(freshPageTok);
+      if (retryOutcome.totalSeen > 0) {
+        outcome = retryOutcome;
+      }
+    }
+  }
+
+  // Inspect form leads_count if Graph API returned 0 leads total
+  let leadsCount = null;
+  if (outcome.totalSeen === 0) {
+    try {
+      const fRes = await fetch(
+        `https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(formId)}?fields=id,name,leads_count&access_token=${encodeURIComponent(effectiveToken)}`
+      );
+      const fData = await fRes.json();
+      if (typeof fData?.leads_count === 'number') {
+        leadsCount = fData.leads_count;
+      }
+    } catch {
+      // Ignore diagnostic lookup failures
+    }
+  }
+
+  return {
+    ...outcome,
+    leadsCount
+  };
+};
+
+/**
  * Fetch Ad Accounts accessible to the authenticated user
  */
 export const fetchUserAdAccounts = async (primaryToken, fallbackTokens = []) => {

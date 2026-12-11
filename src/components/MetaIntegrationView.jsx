@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
@@ -29,7 +29,9 @@ import {
   ArrowUpRight,
   Activity,
   Database,
-  CheckCheck
+  CheckCheck,
+  Download,
+  ArrowLeft
 } from 'lucide-react';
 import EmailIntegrationView from './EmailIntegrationView';
 import WebsiteFormsView from './WebsiteFormsView';
@@ -51,6 +53,7 @@ import {
   fetchUserAdAccounts,
   subscribePageWebhook,
   fetchPageLeadForms,
+  fetchFormLeadsByDateRange,
   validateMetaToken,
   exchangeForLongLivedUserToken,
   loginWithWhatsApp,
@@ -62,6 +65,10 @@ import {
   fetchWhatsAppTemplates,
   sendWhatsAppMessage
 } from '../lib/whatsapp';
+import {
+  analyzeMetaLeadsForImport,
+  executeMetaLeadsImport
+} from '../lib/metaFormImport';
 import Skeleton from './common/Skeleton';
 import CustomSelect from './common/CustomSelect';
 import '../styles/pipeline.css';
@@ -629,6 +636,21 @@ export default function MetaIntegrationView({ currentUser }) {
   const [capiTestFeedback, setCapiTestFeedback] = useState(null);
   const [capiLogs, setCapiLogs] = useState([]);
   const [isLoadingCapiLogs, setIsLoadingCapiLogs] = useState(false);
+
+  // Meta Form Date-Range Lead Importer Modal States
+  const [importModalForm, setImportModalForm] = useState(null);
+  const [importDatePreset, setImportDatePreset] = useState('7d');
+  const [importSinceDate, setImportSinceDate] = useState('');
+  const [importUntilDate, setImportUntilDate] = useState('');
+  const [importDuplicateMode, setImportDuplicateMode] = useState('enrich'); // 'enrich' | 'skip' | 'import_all'
+  const [isFetchingFormLeads, setIsFetchingFormLeads] = useState(false);
+  const [isExecutingFormImport, setIsExecutingFormImport] = useState(false);
+  const [formImportProgress, setFormImportProgress] = useState(0);
+  const [formImportRawLeads, setFormImportRawLeads] = useState(null);
+  const [formImportMetaInfo, setFormImportMetaInfo] = useState(null);
+  const [formImportExistingLeads, setFormImportExistingLeads] = useState([]);
+  const [formImportError, setFormImportError] = useState('');
+  const [formImportResult, setFormImportResult] = useState(null);
 
   const loadCapiLogs = async () => {
     setIsLoadingCapiLogs(true);
@@ -1527,6 +1549,183 @@ export default function MetaIntegrationView({ currentUser }) {
   };
 
   // =========================================================================
+  // Meta Lead Form Date-Range Backfill Handlers
+  // =========================================================================
+
+  const formatIsoYmd = (dateObj) => {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  const computePresetDateRange = (presetKey) => {
+    const end = new Date();
+    const start = new Date();
+    if (presetKey === 'today') {
+      // same day
+    } else if (presetKey === '7d') {
+      start.setDate(end.getDate() - 6);
+    } else if (presetKey === '30d') {
+      start.setDate(end.getDate() - 29);
+    } else if (presetKey === 'month') {
+      start.setDate(1);
+    }
+    return { since: formatIsoYmd(start), until: formatIsoYmd(end) };
+  };
+
+  const handleOpenFormImportModal = (form) => {
+    const range = computePresetDateRange('7d');
+
+    setImportModalForm(form);
+    setImportDatePreset('7d');
+    setImportSinceDate(range.since);
+    setImportUntilDate(range.until);
+    setImportDuplicateMode('enrich');
+    setIsFetchingFormLeads(false);
+    setIsExecutingFormImport(false);
+    setFormImportProgress(0);
+    setFormImportRawLeads(null);
+    setFormImportMetaInfo(null);
+    setFormImportExistingLeads([]);
+    setFormImportError('');
+    setFormImportResult(null);
+  };
+
+  const handleCloseFormImportModal = () => {
+    if (isFetchingFormLeads || isExecutingFormImport) return;
+    setImportModalForm(null);
+  };
+
+  const handleSelectImportPreset = (presetKey) => {
+    const range = computePresetDateRange(presetKey);
+    setImportDatePreset(presetKey);
+    setImportSinceDate(range.since);
+    setImportUntilDate(range.until);
+    setFormImportRawLeads(null);
+    setFormImportMetaInfo(null);
+    setFormImportResult(null);
+    setFormImportError('');
+  };
+
+  const handleCustomImportDateChange = (field, value) => {
+    setImportDatePreset('custom');
+    if (field === 'since') setImportSinceDate(value);
+    else setImportUntilDate(value);
+    setFormImportRawLeads(null);
+    setFormImportMetaInfo(null);
+    setFormImportResult(null);
+    setFormImportError('');
+  };
+
+  const handleFetchFormLeadsForRange = async () => {
+    if (!importModalForm?.form_id) return;
+    if (!importSinceDate || !importUntilDate) {
+      setFormImportError('Please select both From and To dates.');
+      return;
+    }
+
+    setIsFetchingFormLeads(true);
+    setFormImportError('');
+    setFormImportResult(null);
+    setFormImportMetaInfo(null);
+
+    try {
+      const companyId = activeCompanyId;
+      if (!companyId) throw new Error('No active workspace selected.');
+
+      const userTok = fbUserToken || readTenantString('crm_meta_user_token', null, companyId) || '';
+      const result = await fetchFormLeadsByDateRange({
+        formId: importModalForm.form_id,
+        accessToken: config.access_token || userTok,
+        userToken: userTok,
+        pageId: config.page_id,
+        sinceDate: importSinceDate,
+        untilDate: importUntilDate
+      });
+
+      const rawLeads = Array.isArray(result) ? result : (result?.leads || []);
+      const metaInfo = Array.isArray(result) ? null : {
+        totalSeen: result?.totalSeen ?? rawLeads.length,
+        latestCreatedTime: result?.latestCreatedTime || null,
+        leadsCount: result?.leadsCount ?? null
+      };
+
+      if (metaInfo?.totalSeen === 0 && Number(metaInfo?.leadsCount) > 0) {
+        setFormImportMetaInfo(metaInfo);
+        setFormImportRawLeads(null);
+        setFormImportError(
+          `Meta reports ${metaInfo.leadsCount} lead(s) on this form, but Graph API returned 0. Open Meta Business Settings → Integrations → Leads Access for this Page and ensure SimpleCRM & your account have CRM access.`
+        );
+        return;
+      }
+
+      const { data: existingLeads, error: leadsErr } = await supabase
+        .from('leads')
+        .select('id, leadgen_id, name, phone, email, city, notes, custom_fields')
+        .eq('company_id', companyId);
+      if (leadsErr) throw leadsErr;
+
+      setFormImportMetaInfo(metaInfo);
+      setFormImportExistingLeads(existingLeads || []);
+      setFormImportRawLeads(rawLeads);
+    } catch (err) {
+      console.error('Error fetching Meta form leads:', err);
+      setFormImportError(err.message || 'Failed to fetch leads for this date range.');
+    } finally {
+      setIsFetchingFormLeads(false);
+    }
+  };
+
+  const formImportAnalysis = useMemo(() => {
+    if (!importModalForm || !Array.isArray(formImportRawLeads)) return null;
+    const skipDuplicates = importDuplicateMode !== 'import_all';
+    const enrichDuplicates = importDuplicateMode === 'enrich';
+    return analyzeMetaLeadsForImport({
+      rawLeads: formImportRawLeads,
+      form: importModalForm,
+      existingLeads: formImportExistingLeads,
+      fallbackPipelineId: importModalForm.pipeline_id,
+      pipelines,
+      skipDuplicates,
+      enrichDuplicates
+    });
+  }, [
+    importModalForm,
+    formImportRawLeads,
+    formImportExistingLeads,
+    pipelines,
+    importDuplicateMode
+  ]);
+
+  const handleExecuteFormLeadsImport = async () => {
+    if (!importModalForm || !formImportAnalysis) return;
+    const actionable = formImportAnalysis.stats.ready + formImportAnalysis.stats.enrich;
+    if (actionable === 0) return;
+
+    setIsExecutingFormImport(true);
+    setFormImportError('');
+    setFormImportProgress(0);
+
+    try {
+      const result = await executeMetaLeadsImport({
+        companyId: activeCompanyId,
+        form: importModalForm,
+        analyzedRows: formImportAnalysis.rows,
+        pipelines,
+        currentUser,
+        onProgress: setFormImportProgress
+      });
+      setFormImportResult(result);
+    } catch (err) {
+      console.error('Error importing Meta form leads:', err);
+      setFormImportError(err.message || 'Failed to import leads into CRM.');
+    } finally {
+      setIsExecutingFormImport(false);
+    }
+  };
+
+  // =========================================================================
   // WhatsApp Cloud API Handlers
   // =========================================================================
 
@@ -1950,6 +2149,7 @@ export default function MetaIntegrationView({ currentUser }) {
                           </div>
                         </div>
                         <div className="fb-form-actions">
+                          <Skeleton width="104px" height="32px" borderRadius="8px" />
                           <Skeleton width="122px" height="32px" borderRadius="8px" />
                           <Skeleton width="32px" height="32px" borderRadius="8px" />
                         </div>
@@ -2455,6 +2655,7 @@ export default function MetaIntegrationView({ currentUser }) {
                           </div>
                         </div>
                         <div className="fb-form-actions">
+                          <Skeleton width="104px" height="32px" borderRadius="8px" />
                           <Skeleton width="122px" height="32px" borderRadius="8px" />
                           <Skeleton width="32px" height="32px" borderRadius="8px" />
                         </div>
@@ -2525,6 +2726,15 @@ export default function MetaIntegrationView({ currentUser }) {
                             </div>
 
                             <div className="fb-form-actions">
+                              <button
+                                type="button"
+                                className="fb-btn-secondary fb-btn-sm"
+                                onClick={() => handleOpenFormImportModal(form)}
+                                title="Import past leads from this form by date range"
+                              >
+                                <Download size={13} />
+                                <span>Import Leads</span>
+                              </button>
                               {pipelines.length > 0 && (
                                 <button
                                   type="button"
@@ -3689,6 +3899,332 @@ export default function MetaIntegrationView({ currentUser }) {
               >
                 Close
               </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Meta Lead Form Date-Range Import Modal */}
+      {importModalForm && createPortal(
+        <div className="meta-modal-backdrop" onClick={handleCloseFormImportModal}>
+          <div className="meta-modal fb-import-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="meta-modal-header fb-import-modal-head">
+              <div className="fb-import-modal-title-wrap">
+                <h3 className="meta-modal-title">Import Leads</h3>
+                <p className="meta-modal-subtitle">
+                  {importModalForm.form_name || `Form ${importModalForm.form_id}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="meta-modal-close-btn"
+                onClick={handleCloseFormImportModal}
+                disabled={isFetchingFormLeads || isExecutingFormImport}
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="meta-modal-body">
+              {formImportError && (
+                <div className="meta-sync-banner error" style={{ margin: 0, alignItems: 'center' }}>
+                  <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                  <div style={{ flex: 1 }}>{formImportError}</div>
+                </div>
+              )}
+
+              {formImportResult ? (
+                <div className="fb-import-result-box">
+                  <CheckCircle2 size={18} color="#166534" style={{ flexShrink: 0, marginTop: 1 }} />
+                  <div className="fb-import-result-copy">
+                    <span className="fb-import-result-title">Import Complete</span>
+                    <span className="fb-import-result-desc">
+                      Imported {formImportResult.imported} new {formImportResult.imported === 1 ? 'lead' : 'leads'}
+                      {formImportResult.enriched > 0
+                        ? `, enriched ${formImportResult.enriched} existing ${formImportResult.enriched === 1 ? 'lead' : 'leads'}`
+                        : ''}
+                      {formImportResult.skippedDuplicates > 0
+                        ? `, skipped ${formImportResult.skippedDuplicates} ${formImportResult.skippedDuplicates === 1 ? 'duplicate' : 'duplicates'}`
+                        : ''}.
+                    </span>
+                  </div>
+                </div>
+              ) : formImportAnalysis && formImportAnalysis.rows.length > 0 ? (
+                <>
+                  <div className="fb-panel fb-import-table-card">
+                    <div className="fb-panel-head fb-import-preview-head">
+                      <div className="fb-panel-head-left">
+                        <span className="fb-panel-title">Fetched Leads</span>
+                        <span className="fb-panel-count">{formImportAnalysis.stats.total}</span>
+                      </div>
+                      <span className="fb-import-summary-inline">
+                        {[
+                          formImportAnalysis.stats.ready > 0 ? `${formImportAnalysis.stats.ready} new` : null,
+                          formImportAnalysis.stats.enrich > 0 ? `${formImportAnalysis.stats.enrich} enrich` : null,
+                          formImportAnalysis.stats.duplicate > 0 ? `${formImportAnalysis.stats.duplicate} skipped` : null
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || '0 leads'}
+                      </span>
+                    </div>
+
+                    <div className="fb-import-table-scroll">
+                      <table className="fb-import-table">
+                        <thead>
+                          <tr>
+                            <th>Lead</th>
+                            <th>Contact</th>
+                            <th>Date</th>
+                            <th style={{ textAlign: 'right' }}>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {formImportAnalysis.rows.map((row) => (
+                            <tr key={row.leadgenId || row.rowNum}>
+                              <td>
+                                <div className="fb-import-cell-name">{row.name}</div>
+                                {row.campaignName && (
+                                  <div className="fb-import-cell-sub">{row.campaignName}</div>
+                                )}
+                              </td>
+                              <td>
+                                <div className="fb-import-cell-contact">{row.phone || row.email || '—'}</div>
+                                {row.phone && row.email && (
+                                  <div className="fb-import-cell-sub">{row.email}</div>
+                                )}
+                              </td>
+                              <td className="fb-import-cell-date">{row.date}</td>
+                              <td style={{ textAlign: 'right' }}>
+                                <span className={`fb-import-row-badge is-${row.status}`} title={row.reason}>
+                                  {row.status === 'ready'
+                                    ? 'New'
+                                    : row.status === 'enrich'
+                                      ? 'Enrich'
+                                      : 'Skip'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {isExecutingFormImport && (
+                    <div className="fb-import-progress-wrap">
+                      <div className="fb-import-progress-track">
+                        <div
+                          className="fb-import-progress-fill"
+                          style={{ width: `${formImportProgress}%` }}
+                        />
+                      </div>
+                      <span className="fb-import-progress-text">Importing... {formImportProgress}%</span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {formImportAnalysis && formImportAnalysis.rows.length === 0 && (
+                    <div className="meta-sync-banner info" style={{ margin: 0, alignItems: 'center' }}>
+                      <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                      <div style={{ flex: 1 }}>
+                        {formImportMetaInfo?.totalSeen > 0
+                          ? `No leads found between ${importSinceDate} and ${importUntilDate} (${formImportMetaInfo.totalSeen} found on Meta; latest is from ${String(formImportMetaInfo.latestCreatedTime || '').slice(0, 10)}).`
+                          : formImportMetaInfo?.leadsCount === 0
+                            ? 'Meta Graph API returned 0 total leads on this form (leads older than 90 days are purged by Meta).'
+                            : `No leads found between ${importSinceDate} and ${importUntilDate}.`}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Date Range Card */}
+                  <div className="fb-panel fb-import-section-card">
+                    <div className="fb-panel-head fb-import-card-head">
+                      <span className="fb-panel-title">Date Range</span>
+                      <div className="fb-import-presets">
+                        {[
+                          { key: 'today', label: 'Today' },
+                          { key: '7d', label: '7 days' },
+                          { key: '30d', label: '30 days' },
+                          { key: 'month', label: 'This month' }
+                        ].map((preset) => (
+                          <button
+                            key={preset.key}
+                            type="button"
+                            className={`fb-import-preset-btn ${importDatePreset === preset.key ? 'active' : ''}`}
+                            onClick={() => handleSelectImportPreset(preset.key)}
+                            disabled={isFetchingFormLeads || isExecutingFormImport}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="fb-import-date-row">
+                      <div className="fb-import-date-cell">
+                        <span className="fb-import-cell-label">From</span>
+                        <input
+                          type="date"
+                          className="fb-input fb-import-date-input"
+                          value={importSinceDate}
+                          max={importUntilDate || undefined}
+                          onChange={(e) => handleCustomImportDateChange('since', e.target.value)}
+                          disabled={isFetchingFormLeads || isExecutingFormImport}
+                          aria-label="From date"
+                        />
+                      </div>
+                      <div className="fb-import-date-cell">
+                        <span className="fb-import-cell-label">To</span>
+                        <input
+                          type="date"
+                          className="fb-input fb-import-date-input"
+                          value={importUntilDate}
+                          min={importSinceDate || undefined}
+                          onChange={(e) => handleCustomImportDateChange('until', e.target.value)}
+                          disabled={isFetchingFormLeads || isExecutingFormImport}
+                          aria-label="To date"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Duplicate Handling Card */}
+                  <div className="fb-panel fb-import-section-card" role="radiogroup" aria-label="Duplicate handling">
+                    <div className="fb-panel-head fb-import-card-head">
+                      <span className="fb-panel-title">Duplicate Handling</span>
+                    </div>
+                    {[
+                      {
+                        value: 'enrich',
+                        title: 'Enrich duplicate leads',
+                        desc: 'Fill empty fields on existing matched CRM leads.'
+                      },
+                      {
+                        value: 'skip',
+                        title: 'Skip duplicate leads',
+                        desc: 'Ignore leads matching existing Meta ID, phone, or email.'
+                      },
+                      {
+                        value: 'import_all',
+                        title: 'Import all leads',
+                        desc: 'Create leads for every submission without duplicate checks.'
+                      }
+                    ].map((opt) => {
+                      const isSelected = importDuplicateMode === opt.value;
+                      return (
+                        <label
+                          key={opt.value}
+                          className={`fb-import-option-row is-radio ${isSelected ? 'is-selected' : ''}`}
+                        >
+                          <div className="fb-setting-info">
+                            <span className="fb-setting-title">{opt.title}</span>
+                            <span className="fb-setting-desc">{opt.desc}</span>
+                          </div>
+                          <input
+                            type="radio"
+                            name="fb-import-duplicate-mode"
+                            value={opt.value}
+                            checked={isSelected}
+                            onChange={() => setImportDuplicateMode(opt.value)}
+                            disabled={isFetchingFormLeads || isExecutingFormImport}
+                            className="fb-import-radio-native"
+                          />
+                          <span className={`fb-import-radio-dot ${isSelected ? 'is-selected' : ''}`} aria-hidden="true" />
+                        </label>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className={`meta-modal-footer fb-import-modal-foot ${formImportAnalysis && formImportAnalysis.rows.length > 0 && !formImportResult ? 'has-back' : ''}`}>
+              {formImportResult ? (
+                <button
+                  type="button"
+                  className="fb-btn-primary fb-btn-sm"
+                  onClick={handleCloseFormImportModal}
+                >
+                  Done
+                </button>
+              ) : (
+                <>
+                  {formImportAnalysis && formImportAnalysis.rows.length > 0 && (
+                    <button
+                      type="button"
+                      className="fb-btn-secondary fb-btn-sm"
+                      onClick={() => {
+                        setFormImportRawLeads(null);
+                        setFormImportMetaInfo(null);
+                        setFormImportError('');
+                      }}
+                      disabled={isExecutingFormImport}
+                    >
+                      <ArrowLeft size={13} />
+                      <span>Back</span>
+                    </button>
+                  )}
+                  <div className="fb-import-foot-right">
+                    <button
+                      type="button"
+                      className="fb-btn-secondary fb-btn-sm"
+                      onClick={handleCloseFormImportModal}
+                      disabled={isFetchingFormLeads || isExecutingFormImport}
+                    >
+                      Cancel
+                    </button>
+                    {!formImportAnalysis || formImportAnalysis.rows.length === 0 ? (
+                      <button
+                        type="button"
+                        className="fb-btn-primary fb-btn-sm"
+                        onClick={handleFetchFormLeadsForRange}
+                        disabled={isFetchingFormLeads || !importSinceDate || !importUntilDate}
+                      >
+                        {isFetchingFormLeads ? (
+                          <>
+                            <RefreshCw size={13} className="meta-loading-spinner" />
+                            <span>Fetching Leads...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Download size={13} />
+                            <span>Fetch Leads</span>
+                          </>
+                        )}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="fb-btn-primary fb-btn-sm"
+                        onClick={handleExecuteFormLeadsImport}
+                        disabled={
+                          isExecutingFormImport ||
+                          formImportAnalysis.stats.ready + formImportAnalysis.stats.enrich === 0
+                        }
+                      >
+                        {isExecutingFormImport ? (
+                          <>
+                            <RefreshCw size={13} className="meta-loading-spinner" />
+                            <span>Importing...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Download size={13} />
+                            <span>
+                              {formImportAnalysis.stats.ready + formImportAnalysis.stats.enrich > 0
+                                ? `Import ${formImportAnalysis.stats.ready + formImportAnalysis.stats.enrich} Lead${formImportAnalysis.stats.ready + formImportAnalysis.stats.enrich === 1 ? '' : 's'}`
+                                : 'Nothing to Import'}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>,
