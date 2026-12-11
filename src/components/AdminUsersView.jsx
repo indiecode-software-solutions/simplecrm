@@ -674,6 +674,89 @@ export default function AdminUsersView({
         throw new Error(error.message || 'Could not delete user in Supabase.');
       }
 
+      // 3. Remove deleted user from pipeline & routing distribution rules so stale names never get assigned
+      try {
+        const matchDeleted = (entry) => {
+          if (!entry) return false;
+          if (entry.id && String(entry.id) === String(userId)) return true;
+          if (targetUser.email && entry.email && String(entry.email).trim().toLowerCase() === String(targetUser.email).trim().toLowerCase()) return true;
+          if (targetUser.name && entry.name && String(entry.name).trim().toLowerCase() === String(targetUser.name).trim().toLowerCase()) return true;
+          return false;
+        };
+        const isDeletedName = (val) => {
+          const v = String(val || '').trim().toLowerCase();
+          return Boolean(
+            v &&
+              ((targetUser.name && v === String(targetUser.name).trim().toLowerCase()) ||
+                (targetUser.email && v === String(targetUser.email).trim().toLowerCase()))
+          );
+        };
+
+        const [{ data: companyPipes }, { data: companyRouting }, { data: companyForms }] = await Promise.all([
+          supabase.from('pipelines').select('id, lead_distribution').eq('company_id', activeCompanyId),
+          supabase.from('lead_routing_config').select('id, default_assignee, user_rules').eq('company_id', activeCompanyId).limit(1).maybeSingle(),
+          supabase.from('connected_forms').select('id, assigned_to, user_rules').eq('company_id', activeCompanyId)
+        ]);
+
+        if (Array.isArray(companyPipes)) {
+          for (const pipe of companyPipes) {
+            const dist = pipe?.lead_distribution;
+            if (!dist || typeof dist !== 'object') continue;
+            const origRules = Array.isArray(dist.user_rules) ? dist.user_rules : [];
+            const nextRules = origRules.filter((r) => !matchDeleted(r));
+            const nextDefault = isDeletedName(dist.default_assignee) ? 'unassigned' : dist.default_assignee;
+            if (nextRules.length !== origRules.length || nextDefault !== dist.default_assignee) {
+              await supabase
+                .from('pipelines')
+                .update({
+                  lead_distribution: { ...dist, default_assignee: nextDefault, user_rules: nextRules },
+                  updated_at: new Date().toISOString()
+                })
+                .eq('id', pipe.id)
+                .eq('company_id', activeCompanyId);
+            }
+          }
+        }
+
+        if (companyRouting?.id) {
+          const origRules = Array.isArray(companyRouting.user_rules) ? companyRouting.user_rules : [];
+          const nextRules = origRules.filter((r) => !matchDeleted(r));
+          const nextDefault = isDeletedName(companyRouting.default_assignee) ? 'unassigned' : companyRouting.default_assignee;
+          if (nextRules.length !== origRules.length || nextDefault !== companyRouting.default_assignee) {
+            await supabase
+              .from('lead_routing_config')
+              .update({
+                default_assignee: nextDefault,
+                user_rules: nextRules,
+                updated_at: new Date().toISOString()
+              })
+              .eq('id', companyRouting.id)
+              .eq('company_id', activeCompanyId);
+          }
+        }
+
+        if (Array.isArray(companyForms)) {
+          for (const cf of companyForms) {
+            const origRules = Array.isArray(cf.user_rules) ? cf.user_rules : [];
+            const nextRules = origRules.filter((r) => !matchDeleted(r));
+            const nextAssigned = isDeletedName(cf.assigned_to) ? null : cf.assigned_to;
+            if (nextRules.length !== origRules.length || nextAssigned !== cf.assigned_to) {
+              await supabase
+                .from('connected_forms')
+                .update({
+                  assigned_to: nextAssigned,
+                  user_rules: nextRules,
+                  updated_at: new Date().toISOString()
+                })
+                .eq('id', cf.id)
+                .eq('company_id', activeCompanyId);
+            }
+          }
+        }
+      } catch (pruneErr) {
+        console.warn('Could not prune deleted user from routing rules:', pruneErr);
+      }
+
       // Dynamically sync Razorpay Subscription seat quantity if Autopay is active
       syncSubscriptionSeats(activeCompanyId);
 

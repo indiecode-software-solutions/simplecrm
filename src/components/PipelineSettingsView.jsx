@@ -773,7 +773,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
 
     const pipeDist = pipe.lead_distribution;
     let finalMode = 'round_robin';
-    let finalAssignee = allUsersRoster[0]?.name || 'Nikita Sonawane';
+    let finalAssignee = allUsersRoster[0]?.name || 'unassigned';
     let finalRules = allUsersRoster;
 
     if (pipeDist && typeof pipeDist === 'object') {

@@ -19,6 +19,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId } from '../lib/tenant';
 import { getPipelineFields } from '../lib/pipelineFields';
+import { filterRulesToActiveUsers, resolveActiveAssignee } from '../lib/metaFormImport';
 import CustomSelect from './common/CustomSelect';
 import Skeleton from './common/Skeleton';
 import '../styles/pipeline.css';
@@ -782,13 +783,25 @@ export default function CsvImportView({ currentUser, onNavigate }) {
       const companyId = getActiveCompanyId() || currentUser?.company_id;
       if (!companyId) throw new Error('No active workspace selected.');
 
+      // Always verify against latest active company users so deleted/stale users never receive leads
+      const { data: freshCompanyUsers } = await supabase
+        .from('crm_users')
+        .select('id, name, email')
+        .eq('company_id', companyId);
+      const activeCompanyUsers = Array.isArray(freshCompanyUsers) ? freshCompanyUsers : usersList;
+      const safeDefaultAssignee = resolveActiveAssignee(
+        defaultAssignee,
+        activeCompanyUsers,
+        activeCompanyUsers[0]?.name || 'unassigned'
+      );
+
       if (applyRouting) {
         const chosenPipe = pipelinesList.find((p) => p.id === selectedPipelineId);
         if (chosenPipe?.lead_distribution && typeof chosenPipe.lead_distribution === 'object') {
           chosenPipeDist = chosenPipe.lead_distribution;
           routingMode = chosenPipeDist.mode || 'round_robin';
           rIndex = chosenPipeDist.round_robin_index || 0;
-          activeRules = (chosenPipeDist.user_rules || []).filter((r) => r.enabled !== false && r.active !== false);
+          activeRules = filterRulesToActiveUsers(chosenPipeDist.user_rules || [], activeCompanyUsers);
         } else {
           const { data: latestConf } = await supabase
             .from('lead_routing_config')
@@ -801,21 +814,24 @@ export default function CsvImportView({ currentUser, onNavigate }) {
             rConfigId = latestConf.id;
             routingMode = latestConf.mode || 'round_robin';
             rIndex = latestConf.round_robin_index || 0;
-            activeRules = (latestConf.user_rules || []).filter((r) => r.enabled !== false && r.active !== false);
+            activeRules = filterRulesToActiveUsers(latestConf.user_rules || [], activeCompanyUsers);
           }
         }
       }
 
       const getAssignee = () => {
         if (!applyRouting) {
-          return defaultAssignee || 'unassigned';
+          return safeDefaultAssignee;
         }
         if (routingMode === 'unassigned') return 'unassigned';
-        if (routingMode === 'single') return routingConfig?.default_assignee || defaultAssignee;
+        if (routingMode === 'single') {
+          const singleTarget = chosenPipeDist?.default_assignee || routingConfig?.default_assignee;
+          return resolveActiveAssignee(singleTarget, activeCompanyUsers, safeDefaultAssignee);
+        }
         if (routingMode === 'round_robin' && activeRules.length > 0) {
           const sel = activeRules[rIndex % activeRules.length];
           rIndex++;
-          return sel.name || sel.email || defaultAssignee;
+          return resolveActiveAssignee(sel.name || sel.email, activeCompanyUsers, safeDefaultAssignee);
         }
         if (routingMode === 'weighted') {
           const weighted = activeRules.filter((r) => Number(r.weight) > 0);
@@ -825,11 +841,13 @@ export default function CsvImportView({ currentUser, onNavigate }) {
             let running = 0;
             for (const r of weighted) {
               running += Number(r.weight);
-              if (rand <= running) return r.name || r.email || defaultAssignee;
+              if (rand <= running) {
+                return resolveActiveAssignee(r.name || r.email, activeCompanyUsers, safeDefaultAssignee);
+              }
             }
           }
         }
-        return defaultAssignee || 'unassigned';
+        return safeDefaultAssignee;
       };
 
       const today = new Date();

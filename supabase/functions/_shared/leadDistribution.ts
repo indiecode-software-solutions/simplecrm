@@ -16,8 +16,57 @@ export interface DistributionConfig {
   user_rules?: RoutingRule[];
 }
 
-function filterActiveRules(rules: RoutingRule[] = []): RoutingRule[] {
-  return rules.filter((r) => r && r.enabled !== false && r.active !== false);
+interface ActiveCompanyUser {
+  id?: string;
+  name?: string;
+  email?: string;
+}
+
+function buildActiveUserMatcher(activeUsers: ActiveCompanyUser[] = []) {
+  const idSet = new Set<string>();
+  const emailSet = new Set<string>();
+  const nameSet = new Set<string>();
+
+  for (const u of activeUsers) {
+    if (u?.id) idSet.add(String(u.id));
+    if (u?.email) emailSet.add(String(u.email).trim().toLowerCase());
+    if (u?.name) nameSet.add(String(u.name).trim().toLowerCase());
+  }
+
+  return { idSet, emailSet, nameSet };
+}
+
+function filterActiveRules(
+  rules: RoutingRule[] = [],
+  activeUsers: ActiveCompanyUser[] = []
+): RoutingRule[] {
+  const { idSet, emailSet, nameSet } = buildActiveUserMatcher(activeUsers);
+  return rules.filter((r) => {
+    if (!r || r.enabled === false || r.active === false) return false;
+    if (activeUsers.length === 0) return false;
+    if (r.id && idSet.has(String(r.id))) return true;
+    if (r.email && emailSet.has(String(r.email).trim().toLowerCase())) return true;
+    if (r.name && nameSet.has(String(r.name).trim().toLowerCase())) return true;
+    return false;
+  });
+}
+
+function resolveValidCompanyAssignee(
+  candidate: string | undefined | null,
+  activeUsers: ActiveCompanyUser[] = [],
+  fallback = "unassigned"
+): string {
+  const cleaned = String(candidate || "").trim();
+  if (!cleaned || cleaned.toLowerCase() === "unassigned") return "unassigned";
+  if (activeUsers.length === 0) return fallback || "unassigned";
+  const lower = cleaned.toLowerCase();
+  const matched = activeUsers.find(
+    (u) =>
+      (u?.name && String(u.name).trim().toLowerCase() === lower) ||
+      (u?.email && String(u.email).trim().toLowerCase() === lower)
+  );
+  if (matched) return matched.name || matched.email || fallback;
+  return fallback || "unassigned";
 }
 
 export function pickWeightedRule(activeRules: RoutingRule[]): RoutingRule | null {
@@ -36,11 +85,13 @@ export function pickWeightedRule(activeRules: RoutingRule[]): RoutingRule | null
 
 function resolveFromConfig(
   dist: DistributionConfig,
+  activeUsers: ActiveCompanyUser[] = [],
   fallbackAssignee = "unassigned"
 ): { assignee: string; nextRoundRobinIndex?: number } {
   const mode = dist.mode || "round_robin";
-  const defaultAssignee = dist.default_assignee || fallbackAssignee || "unassigned";
-  const activeRules = filterActiveRules(dist.user_rules || []);
+  const safeFallback = resolveValidCompanyAssignee(fallbackAssignee, activeUsers, activeUsers[0]?.name || "unassigned");
+  const defaultAssignee = resolveValidCompanyAssignee(dist.default_assignee, activeUsers, safeFallback);
+  const activeRules = filterActiveRules(dist.user_rules || [], activeUsers);
 
   if (mode === "unassigned") {
     return { assignee: "unassigned" };
@@ -53,7 +104,7 @@ function resolveFromConfig(
       const idx = Number(dist.round_robin_index || 0);
       const selected = activeRules[idx % activeRules.length];
       return {
-        assignee: selected?.name || selected?.email || defaultAssignee,
+        assignee: resolveValidCompanyAssignee(selected?.name || selected?.email, activeUsers, defaultAssignee),
         nextRoundRobinIndex: idx + 1,
       };
     }
@@ -62,7 +113,7 @@ function resolveFromConfig(
   if (mode === "weighted") {
     const chosen = pickWeightedRule(activeRules);
     return {
-      assignee: chosen?.name || chosen?.email || defaultAssignee,
+      assignee: resolveValidCompanyAssignee(chosen?.name || chosen?.email, activeUsers, defaultAssignee),
     };
   }
 
@@ -71,7 +122,7 @@ function resolveFromConfig(
 
 /**
  * Resolves the next assignee strictly scoped to a single company's form, pipeline,
- * or global company routing configuration (never falling back to hardcoded user names).
+ * or global company routing configuration (never assigning deleted or cross-company users).
  */
 export async function resolveCompanyLeadAssignee(params: {
   adminClient: SupabaseClient;
@@ -82,23 +133,41 @@ export async function resolveCompanyLeadAssignee(params: {
 }): Promise<string> {
   const { adminClient, companyId, connectedForm, pipelineId, logPrefix = "[LeadDistribution]" } = params;
 
+  // Fetch current active crm_users for this company so deleted/stale users are excluded
+  let activeUsers: ActiveCompanyUser[] = [];
+  try {
+    const { data: usersData } = await adminClient
+      .from("crm_users")
+      .select("id, name, email")
+      .eq("company_id", companyId)
+      .order("name", { ascending: true });
+    if (Array.isArray(usersData)) activeUsers = usersData;
+  } catch (err) {
+    console.warn(`${logPrefix} Failed fetching company crm_users:`, err);
+  }
+  const fallbackUser = activeUsers[0]?.name || "unassigned";
+
   // 1. Form-level allocation override (when explicitly configured)
   const allocationMode = connectedForm?.allocation_mode || "inherit_global";
   if (connectedForm && allocationMode !== "inherit_global") {
     if (allocationMode === "specific_user") {
-      return connectedForm.assigned_to || "unassigned";
+      return resolveValidCompanyAssignee(connectedForm.assigned_to, activeUsers, fallbackUser);
     }
     if (allocationMode === "unassigned") {
       return "unassigned";
     }
     const rules = Array.isArray(connectedForm.user_rules) ? connectedForm.user_rules : [];
     if ((allocationMode === "round_robin" || allocationMode === "weighted") && rules.length > 0) {
-      const resolved = resolveFromConfig({
-        mode: allocationMode,
-        default_assignee: connectedForm.assigned_to || "unassigned",
-        round_robin_index: connectedForm.round_robin_index || 0,
-        user_rules: rules,
-      });
+      const resolved = resolveFromConfig(
+        {
+          mode: allocationMode,
+          default_assignee: connectedForm.assigned_to || "unassigned",
+          round_robin_index: connectedForm.round_robin_index || 0,
+          user_rules: rules,
+        },
+        activeUsers,
+        fallbackUser
+      );
 
       if (resolved.nextRoundRobinIndex !== undefined && connectedForm.id) {
         try {
@@ -130,7 +199,7 @@ export async function resolveCompanyLeadAssignee(params: {
 
       if (pipeData?.lead_distribution && typeof pipeData.lead_distribution === "object") {
         const pDist = pipeData.lead_distribution as DistributionConfig;
-        const resolved = resolveFromConfig(pDist);
+        const resolved = resolveFromConfig(pDist, activeUsers, fallbackUser);
         if (resolved.nextRoundRobinIndex !== undefined) {
           await adminClient
             .from("pipelines")
@@ -159,12 +228,16 @@ export async function resolveCompanyLeadAssignee(params: {
       .maybeSingle();
 
     if (routingConfig) {
-      const resolved = resolveFromConfig({
-        mode: routingConfig.mode,
-        default_assignee: routingConfig.default_assignee,
-        round_robin_index: routingConfig.round_robin_index,
-        user_rules: routingConfig.user_rules || [],
-      });
+      const resolved = resolveFromConfig(
+        {
+          mode: routingConfig.mode,
+          default_assignee: routingConfig.default_assignee,
+          round_robin_index: routingConfig.round_robin_index,
+          user_rules: routingConfig.user_rules || [],
+        },
+        activeUsers,
+        fallbackUser
+      );
 
       if (resolved.nextRoundRobinIndex !== undefined) {
         await adminClient

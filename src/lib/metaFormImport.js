@@ -340,6 +340,52 @@ export function analyzeMetaLeadsForImport({
 }
 
 /**
+ * Filter distribution rules strictly to users currently belonging to this company's active crm_users roster.
+ * Prevents deleted or cross-company users lingering in JSONB routing rules from ever receiving leads.
+ */
+export function filterRulesToActiveUsers(rules = [], activeUsers = []) {
+  if (!Array.isArray(rules) || rules.length === 0) return [];
+  if (!Array.isArray(activeUsers) || activeUsers.length === 0) return [];
+
+  const idSet = new Set();
+  const emailSet = new Set();
+  const nameSet = new Set();
+
+  activeUsers.forEach((u) => {
+    if (u?.id) idSet.add(String(u.id));
+    if (u?.email) emailSet.add(String(u.email).trim().toLowerCase());
+    if (u?.name) nameSet.add(String(u.name).trim().toLowerCase());
+  });
+
+  return rules.filter((r) => {
+    if (!r || r.enabled === false || r.active === false) return false;
+    if (r.id && idSet.has(String(r.id))) return true;
+    if (r.email && emailSet.has(String(r.email).trim().toLowerCase())) return true;
+    if (r.name && nameSet.has(String(r.name).trim().toLowerCase())) return true;
+    return false;
+  });
+}
+
+/**
+ * Resolve a single candidate assignee strictly against active crm_users for the company.
+ */
+export function resolveActiveAssignee(candidate, activeUsers = [], fallback = 'unassigned') {
+  const cleaned = String(candidate || '').trim();
+  if (!cleaned || cleaned.toLowerCase() === 'unassigned') return 'unassigned';
+  if (!Array.isArray(activeUsers) || activeUsers.length === 0) {
+    return fallback || 'unassigned';
+  }
+  const lower = cleaned.toLowerCase();
+  const matched = activeUsers.find(
+    (u) =>
+      (u?.name && String(u.name).trim().toLowerCase() === lower) ||
+      (u?.email && String(u.email).trim().toLowerCase() === lower)
+  );
+  if (matched) return matched.name || matched.email || fallback;
+  return fallback || 'unassigned';
+}
+
+/**
  * Insert ready leads (with pipeline-level routing & distribution) and enrich existing duplicates.
  */
 export async function executeMetaLeadsImport({
@@ -364,8 +410,13 @@ export async function executeMetaLeadsImport({
     };
   }
 
-  // Load latest routing config & pipeline distribution counters from Supabase to avoid stale indices
-  const [{ data: globalRouting }, { data: latestPipelines }] = await Promise.all([
+  // Load active company users + latest routing/pipeline distribution from Supabase
+  const [{ data: activeUsersData }, { data: globalRouting }, { data: latestPipelines }] = await Promise.all([
+    supabase
+      .from('crm_users')
+      .select('id, name, email')
+      .eq('company_id', companyId)
+      .order('name', { ascending: true }),
     supabase
       .from('lead_routing_config')
       .select('*')
@@ -377,6 +428,13 @@ export async function executeMetaLeadsImport({
       .select('id, lead_distribution')
       .eq('company_id', companyId)
   ]);
+
+  const activeUsers = Array.isArray(activeUsersData) ? activeUsersData : [];
+  const defaultSafeAssignee = resolveActiveAssignee(
+    currentUser?.name || activeUsers[0]?.name,
+    activeUsers,
+    activeUsers[0]?.name || 'unassigned'
+  );
 
   const pipeStateMap = new Map();
   (latestPipelines || pipelines).forEach((p) => {
@@ -394,21 +452,22 @@ export async function executeMetaLeadsImport({
     index: Number(globalRouting?.round_robin_index || 0),
     touched: false
   };
-  const fallbackAssignee = currentUser?.name || globalRouting?.default_assignee || 'unassigned';
 
   const pickFromState = (state) => {
     const dist = state?.dist;
     if (!dist) return null;
     const mode = dist.mode || 'round_robin';
-    const rules = (dist.user_rules || []).filter((r) => r.enabled !== false && r.active !== false);
+    const rules = filterRulesToActiveUsers(dist.user_rules || [], activeUsers);
 
     if (mode === 'unassigned') return 'unassigned';
-    if (mode === 'single') return dist.default_assignee || fallbackAssignee;
+    if (mode === 'single') {
+      return resolveActiveAssignee(dist.default_assignee, activeUsers, defaultSafeAssignee);
+    }
     if (mode === 'round_robin' && rules.length > 0) {
       const chosen = rules[state.index % rules.length];
       state.index++;
       state.touched = true;
-      return chosen.name || chosen.email || fallbackAssignee;
+      return resolveActiveAssignee(chosen.name || chosen.email, activeUsers, defaultSafeAssignee);
     }
     if (mode === 'weighted') {
       const weighted = rules.filter((r) => Number(r.weight) > 0);
@@ -418,7 +477,9 @@ export async function executeMetaLeadsImport({
         const roll = Math.random() * sum;
         for (const r of weighted) {
           cursor += Number(r.weight);
-          if (roll <= cursor) return r.name || r.email || fallbackAssignee;
+          if (roll <= cursor) {
+            return resolveActiveAssignee(r.name || r.email, activeUsers, defaultSafeAssignee);
+          }
         }
       }
     }
@@ -427,7 +488,7 @@ export async function executeMetaLeadsImport({
 
   const pickAssigneeForPipeline = (pipelineId) => {
     if (form?.allocation_mode === 'specific_user' && form?.assigned_to) {
-      return form.assigned_to;
+      return resolveActiveAssignee(form.assigned_to, activeUsers, defaultSafeAssignee);
     }
     const pipeChoice = pipelineId ? pickFromState(pipeStateMap.get(pipelineId)) : null;
     if (pipeChoice !== null) return pipeChoice;
@@ -435,7 +496,7 @@ export async function executeMetaLeadsImport({
     const globalChoice = pickFromState(globalState);
     if (globalChoice !== null) return globalChoice;
 
-    return fallbackAssignee;
+    return defaultSafeAssignee;
   };
 
   let processed = 0;
