@@ -824,7 +824,7 @@
   flex-direction: column;
   gap: 7px;
   background-color: #ffffff;
-  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
   flex-shrink: 0;
   cursor: pointer;
   user-select: none;
@@ -4247,40 +4247,46 @@
 
 
 /* ==========================================================================
-   Lead Card Entrance Animation
+   Lead Card Cinematic 3D Cascade Entrance
    ========================================================================== */
-.lead-card-item {
-  opacity: 0;
-  transform: translateY(32px) scale(0.96);
-  transition: opacity 0.75s cubic-bezier(0.16, 1, 0.3, 1),
-              transform 0.75s cubic-bezier(0.16, 1, 0.3, 1);
+@keyframes leadCardEntrance {
+  0% {
+    opacity: 0;
+    transform: perspective(1000px) translate3d(0, 38px, -45px) rotateX(9deg) scale(0.93);
+    filter: blur(5px);
+    box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0);
+  }
+  58% {
+    opacity: 1;
+    transform: perspective(1000px) translate3d(0, -4px, 8px) rotateX(-1.4deg) scale(1.012);
+    filter: blur(0px);
+    box-shadow: 0 20px 38px -10px rgba(15, 23, 42, 0.16);
+  }
+  82% {
+    transform: perspective(1000px) translate3d(0, 1px, 0) rotateX(0.3deg) scale(0.998);
+    box-shadow: 0 4px 10px -2px rgba(15, 23, 42, 0.08);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1000px) translate3d(0, 0, 0) rotateX(0deg) scale(1);
+    filter: blur(0px);
+    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.06), 0 1px 2px -1px rgba(0, 0, 0, 0.05);
+  }
 }
 
-.lead-card-item.visible {
-  opacity: 1;
-  transform: translateY(0) scale(1);
+.lead-card-item.lead-card-entrance {
+  animation: leadCardEntrance 0.78s cubic-bezier(0.22, 1, 0.36, 1) var(--lead-enter-delay, 0ms) backwards;
+  transform-origin: center top;
 }
 
-/* Staggered delay for each card */
-.lead-card-item:nth-child(1) { transition-delay: 0ms; }
-.lead-card-item:nth-child(2) { transition-delay: 50ms; }
-.lead-card-item:nth-child(3) { transition-delay: 100ms; }
-.lead-card-item:nth-child(4) { transition-delay: 150ms; }
-.lead-card-item:nth-child(5) { transition-delay: 200ms; }
-.lead-card-item:nth-child(6) { transition-delay: 250ms; }
-.lead-card-item:nth-child(7) { transition-delay: 300ms; }
-.lead-card-item:nth-child(8) { transition-delay: 350ms; }
-.lead-card-item:nth-child(9) { transition-delay: 400ms; }
-.lead-card-item:nth-child(10) { transition-delay: 450ms; }
-
-/* Hover lift (subtle) */
-.lead-card-item:hover {
+/* Subtle hover lift without fighting drag or open dropdowns */
+.lead-card-item:not(.is-dragging):not(.has-open-dropdown):hover {
   transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
 }
 
-/* Selected state */
-.lead-card-item.is-selected {
-  outline: 2px solid #2563eb !important;
-  outline-offset: -1px;
+@media (prefers-reduced-motion: reduce) {
+  .lead-card-item.lead-card-entrance {
+    animation: none;
+  }
 }

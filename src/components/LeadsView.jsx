@@ -643,6 +643,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
   // Animated Column Shifting State
   const [animatingLeads, setAnimatingLeads] = useState({});
+  const suppressEntranceRef = useRef(new Set());
 
   // Custom Stage Dropdown Open State (by Lead ID)
   const [openDropdownLeadId, setOpenDropdownLeadId] = useState(null);
@@ -892,7 +893,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       justDraggedRef.current = false;
     }, 150);
 
-    // Optimistic local state update - prepend moved lead to top of list
+    // Optimistic local state update - prepend moved lead to top of list (skip entrance replay)
+    suppressEntranceRef.current.add(leadId);
     const movedLead = { ...leadToMove, stage: targetColumnId };
     setLeads((prev) => [movedLead, ...prev.filter((l) => l.id !== leadId)]);
     setDraggedLeadId(null);
@@ -1059,6 +1061,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   }, [pipelineType, cachedPipelinesKey, activePipelineIdKey, pipelineColumnsKey, activeCompanyId]);
 
   const handleSelectPipeline = (pipeId) => {
+    suppressEntranceRef.current.clear();
     setActivePipelineId(pipeId);
     setIsPipelineDropdownOpen(false);
     writeTenantString(activePipelineIdKey, pipeId, activeCompanyId);
@@ -2045,7 +2048,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     const targetIndex = columns.findIndex((c) => c.id === targetStage);
     const direction = targetIndex >= currentIndex ? 'right' : 'left';
 
-    // 1. Trigger slide-out animation on exiting column
+    // 1. Trigger slide-out animation on exiting column & prevent entrance replay once slide-in settles
+    suppressEntranceRef.current.add(lead.id);
     setAnimatingLeads((prev) => ({
       ...prev,
       [lead.id]: { direction, phase: 'exit' }
@@ -2427,9 +2431,16 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     );
   };
 
-  const renderLeadCard = (lead, includeCompletedFollowUp = false, isFollowUpCol = false) => {
+  const renderLeadCard = (
+    lead,
+    includeCompletedFollowUp = false,
+    isFollowUpCol = false,
+    colIndex = 0,
+    cardIndex = 0
+  ) => {
     const anim = animatingLeads[lead.id];
-    let animClass = 'fade-in-card';
+    const shouldEnter = !anim && !suppressEntranceRef.current.has(lead.id);
+    let animClass = shouldEnter ? 'lead-card-entrance' : '';
     if (anim) {
       if (anim.phase === 'exit') {
         animClass = anim.direction === 'right' ? 'lead-card-slide-out-right' : 'lead-card-slide-out-left';
@@ -2438,6 +2449,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       }
     }
 
+    const enterDelayMs = Math.min(colIndex, 6) * 55 + Math.min(cardIndex, 9) * 48;
     const isStageOpen = openDropdownLeadId === lead.id;
     const isAssigneeOpen = openAssigneeLeadId === lead.id;
     const isOpen = isStageOpen || isAssigneeOpen;
@@ -2452,7 +2464,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         onDragStart={isFollowUpCol || isMobileScreen ? undefined : (e) => handleDragStart(e, lead)}
         onDragEnd={isFollowUpCol || isMobileScreen ? undefined : handleDragEnd}
         onClick={(e) => handleLeadClick(lead, e)}
-        style={{ cursor: 'pointer', ...(isOpen ? { zIndex: 100 } : {}) }}
+        style={{
+          cursor: 'pointer',
+          ...(shouldEnter ? { '--lead-enter-delay': `${enterDelayMs}ms` } : {}),
+          ...(isOpen ? { zIndex: 100 } : {})
+        }}
       >
         <div
           className="lead-card-header-handle"
@@ -3451,7 +3467,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         onDrop={stopAutoScroll}
       >
         {filterType === 'followups' ? (
-          followUpColumns.map((col) => {
+          followUpColumns.map((col, colIdx) => {
             return (
               <div
                 key={col.id}
@@ -3470,7 +3486,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 {/* Column Cards */}
                 <div className="leads-column-cards">
                   {col.items.length > 0 ? (
-                    col.items.map((lead) => renderLeadCard(lead, Boolean(col.isDone), true))
+                    col.items.map((lead, cardIdx) =>
+                      renderLeadCard(lead, Boolean(col.isDone), true, colIdx, cardIdx)
+                    )
                   ) : (
                     <div className="leads-column-empty">
                       <Ghost size={46} strokeWidth={1.2} className="leads-empty-ghost" />
@@ -3527,7 +3545,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
             </div>
           ))
         ) : (
-          columns.map((column) => {
+          columns.map((column, colIdx) => {
             const isEntryCol = Boolean(column.is_entry);
             const columnLeads = filteredLeads.filter((l) => {
               if (l.stage === column.id) return true;
@@ -3671,7 +3689,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                       </div>
                     ))
                   ) : columnLeads.length > 0 ? (
-                    columnLeads.map((lead) => renderLeadCard(lead))
+                    columnLeads.map((lead, cardIdx) =>
+                      renderLeadCard(lead, false, false, colIdx, cardIdx)
+                    )
                   ) : isTargetColumn ? null : (
                     <div className="leads-column-empty">
                       <Ghost size={46} strokeWidth={1.2} className="leads-empty-ghost" />
