@@ -96,7 +96,7 @@ export default function ScheduleFollowUpModal({
   };
 
   return (
-    <div className="lead-modal-backdrop" style={{ zIndex: 400 }} onClick={onClose}>
+    <div className="lead-modal-backdrop" style={{ zIndex: 10050 }} onClick={onClose}>
       <div
         className="schedule-followup-modal"
         onClick={(e) => e.stopPropagation()}
