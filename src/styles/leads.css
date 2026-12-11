@@ -4245,3 +4245,42 @@
 
 
 
+
+/* ==========================================================================
+   Lead Card Entrance Animation
+   ========================================================================== */
+.lead-card-item {
+  opacity: 0;
+  transform: translateY(32px) scale(0.96);
+  transition: opacity 0.75s cubic-bezier(0.16, 1, 0.3, 1),
+              transform 0.75s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lead-card-item.visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+/* Staggered delay for each card */
+.lead-card-item:nth-child(1) { transition-delay: 0ms; }
+.lead-card-item:nth-child(2) { transition-delay: 50ms; }
+.lead-card-item:nth-child(3) { transition-delay: 100ms; }
+.lead-card-item:nth-child(4) { transition-delay: 150ms; }
+.lead-card-item:nth-child(5) { transition-delay: 200ms; }
+.lead-card-item:nth-child(6) { transition-delay: 250ms; }
+.lead-card-item:nth-child(7) { transition-delay: 300ms; }
+.lead-card-item:nth-child(8) { transition-delay: 350ms; }
+.lead-card-item:nth-child(9) { transition-delay: 400ms; }
+.lead-card-item:nth-child(10) { transition-delay: 450ms; }
+
+/* Hover lift (subtle) */
+.lead-card-item:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+/* Selected state */
+.lead-card-item.is-selected {
+  outline: 2px solid #2563eb !important;
+  outline-offset: -1px;
+}
