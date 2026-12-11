@@ -168,7 +168,7 @@ function CalloutCircleChart({
     let cumulativeStartOffset = 0;
     const drawnDistance = circumference * animProgress;
 
-    return data.map((item, index) => {
+    const rawSlices = data.map((item, index) => {
       const val = Number(item.value) || 0;
       const targetLength = targetFractions[index] * circumference;
       const startOffset = cumulativeStartOffset;
@@ -215,6 +215,7 @@ function CalloutCircleChart({
         targetLength,
         activeLength,
         hidden: activeLength <= 0.01,
+        isRight,
         p1,
         p2,
         p3,
@@ -227,6 +228,57 @@ function CalloutCircleChart({
         pct: total > 0 ? ((val / total) * 100).toFixed(1) : '0'
       };
     });
+
+    // Stagger callout labels vertically on each side without pushing upper-half labels down into the pie
+    const MIN_LABEL_GAP = 16;
+    const MIN_Y = 12;
+    const MAX_Y = 228;
+    [true, false].forEach((sideRight) => {
+      const sideItems = rawSlices
+        .filter((s) => s.isRight === sideRight)
+        .sort((a, b) => a.p2.y - b.p2.y);
+
+      const upperItems = sideItems.filter((s) => s.p2.y < cy);
+      const lowerItems = sideItems.filter((s) => s.p2.y >= cy);
+
+      // Upper half: push colliding labels upward (from lowest to highest) so none drop into the pie
+      for (let i = upperItems.length - 2; i >= 0; i--) {
+        if (upperItems[i + 1].p2.y - upperItems[i].p2.y < MIN_LABEL_GAP) {
+          upperItems[i].p2.y = upperItems[i + 1].p2.y - MIN_LABEL_GAP;
+        }
+      }
+      if (upperItems.length > 0 && upperItems[0].p2.y < MIN_Y) {
+        upperItems[0].p2.y = MIN_Y;
+        for (let i = 1; i < upperItems.length; i++) {
+          if (upperItems[i].p2.y - upperItems[i - 1].p2.y < MIN_LABEL_GAP) {
+            upperItems[i].p2.y = upperItems[i - 1].p2.y + MIN_LABEL_GAP;
+          }
+        }
+      }
+
+      // Lower half: push colliding labels downward
+      for (let i = 1; i < lowerItems.length; i++) {
+        if (lowerItems[i].p2.y - lowerItems[i - 1].p2.y < MIN_LABEL_GAP) {
+          lowerItems[i].p2.y = lowerItems[i - 1].p2.y + MIN_LABEL_GAP;
+        }
+      }
+      if (lowerItems.length > 0 && lowerItems[lowerItems.length - 1].p2.y > MAX_Y) {
+        lowerItems[lowerItems.length - 1].p2.y = MAX_Y;
+        for (let i = lowerItems.length - 2; i >= 0; i--) {
+          if (lowerItems[i + 1].p2.y - lowerItems[i].p2.y < MIN_LABEL_GAP) {
+            lowerItems[i].p2.y = lowerItems[i + 1].p2.y - MIN_LABEL_GAP;
+          }
+        }
+      }
+
+      sideItems.forEach((s) => {
+        s.p2.y = Math.max(MIN_Y, Math.min(MAX_Y, s.p2.y));
+        s.p3.y = s.p2.y;
+        s.labelY = s.p2.y + 4;
+      });
+    });
+
+    return rawSlices;
   }, [data, total, cx, cy, outerRadius, ringR, circumference, animProgress]);
 
   const handleSliceHover = (index, slice, e) => {
@@ -2340,6 +2392,7 @@ export default function AnalyticsView({
             title="Campaign spend"
             data={campaignSpendData}
             isDonut={true}
+            showHoverLegendOnly={true}
             emptyMessage="No campaign spends recorded yet"
           />
         </div>
