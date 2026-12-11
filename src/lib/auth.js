@@ -379,7 +379,7 @@ export async function verifyUserCredentials(email, secretInput, options = {}) {
   const shouldAttachSession = options.attachSession !== false;
 
   if (!trimmedEmail || !trimmedSecret) {
-    return { success: false, error: 'Please enter both your work account and password or PIN.' };
+    return { success: false, error: 'Please enter both your work account and password.' };
   }
 
   try {
@@ -398,7 +398,7 @@ export async function verifyUserCredentials(email, secretInput, options = {}) {
     }
 
     if (!data?.success) {
-      return { success: false, error: data?.error || 'Incorrect password or 4-digit PIN.' };
+      return { success: false, error: data?.error || 'Incorrect password.' };
     }
 
     if (shouldAttachSession && data.session?.access_token) {

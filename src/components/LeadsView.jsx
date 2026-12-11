@@ -124,6 +124,163 @@ const formatPhoneNumber = (phone) => {
   return trimmed;
 };
 
+const LEADS_PAGE_SIZE = 25;
+
+const escapePostgrestQuoted = (val) => String(val ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+const escapeIlikeExact = (val) => String(val ?? '').replace(/[%_]/g, '\\$&');
+const sanitizeSearchTerm = (val) => String(val ?? '').trim().replace(/[(),\"*]/g, ' ').replace(/[%_]/g, '\\$&').trim();
+
+const getAssigneeFilterTerms = (user) => {
+  if (!user) return [];
+  const raw = [
+    user.name?.trim(),
+    user.name?.trim().split(/\s+/)[0],
+    user.email?.trim(),
+    user.id ? String(user.id).trim() : ''
+  ].filter(Boolean);
+  const seen = new Set();
+  return raw.filter((item) => {
+    const key = item.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+const resolveColumnBucketId = (stage, cols) => {
+  if (!Array.isArray(cols) || cols.length === 0) return stage;
+  if (cols.some((c) => c.id === stage)) return stage;
+  const entryCol = cols.find((c) => c.is_entry);
+  return entryCol ? entryCol.id : stage;
+};
+
+const getDateRangeBounds = (dateFilter, customStartDate, customEndDate) => {
+  if (!dateFilter || dateFilter === 'all') return { startIso: null, endIso: null };
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  if (dateFilter === 'today') {
+    return { startIso: startOfToday.toISOString(), endIso: null };
+  }
+  if (dateFilter === 'yesterday') {
+    const startOfYesterday = new Date(startOfToday.getTime() - 24 * 60 * 60 * 1000);
+    return { startIso: startOfYesterday.toISOString(), endIso: startOfToday.toISOString() };
+  }
+  if (dateFilter === '7days') {
+    return { startIso: new Date(startOfToday.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString(), endIso: null };
+  }
+  if (dateFilter === '30days') {
+    return { startIso: new Date(startOfToday.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString(), endIso: null };
+  }
+  if (dateFilter === 'this_month') {
+    return { startIso: new Date(now.getFullYear(), now.getMonth(), 1).toISOString(), endIso: null };
+  }
+  if (dateFilter === 'custom') {
+    const start = customStartDate ? new Date(`${customStartDate}T00:00:00`) : null;
+    const end = customEndDate ? new Date(`${customEndDate}T23:59:59.999`) : null;
+    return {
+      startIso: start && !isNaN(start.getTime()) ? start.toISOString() : null,
+      endIso: end && !isNaN(end.getTime()) ? end.toISOString() : null
+    };
+  }
+  return { startIso: null, endIso: null };
+};
+
+const buildColumnLeadsQuery = ({
+  column,
+  allColumns,
+  companyId,
+  pipelineType,
+  activePipelineId,
+  activePipeline,
+  pipelineForms,
+  canViewAllLeads,
+  filterType,
+  currentUser,
+  selectedFilterUser,
+  dateFilter,
+  customStartDate,
+  customEndDate,
+  searchQuery
+}) => {
+  let query = supabase
+    .from('leads')
+    .select('*', { count: 'exact' })
+    .eq('company_id', companyId);
+
+  // Pipeline filter matching client-side filteredLeads semantics
+  if (pipelineType === 'cold') {
+    query = query.eq('pipeline_id', activePipelineId);
+  } else if (activePipelineId) {
+    const mappedFormsForActive = (pipelineForms || [])
+      .filter((f) => f.pipeline_id === activePipelineId && f.form_id)
+      .map((f) => `"${escapePostgrestQuoted(f.form_id)}"`);
+    const quotedPipe = `"${escapePostgrestQuoted(activePipelineId)}"`;
+
+    if (activePipeline?.is_default) {
+      query = query.or(`pipeline_id.eq.${quotedPipe},pipeline_id.is.null`);
+    } else if (mappedFormsForActive.length > 0) {
+      query = query.or(
+        `pipeline_id.eq.${quotedPipe},and(pipeline_id.is.null,form_id.in.(${mappedFormsForActive.join(',')}))`
+      );
+    } else {
+      query = query.eq('pipeline_id', activePipelineId);
+    }
+  }
+
+  // Stage filter per column (Entry column also captures null/unmapped stages)
+  if (column.is_entry) {
+    const otherIds = (allColumns || []).filter((c) => c.id !== column.id).map((c) => c.id);
+    if (otherIds.length > 0) {
+      const quotedCol = `"${escapePostgrestQuoted(column.id)}"`;
+      const quotedOthers = otherIds.map((id) => `"${escapePostgrestQuoted(id)}"`).join(',');
+      query = query.or(`stage.eq.${quotedCol},stage.is.null,stage.not.in.(${quotedOthers})`);
+    }
+  } else {
+    query = query.eq('stage', column.id);
+  }
+
+  // Scope / Assignee filter
+  const targetUser = !canViewAllLeads
+    ? currentUser
+    : filterType === 'my'
+      ? currentUser
+      : filterType === 'by_user'
+        ? selectedFilterUser
+        : null;
+
+  if (targetUser) {
+    const terms = getAssigneeFilterTerms(targetUser);
+    if (terms.length > 0) {
+      const orClauses = terms
+        .map((term) => `assigned_to.ilike."${escapePostgrestQuoted(escapeIlikeExact(term))}"`)
+        .join(',');
+      query = query.or(orClauses);
+    }
+  } else if (canViewAllLeads && filterType === 'unassigned') {
+    query = query.or(
+      'assigned_to.is.null,assigned_to.eq."",assigned_to.ilike."unassigned",assigned_to.ilike."none",assigned_to.ilike."unassigned pool"'
+    );
+  }
+
+  // Date filter
+  const { startIso, endIso } = getDateRangeBounds(dateFilter, customStartDate, customEndDate);
+  if (startIso) query = query.gte('created_at', startIso);
+  if (endIso) {
+    query = dateFilter === 'yesterday'
+      ? query.lt('created_at', endIso)
+      : query.lte('created_at', endIso);
+  }
+
+  // Search filter across name, email, phone
+  const cleanSearch = sanitizeSearchTerm(searchQuery);
+  if (cleanSearch) {
+    query = query.or(`name.ilike.%${cleanSearch}%,email.ilike.%${cleanSearch}%,phone.ilike.%${cleanSearch}%`);
+  }
+
+  return query.order('created_at', { ascending: false });
+};
+
 export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, pipelineType = 'sales' }) {
   const activeCompanyId = getActiveCompanyId() || currentUser?.company_id || null;
   const activePipelineIdKey = pipelineType === 'cold' ? 'crm_active_cold_pipeline_id' : 'crm_active_pipeline_id';
@@ -150,10 +307,17 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const canViewFollowUps = hasPermission(currentUser, 'followups', 'view');
 
   const [isLoading, setIsLoading] = useState(true);
-  const [skeletonCounts, setSkeletonCounts] = useState(() => Array.from({length: 4}, () => Math.floor(Math.random() * 3) + 2));
+  const [skeletonCounts, setSkeletonCounts] = useState(() => Array.from({ length: 4 }, () => Math.floor(Math.random() * 3) + 2));
   const [tableMissing, setTableMissing] = useState(false);
   const [filterType, setFilterType] = useState(canViewAllLeads ? 'all' : 'my'); // 'all' | 'my' | 'unassigned'
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [columnPagination, setColumnPagination] = useState({});
+  const [followUpLimits, setFollowUpLimits] = useState({});
+  const [memberPipelineHintLeads, setMemberPipelineHintLeads] = useState([]);
+  const fetchSeqRef = useRef(0);
+  const loadingMoreColsRef = useRef(new Set());
+  const pipelinesLoadedRef = useRef(false);
   const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false);
   const [selectedFilterUser, setSelectedFilterUser] = useState(null);
   const [isByUserMenuOpen, setIsByUserMenuOpen] = useState(false);
@@ -245,7 +409,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
     try {
       sessionStorage.setItem('lateron_prefill', JSON.stringify(prefillPayload));
-    } catch (e) {}
+    } catch (e) { }
 
     if (onScheduleLaterOn) {
       onScheduleLaterOn(lead, channel);
@@ -454,20 +618,20 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     const companyId = activeCompanyId;
     const fuChannel = companyId
       ? supabase
-          .channel('followups-realtime-channel')
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'follow_ups', filter: `company_id=eq.${companyId}` },
-            (payload) => {
-              if (payload.eventType === 'DELETE' && payload.old?.id) {
-                setFollowUps((prev) => prev.filter((f) => f.id !== payload.old.id));
-              }
-              fetchFollowUps().then((data) => {
-                if (isMounted) setFollowUps(data);
-              });
+        .channel('followups-realtime-channel')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'follow_ups', filter: `company_id=eq.${companyId}` },
+          (payload) => {
+            if (payload.eventType === 'DELETE' && payload.old?.id) {
+              setFollowUps((prev) => prev.filter((f) => f.id !== payload.old.id));
             }
-          )
-          .subscribe()
+            fetchFollowUps().then((data) => {
+              if (isMounted) setFollowUps(data);
+            });
+          }
+        )
+        .subscribe()
       : null;
 
     return () => {
@@ -898,6 +1062,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     suppressEntranceRef.current.add(leadId);
     const movedLead = { ...leadToMove, stage: targetColumnId };
     setLeads((prev) => [movedLead, ...prev.filter((l) => l.id !== leadId)]);
+    const oldBucket = resolveColumnBucketId(leadToMove.stage, columns);
+    const newBucket = resolveColumnBucketId(targetColumnId, columns);
+    if (oldBucket !== newBucket) {
+      adjustColumnPaginationCounts({ [oldBucket]: -1, [newBucket]: 1 });
+    }
     setDraggedLeadId(null);
 
     // Record activity for recent activity feed
@@ -927,6 +1096,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
           console.error('Error updating lead stage on drop:', error);
           // Revert on error
           setLeads((prev) => [leadToMove, ...prev.filter((l) => l.id !== leadId)]);
+          if (oldBucket !== newBucket) {
+            adjustColumnPaginationCounts({ [oldBucket]: 1, [newBucket]: -1 });
+          }
         }
       }
     } catch (err) {
@@ -953,15 +1125,16 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     if (!pipelinesList || pipelinesList.length === 0) return [];
     if (currentUser?.role === 'admin' || canViewAllLeads) return pipelinesList;
 
+    const hintLeads = memberPipelineHintLeads.length > 0 ? [...leads, ...memberPipelineHintLeads] : leads;
     const assigned = pipelinesList.filter((pipe) =>
-      isUserAssignedToPipeline(pipe, currentUser, leads, pipelineForms)
+      isUserAssignedToPipeline(pipe, currentUser, hintLeads, pipelineForms)
     );
 
     if (assigned.length > 0) return assigned;
     // Fallback if no specific pipeline matched: default pipeline
     const fallback = pipelinesList.find((p) => p.is_default) || pipelinesList[0];
     return fallback ? [fallback] : [];
-  }, [pipelinesList, currentUser, canViewAllLeads, leads, pipelineForms]);
+  }, [pipelinesList, currentUser, canViewAllLeads, leads, memberPipelineHintLeads, pipelineForms]);
 
   const activePipeline = useMemo(() => {
     return visiblePipelines.find((p) => p.id === activePipelineId) || visiblePipelines[0] || pipelinesList.find((p) => p.id === activePipelineId) || pipelinesList[0];
@@ -1010,6 +1183,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         const targetPipelines = (data || []).filter(matchesType);
 
         if (!error && isMounted) {
+          pipelinesLoadedRef.current = true;
           setPipelinesList(targetPipelines);
           writeTenantCache(cachedPipelinesKey, targetPipelines, companyId);
 
@@ -1031,9 +1205,30 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 }
               }
             }
+
+            if (targetPipelines.length > 1 && !canViewAllLeads) {
+              const terms = getAssigneeFilterTerms(currentUser);
+              if (terms.length > 0) {
+                const orClauses = terms
+                  .map((t) => `assigned_to.ilike."${escapePostgrestQuoted(escapeIlikeExact(t))}"`)
+                  .join(',');
+                supabase
+                  .from('leads')
+                  .select('pipeline_id, form_id, assigned_to')
+                  .eq('company_id', companyId)
+                  .or(orClauses)
+                  .limit(300)
+                  .then(({ data: hintRows }) => {
+                    if (isMounted && Array.isArray(hintRows)) {
+                      setMemberPipelineHintLeads(hintRows);
+                    }
+                  });
+              }
+            }
           } else {
             setActivePipelineId(null);
             setColumns([]);
+            setIsLoading(false);
           }
         }
       } catch (err) {
@@ -1558,7 +1753,75 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     return 'new';
   });
 
-  // Fetch leads from Supabase on mount & setup Realtime subscription
+  // Debounce search query for server-side per-column queries while keeping instant client filtering
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setDebouncedSearchQuery('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Reset follow-up scroll limits when follow-ups search/scope changes
+  useEffect(() => {
+    if (filterType === 'followups') {
+      setFollowUpLimits({});
+    }
+  }, [filterType, searchQuery, followUpScope]);
+
+  const adjustColumnPaginationCounts = useCallback((deltas) => {
+    setColumnPagination((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      Object.entries(deltas).forEach(([colId, delta]) => {
+        if (!delta || !colId || !next[colId]) return;
+        next[colId] = {
+          ...next[colId],
+          totalCount: Math.max(0, (next[colId].totalCount || 0) + delta)
+        };
+        changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const columnIdsKey = useMemo(
+    () => columns.map((c) => `${c.id}:${c.is_entry ? 1 : 0}`).join('|'),
+    [columns]
+  );
+
+  const pipelineFormsKey = useMemo(
+    () =>
+      (pipelineForms || [])
+        .filter((f) => f.pipeline_id === activePipelineId && f.form_id)
+        .map((f) => f.form_id)
+        .sort()
+        .join(','),
+    [pipelineForms, activePipelineId]
+  );
+
+  const latestBoardContextRef = useRef({});
+  latestBoardContextRef.current = {
+    columns,
+    activePipelineId,
+    activePipeline,
+    pipelineForms,
+    canViewAllLeads,
+    filterType,
+    selectedFilterUser,
+    currentUser,
+    dateFilter,
+    customStartDate,
+    customEndDate,
+    debouncedSearchQuery,
+    leads,
+    adjustColumnPaginationCounts
+  };
+
+  // Fetch only the latest 25 leads per column in Supabase (server-side filtered + exact count)
   useEffect(() => {
     let isMounted = true;
     const companyId = activeCompanyId;
@@ -1567,36 +1830,304 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       return;
     }
 
-    const fetchLeads = async () => {
+    if (filterType === 'followups') {
+      setIsLoading(false);
+      return;
+    }
+
+    if (!activePipelineId || columns.length === 0) {
+      if (pipelinesLoadedRef.current) {
+        setLeads([]);
+        setColumnPagination({});
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    const seq = ++fetchSeqRef.current;
+    loadingMoreColsRef.current.clear();
+
+    const fetchBoardColumns = async () => {
       try {
         setIsLoading(true);
-        const { data, error } = await supabase
-          .from('leads')
-          .select('*')
-          .eq('company_id', companyId)
-          .order('created_at', { ascending: false });
+        const results = await Promise.all(
+          columns.map(async (col) => {
+            const { data, count, error } = await buildColumnLeadsQuery({
+              column: col,
+              allColumns: columns,
+              companyId,
+              pipelineType,
+              activePipelineId,
+              activePipeline,
+              pipelineForms,
+              canViewAllLeads,
+              filterType,
+              currentUser,
+              selectedFilterUser,
+              dateFilter,
+              customStartDate,
+              customEndDate,
+              searchQuery: debouncedSearchQuery
+            }).range(0, LEADS_PAGE_SIZE - 1);
+            return { colId: col.id, data: data || [], count, error };
+          })
+        );
 
-        if (error) {
-          if (error.code === 'PGRST205' || error.message?.includes('schema cache')) {
-            if (isMounted) setTableMissing(true);
+        if (!isMounted || seq !== fetchSeqRef.current) return;
+
+        const firstError = results.find((r) => r.error)?.error;
+        if (firstError) {
+          if (firstError.code === 'PGRST205' || firstError.message?.includes('schema cache')) {
+            setTableMissing(true);
           } else {
-            console.warn('Supabase fetch error:', error.message);
+            console.warn('Supabase per-column fetch error:', firstError.message);
           }
-        } else if (isMounted && data) {
-          setTableMissing(false);
-          setLeads(data);
-          writeTenantCache(cachedLeadsKey, data, companyId);
+          return;
         }
+
+        setTableMissing(false);
+        const seenIds = new Set();
+        const merged = [];
+        const nextPagination = {};
+
+        results.forEach(({ colId, data, count }) => {
+          data.forEach((row) => {
+            if (!seenIds.has(row.id)) {
+              seenIds.add(row.id);
+              merged.push(row);
+            }
+          });
+          const serverTotal = typeof count === 'number' ? count : data.length;
+          nextPagination[colId] = {
+            totalCount: serverTotal,
+            serverOffset: data.length,
+            renderLimit: LEADS_PAGE_SIZE,
+            hasMore: typeof count === 'number' ? data.length < count && data.length > 0 : data.length === LEADS_PAGE_SIZE,
+            isLoadingMore: false
+          };
+        });
+
+        setLeads(merged);
+        setColumnPagination(nextPagination);
+        writeTenantCache(cachedLeadsKey, merged.slice(0, Math.max(100, columns.length * LEADS_PAGE_SIZE)), companyId);
       } catch (err) {
-        console.warn('Network error fetching leads from Supabase:', err);
+        console.warn('Network error fetching column leads from Supabase:', err);
       } finally {
-        if (isMounted) setIsLoading(false);
+        if (isMounted && seq === fetchSeqRef.current) {
+          setIsLoading(false);
+        }
       }
     };
 
-    fetchLeads();
+    fetchBoardColumns();
 
-    // Subscribe to Realtime Postgres changes
+    return () => {
+      isMounted = false;
+    };
+  }, [
+    activeCompanyId,
+    pipelineType,
+    cachedLeadsKey,
+    activePipelineId,
+    Boolean(activePipeline?.is_default),
+    columnIdsKey,
+    pipelineFormsKey,
+    canViewAllLeads,
+    filterType,
+    selectedFilterUser?.id,
+    dateFilter,
+    customStartDate,
+    customEndDate,
+    debouncedSearchQuery
+  ]);
+
+  // Backfill any leads referenced by follow-ups if not already present in the 25-per-column snapshot
+  useEffect(() => {
+    if (filterType !== 'followups' || !activeCompanyId || !Array.isArray(followUps) || followUps.length === 0) return;
+    const loadedIds = new Set(leads.map((l) => l.id));
+    const missingIds = Array.from(
+      new Set(followUps.map((f) => f.lead_id).filter((id) => id && !loadedIds.has(id)))
+    );
+    if (missingIds.length === 0) return;
+
+    let isMounted = true;
+    supabase
+      .from('leads')
+      .select('*')
+      .eq('company_id', activeCompanyId)
+      .in('id', missingIds.slice(0, 100))
+      .then(({ data, error }) => {
+        if (!isMounted || error || !Array.isArray(data) || data.length === 0) return;
+        data.forEach((row) => suppressEntranceRef.current.add(row.id));
+        setLeads((prev) => {
+          const existing = new Set(prev.map((l) => l.id));
+          const additions = data.filter((row) => !existing.has(row.id));
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [filterType, activeCompanyId, followUps]);
+
+  // Load next 25 leads for a column when scrolled near the bottom
+  const loadMoreColumnLeads = useCallback(async (columnId) => {
+    if (!activeCompanyId || isLoading || filterType === 'followups') return;
+    if (loadingMoreColsRef.current.has(columnId)) return;
+
+    const col = columns.find((c) => c.id === columnId);
+    if (!col) return;
+
+    const colMeta = columnPagination[columnId];
+    if (colMeta && !colMeta.hasMore) return;
+
+    const offset = colMeta?.serverOffset ?? LEADS_PAGE_SIZE;
+    const requestSeq = fetchSeqRef.current;
+    const startedAt = Date.now();
+    const MIN_LOAD_MORE_MS = 650;
+
+    loadingMoreColsRef.current.add(columnId);
+    setColumnPagination((prev) => ({
+      ...prev,
+      [columnId]: {
+        ...(prev[columnId] || { totalCount: offset, serverOffset: offset, renderLimit: LEADS_PAGE_SIZE, hasMore: true }),
+        isLoadingMore: true
+      }
+    }));
+
+    try {
+      const { data, count, error } = await buildColumnLeadsQuery({
+        column: col,
+        allColumns: columns,
+        companyId: activeCompanyId,
+        pipelineType,
+        activePipelineId,
+        activePipeline,
+        pipelineForms,
+        canViewAllLeads,
+        filterType,
+        currentUser,
+        selectedFilterUser,
+        dateFilter,
+        customStartDate,
+        customEndDate,
+        searchQuery: debouncedSearchQuery
+      }).range(offset, offset + LEADS_PAGE_SIZE - 1);
+
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < MIN_LOAD_MORE_MS) {
+        await new Promise((resolve) => setTimeout(resolve, MIN_LOAD_MORE_MS - elapsed));
+      }
+
+      if (requestSeq !== fetchSeqRef.current) return;
+
+      if (error) {
+        console.warn(`Failed loading more leads for column ${columnId}:`, error.message);
+        setColumnPagination((prev) => ({
+          ...prev,
+          [columnId]: {
+            ...(prev[columnId] || {}),
+            isLoadingMore: false
+          }
+        }));
+        return;
+      }
+
+      const fetched = Array.isArray(data) ? data : [];
+      fetched.forEach((row) => suppressEntranceRef.current.add(row.id));
+
+      if (fetched.length > 0) {
+        setLeads((prev) => {
+          const existingIds = new Set(prev.map((l) => l.id));
+          const uniqueAdditions = fetched.filter((row) => !existingIds.has(row.id));
+          return uniqueAdditions.length > 0 ? [...prev, ...uniqueAdditions] : prev;
+        });
+      }
+
+      const nextOffset = offset + fetched.length;
+      setColumnPagination((prev) => {
+        const current = prev[columnId] || { totalCount: nextOffset, serverOffset: offset, renderLimit: LEADS_PAGE_SIZE };
+        const serverTotal = typeof count === 'number' ? count : Math.max(current.totalCount || 0, nextOffset);
+        const stillHasMore = typeof count === 'number'
+          ? nextOffset < count && fetched.length > 0
+          : fetched.length === LEADS_PAGE_SIZE;
+        return {
+          ...prev,
+          [columnId]: {
+            totalCount: serverTotal,
+            serverOffset: nextOffset,
+            renderLimit: Math.max(current.renderLimit || LEADS_PAGE_SIZE, nextOffset),
+            hasMore: stillHasMore,
+            isLoadingMore: false
+          }
+        };
+      });
+    } catch (err) {
+      console.warn(`Network error loading more leads for column ${columnId}:`, err);
+      if (requestSeq === fetchSeqRef.current) {
+        setColumnPagination((prev) => ({
+          ...prev,
+          [columnId]: {
+            ...(prev[columnId] || {}),
+            isLoadingMore: false
+          }
+        }));
+      }
+    } finally {
+      loadingMoreColsRef.current.delete(columnId);
+    }
+  }, [
+    activeCompanyId,
+    isLoading,
+    filterType,
+    columns,
+    columnPagination,
+    pipelineType,
+    activePipelineId,
+    activePipeline,
+    pipelineForms,
+    canViewAllLeads,
+    currentUser,
+    selectedFilterUser,
+    dateFilter,
+    customStartDate,
+    customEndDate,
+    debouncedSearchQuery
+  ]);
+
+  const handleColumnScroll = (e, columnId) => {
+    const el = e.currentTarget;
+    if (!el) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight <= 220) {
+      if (filterType === 'followups') {
+        setFollowUpLimits((prev) => {
+          const current = prev[columnId] || LEADS_PAGE_SIZE;
+          return { ...prev, [columnId]: current + LEADS_PAGE_SIZE };
+        });
+      } else {
+        const meta = columnPagination[columnId];
+        if (meta && !meta.hasMore) {
+          setColumnPagination((prev) => {
+            const cur = prev[columnId];
+            if (!cur) return prev;
+            return {
+              ...prev,
+              [columnId]: { ...cur, renderLimit: (cur.renderLimit || LEADS_PAGE_SIZE) + LEADS_PAGE_SIZE }
+            };
+          });
+        } else {
+          loadMoreColumnLeads(columnId);
+        }
+      }
+    }
+  };
+
+  // Subscribe to Realtime Postgres changes independently of pagination filters
+  useEffect(() => {
+    let isMounted = true;
+    const companyId = activeCompanyId;
+    if (!companyId) return;
+
     const channel = supabase
       .channel(`leads-realtime-${pipelineType}`)
       .on(
@@ -1604,25 +2135,49 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         { event: '*', schema: 'public', table: 'leads', filter: `company_id=eq.${companyId}` },
         (payload) => {
           if (!isMounted) return;
+          const ctx = latestBoardContextRef.current;
+          const cols = ctx.columns || [];
+
           if (payload.eventType === 'INSERT') {
+            const alreadyInState = (ctx.leads || []).some((l) => l.id === payload.new.id);
             setLeads((prev) => {
               if (prev.some((l) => l.id === payload.new.id)) return prev;
               return [payload.new, ...prev];
             });
+            if (!alreadyInState) {
+              const newPipeId = payload.new?.pipeline_id;
+              const matchesPipe = !ctx.activePipelineId || newPipeId === ctx.activePipelineId || (!newPipeId && ctx.activePipeline?.is_default);
+              if (matchesPipe) {
+                const bucket = resolveColumnBucketId(payload.new?.stage, cols);
+                ctx.adjustColumnPaginationCounts?.({ [bucket]: 1 });
+              }
+            }
             if (payload.new?.stage) {
               triggerStageAutomation(payload.new, payload.new.stage);
             }
           } else if (payload.eventType === 'DELETE') {
+            const removedLead = (ctx.leads || []).find((l) => l.id === payload.old.id);
             setLeads((prev) => prev.filter((l) => l.id !== payload.old.id));
+            if (removedLead) {
+              const bucket = resolveColumnBucketId(removedLead.stage, cols);
+              ctx.adjustColumnPaginationCounts?.({ [bucket]: -1 });
+            }
           } else if (payload.eventType === 'UPDATE') {
+            const existing = (ctx.leads || []).find((l) => l.id === payload.new.id);
             setLeads((prev) => {
               const old = prev.find((l) => l.id === payload.new.id);
               if (old && old.stage !== payload.new.stage) {
-                // If stage changed, move to top of the list
                 return [payload.new, ...prev.filter((l) => l.id !== payload.new.id)];
               }
               return prev.map((l) => (l.id === payload.new.id ? payload.new : l));
             });
+            if (existing && existing.stage !== payload.new.stage) {
+              const oldBucket = resolveColumnBucketId(existing.stage, cols);
+              const newBucket = resolveColumnBucketId(payload.new.stage, cols);
+              if (oldBucket !== newBucket) {
+                ctx.adjustColumnPaginationCounts?.({ [oldBucket]: -1, [newBucket]: 1 });
+              }
+            }
           }
         }
       )
@@ -1632,14 +2187,15 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       isMounted = false;
       supabase.removeChannel(channel);
     };
-  }, [pipelineType, cachedLeadsKey, activeCompanyId]);
+  }, [pipelineType, activeCompanyId]);
 
-  // Persist leads to localStorage cache for instant zero-flicker mounts
+  // Persist leads snapshot to localStorage cache for instant zero-flicker mounts
   useEffect(() => {
     if (leads && leads.length > 0 && activeCompanyId) {
-      writeTenantCache(cachedLeadsKey, leads, activeCompanyId);
+      const cap = Math.max(100, (columns.length || 4) * LEADS_PAGE_SIZE);
+      writeTenantCache(cachedLeadsKey, leads.slice(0, cap), activeCompanyId);
     }
-  }, [leads, cachedLeadsKey, activeCompanyId]);
+  }, [leads, cachedLeadsKey, activeCompanyId, columns.length]);
 
   const isAdmin = currentUser?.role === 'admin';
 
@@ -1897,6 +2453,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     const tempId = `temp-${Date.now()}`;
     const optimisticLead = { id: tempId, ...leadPayload };
     setLeads((prev) => [optimisticLead, ...prev]);
+    adjustColumnPaginationCounts({ [resolveColumnBucketId(newLeadStage, columns)]: 1 });
 
     setNewLeadName('');
     setNewLeadPhone('');
@@ -1932,8 +2489,12 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
   const handleDeleteLead = async (leadId) => {
     handleCancelCardAutomation(leadId);
+    const targetLead = leads.find((l) => l.id === leadId);
     // Optimistic delete
     setLeads((prev) => prev.filter((l) => l.id !== leadId));
+    if (targetLead) {
+      adjustColumnPaginationCounts({ [resolveColumnBucketId(targetLead.stage, columns)]: -1 });
+    }
 
     try {
       if (!activeCompanyId) return;
@@ -2006,6 +2567,13 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     const movedLead = { ...targetLead, stage: newStage };
     // Prepend to top of destination column
     setLeads((prev) => [movedLead, ...prev.filter((l) => l.id !== leadId)]);
+    if (targetLead.stage !== newStage) {
+      const oldBucket = resolveColumnBucketId(targetLead.stage, columns);
+      const newBucket = resolveColumnBucketId(newStage, columns);
+      if (oldBucket !== newBucket) {
+        adjustColumnPaginationCounts({ [oldBucket]: -1, [newBucket]: 1 });
+      }
+    }
     if (selectedLead && selectedLead.id === leadId) {
       setSelectedLead(movedLead);
     }
@@ -2060,6 +2628,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     setTimeout(() => {
       const movedLead = { ...lead, stage: targetStage };
       setLeads((prev) => [movedLead, ...prev.filter((l) => l.id !== lead.id)]);
+      const oldBucket = resolveColumnBucketId(lead.stage, columns);
+      const newBucket = resolveColumnBucketId(targetStage, columns);
+      if (oldBucket !== newBucket) {
+        adjustColumnPaginationCounts({ [oldBucket]: -1, [newBucket]: 1 });
+      }
       if (selectedLead && selectedLead.id === lead.id) {
         setSelectedLead(movedLead);
       }
@@ -2231,6 +2804,16 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     setLeads((prev) =>
       prev.map((l) => (selectedLeadIds.has(l.id) ? { ...l, stage: targetStageId } : l))
     );
+    const moveDeltas = {};
+    const destBucket = resolveColumnBucketId(targetStageId, columns);
+    selectedLeadsList.forEach((l) => {
+      const srcBucket = resolveColumnBucketId(l.stage, columns);
+      if (srcBucket !== destBucket) {
+        moveDeltas[srcBucket] = (moveDeltas[srcBucket] || 0) - 1;
+        moveDeltas[destBucket] = (moveDeltas[destBucket] || 0) + 1;
+      }
+    });
+    adjustColumnPaginationCounts(moveDeltas);
 
     // Activity logs & automations
     selectedLeadsList.forEach((lead) => {
@@ -2325,7 +2908,15 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     const count = idsToDelete.length;
 
     // Optimistic UI update
+    const deleteDeltas = {};
+    leads.forEach((l) => {
+      if (selectedLeadIds.has(l.id)) {
+        const bucket = resolveColumnBucketId(l.stage, columns);
+        deleteDeltas[bucket] = (deleteDeltas[bucket] || 0) - 1;
+      }
+    });
     setLeads((prev) => prev.filter((l) => !selectedLeadIds.has(l.id)));
+    adjustColumnPaginationCounts(deleteDeltas);
     setIsBulkDeleteModalOpen(false);
     setSelectedLeadIds(new Set());
     setLastSelectedLeadId(null);
@@ -3266,1559 +3857,1628 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       <div className="leads-content-area">
         {/* Mobile Slide-Out Actions & Filters Drawer (Slides from Right) */}
         {isMobileDrawerOpen && (
-        <>
-          <div
-            className="leads-mobile-drawer-backdrop"
-            onClick={() => setIsMobileDrawerOpen(false)}
-            aria-hidden="true"
-          />
-          <aside
-            className="leads-mobile-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Leads Controls and Filters"
-          >
-            <div className="leads-drawer-header">
-              <div className="leads-drawer-title-wrap">
-                <GitFork size={16} strokeWidth={2} style={{ color: '#2563eb' }} />
-                <span className="leads-drawer-title">Leads & Filters</span>
-              </div>
-            </div>
-
-            <div className="leads-drawer-body">
-              {/* Search Bar */}
-              <div className="leads-drawer-section">
-                <div className="leads-drawer-section-title">Search</div>
-                <div className="leads-drawer-search-wrap">
-                  <Search size={15} strokeWidth={1.75} className="leads-drawer-search-icon" />
-                  <input
-                    type="text"
-                    className="leads-drawer-search-input"
-                    placeholder={filterType === 'followups' ? 'Search follow-ups...' : `Search ${entityPlural.toLowerCase()}...`}
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      className="leads-drawer-search-clear"
-                      onClick={() => setSearchQuery('')}
-                      aria-label="Clear search"
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
+          <>
+            <div
+              className="leads-mobile-drawer-backdrop"
+              onClick={() => setIsMobileDrawerOpen(false)}
+              aria-hidden="true"
+            />
+            <aside
+              className="leads-mobile-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Leads Controls and Filters"
+            >
+              <div className="leads-drawer-header">
+                <div className="leads-drawer-title-wrap">
+                  <GitFork size={16} strokeWidth={2} style={{ color: '#2563eb' }} />
+                  <span className="leads-drawer-title">Leads & Filters</span>
                 </div>
               </div>
 
-              {/* View / Filter Scope */}
-              <div className="leads-drawer-section">
-                <div className="leads-drawer-section-title">View Scope</div>
-                <div className="leads-drawer-filter-list">
-                  {userFilterOptions.map((opt) => {
-                    const isSelected = filterType === opt.value;
-                    return (
+              <div className="leads-drawer-body">
+                {/* Search Bar */}
+                <div className="leads-drawer-section">
+                  <div className="leads-drawer-section-title">Search</div>
+                  <div className="leads-drawer-search-wrap">
+                    <Search size={15} strokeWidth={1.75} className="leads-drawer-search-icon" />
+                    <input
+                      type="text"
+                      className="leads-drawer-search-input"
+                      placeholder={filterType === 'followups' ? 'Search follow-ups...' : `Search ${entityPlural.toLowerCase()}...`}
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                    />
+                    {searchQuery && (
                       <button
-                        key={opt.value}
                         type="button"
-                        className={`leads-drawer-filter-item ${isSelected ? 'active' : ''}`}
+                        className="leads-drawer-search-clear"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear search"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* View / Filter Scope */}
+                <div className="leads-drawer-section">
+                  <div className="leads-drawer-section-title">View Scope</div>
+                  <div className="leads-drawer-filter-list">
+                    {userFilterOptions.map((opt) => {
+                      const isSelected = filterType === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          className={`leads-drawer-filter-item ${isSelected ? 'active' : ''}`}
+                          onClick={() => {
+                            setFilterType(opt.value);
+                            setIsMobileDrawerOpen(false);
+                          }}
+                        >
+                          <span>{opt.label}</span>
+                          {isSelected && <Check size={15} strokeWidth={2.5} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Date Filter */}
+                <div className="leads-drawer-section">
+                  <div className="leads-drawer-section-title">
+                    <span>Creation Date</span>
+                    {dateFilter !== 'all' && (
+                      <button
+                        type="button"
+                        className="leads-drawer-reset-date-btn"
                         onClick={() => {
-                          setFilterType(opt.value);
-                          setIsMobileDrawerOpen(false);
+                          setDateFilter('all');
+                          setCustomStartDate('');
+                          setCustomEndDate('');
                         }}
                       >
-                        <span>{opt.label}</span>
-                        {isSelected && <Check size={15} strokeWidth={2.5} />}
+                        Reset
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
+                    )}
+                  </div>
+                  <div className="leads-drawer-date-presets">
+                    {[
+                      { id: 'all', label: 'All Time' },
+                      { id: 'today', label: 'Today' },
+                      { id: 'yesterday', label: 'Yesterday' },
+                      { id: '7days', label: '7 Days' },
+                      { id: '30days', label: '30 Days' },
+                      { id: 'this_month', label: 'This Month' },
+                      { id: 'custom', label: 'Custom' }
+                    ].map((item) => {
+                      const isSelected = dateFilter === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className={`leads-drawer-date-chip ${isSelected ? 'active' : ''}`}
+                          onClick={() => setDateFilter(item.id)}
+                        >
+                          {item.label}
+                        </button>
+                      );
+                    })}
+                  </div>
 
-              {/* Date Filter */}
-              <div className="leads-drawer-section">
-                <div className="leads-drawer-section-title">
-                  <span>Creation Date</span>
-                  {dateFilter !== 'all' && (
-                    <button
-                      type="button"
-                      className="leads-drawer-reset-date-btn"
-                      onClick={() => {
-                        setDateFilter('all');
-                        setCustomStartDate('');
-                        setCustomEndDate('');
-                      }}
-                    >
-                      Reset
-                    </button>
+                  {dateFilter === 'custom' && (
+                    <div className="leads-drawer-custom-date-box">
+                      <div className="leads-drawer-custom-row">
+                        <input
+                          type="date"
+                          className="leads-drawer-date-input"
+                          value={customStartDate}
+                          onChange={(e) => setCustomStartDate(e.target.value)}
+                        />
+                        <span>to</span>
+                        <input
+                          type="date"
+                          className="leads-drawer-date-input"
+                          value={customEndDate}
+                          onChange={(e) => setCustomEndDate(e.target.value)}
+                        />
+                      </div>
+                    </div>
                   )}
                 </div>
-                <div className="leads-drawer-date-presets">
-                  {[
-                    { id: 'all', label: 'All Time' },
-                    { id: 'today', label: 'Today' },
-                    { id: 'yesterday', label: 'Yesterday' },
-                    { id: '7days', label: '7 Days' },
-                    { id: '30days', label: '30 Days' },
-                    { id: 'this_month', label: 'This Month' },
-                    { id: 'custom', label: 'Custom' }
-                  ].map((item) => {
-                    const isSelected = dateFilter === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`leads-drawer-date-chip ${isSelected ? 'active' : ''}`}
-                        onClick={() => setDateFilter(item.id)}
-                      >
-                        {item.label}
-                      </button>
-                    );
-                  })}
-                </div>
 
-                {dateFilter === 'custom' && (
-                  <div className="leads-drawer-custom-date-box">
-                    <div className="leads-drawer-custom-row">
-                      <input
-                        type="date"
-                        className="leads-drawer-date-input"
-                        value={customStartDate}
-                        onChange={(e) => setCustomStartDate(e.target.value)}
-                      />
-                      <span>to</span>
-                      <input
-                        type="date"
-                        className="leads-drawer-date-input"
-                        value={customEndDate}
-                        onChange={(e) => setCustomEndDate(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Tools & Export */}
-              <div className="leads-drawer-section" style={{ borderBottom: 'none' }}>
-                <div className="leads-drawer-section-title">Actions & Tools</div>
-                <div className="leads-drawer-actions-col">
-                  {filterType === 'followups' ? (
-                    <button
-                      type="button"
-                      className="leads-drawer-action-btn"
-                      onClick={() => {
-                        setIsMobileDrawerOpen(false);
-                        setFollowUpTargetLead(null);
-                        setIsScheduleFollowUpOpen(true);
-                      }}
-                    >
-                      <Plus size={15} strokeWidth={1.8} />
-                      <span>New Follow-up</span>
-                    </button>
-                  ) : (
-                    canEditLead && (
+                {/* Tools & Export */}
+                <div className="leads-drawer-section" style={{ borderBottom: 'none' }}>
+                  <div className="leads-drawer-section-title">Actions & Tools</div>
+                  <div className="leads-drawer-actions-col">
+                    {filterType === 'followups' ? (
                       <button
                         type="button"
                         className="leads-drawer-action-btn"
                         onClick={() => {
                           setIsMobileDrawerOpen(false);
-                          setIsModalOpen(true);
+                          setFollowUpTargetLead(null);
+                          setIsScheduleFollowUpOpen(true);
                         }}
                       >
                         <Plus size={15} strokeWidth={1.8} />
-                        <span>New {entitySingular}</span>
+                        <span>New Follow-up</span>
                       </button>
-                    )
-                  )}
+                    ) : (
+                      canEditLead && (
+                        <button
+                          type="button"
+                          className="leads-drawer-action-btn"
+                          onClick={() => {
+                            setIsMobileDrawerOpen(false);
+                            setIsModalOpen(true);
+                          }}
+                        >
+                          <Plus size={15} strokeWidth={1.8} />
+                          <span>New {entitySingular}</span>
+                        </button>
+                      )
+                    )}
 
-                  <button
-                    type="button"
-                    className="leads-drawer-action-btn"
-                    onClick={() => {
-                      setIsMobileDrawerOpen(false);
-                      handleExportCSV();
-                    }}
-                  >
-                    <Download size={15} strokeWidth={1.8} />
-                    <span>Export {entityPlural} to CSV</span>
-                  </button>
-
-                  {currentUser?.role === 'admin' && onNavigate && (
                     <button
                       type="button"
                       className="leads-drawer-action-btn"
                       onClick={() => {
                         setIsMobileDrawerOpen(false);
-                        onNavigate('Admin', 'import');
+                        handleExportCSV();
                       }}
                     >
-                      <UploadCloud size={15} strokeWidth={1.8} />
-                      <span>Bulk Import CSV</span>
+                      <Download size={15} strokeWidth={1.8} />
+                      <span>Export {entityPlural} to CSV</span>
                     </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </aside>
-        </>
-      )}
 
-      {/* Board Container with Common Separators */}
-      <div
-        ref={boardRef}
-        tabIndex={0}
-        className={`leads-board ${filterType === 'followups' ? 'followups-mode' : ''} ${draggedLeadId ? 'is-dragging-active' : ''}`}
-        onDragOver={handleBoardDragOver}
-        onDragLeave={stopAutoScroll}
-        onDrop={stopAutoScroll}
-      >
-        {filterType === 'followups' ? (
-          followUpColumns.map((col, colIdx) => {
-            return (
-              <div
-                key={col.id}
-                className="leads-column followups-column"
-              >
-                {/* Column Header */}
-                <div className="leads-column-header">
-                  <div className="leads-col-title-group">
-                    <span className="leads-col-title">{col.label}</span>
-                  </div>
-                  <span className="leads-col-count">
-                    <span className="fade-in-value">{col.items.length}</span>
-                  </span>
-                </div>
-
-                {/* Column Cards */}
-                <div className="leads-column-cards">
-                  {col.items.length > 0 ? (
-                    col.items.map((lead, cardIdx) =>
-                      renderLeadCard(lead, Boolean(col.isDone), true, colIdx, cardIdx)
-                    )
-                  ) : (
-                    <div className="leads-column-empty">
-                      <Ghost size={46} strokeWidth={1.2} className="leads-empty-ghost" />
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })
-        ) : (!isLoading && visiblePipelines.length === 0) ? (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '60px 20px', textAlign: 'center' }}>
-            <div style={{ width: 48, height: 48, borderRadius: '50%', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', marginBottom: 16 }}>
-              {pipelineType === 'cold' ? <Compass size={24} strokeWidth={1.8} /> : <GitFork size={24} strokeWidth={1.8} />}
-            </div>
-            <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#0f172a', margin: '0 0 6px 0' }}>
-              No {pipelineType === 'cold' ? 'Discovery ' : ''}Pipelines Configured
-            </h3>
-            <p style={{ fontSize: '13px', color: '#64748b', maxWidth: 400, margin: '0 0 16px 0', lineHeight: 1.5 }}>
-              {pipelineType === 'cold'
-                ? 'Create a discovery pipeline in Admin Settings to define stages and start managing prospects.'
-                : 'No sales pipelines found. Please create one in Admin Settings.'}
-            </p>
-            {currentUser?.role === 'admin' && onNavigate && (
-              <button
-                type="button"
-                className="lead-create-btn"
-                onClick={() => onNavigate('Admin', pipelineType === 'cold' ? 'discovery' : 'stages')}
-                style={{ padding: '8px 16px', fontSize: '13px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              >
-                <span>Configure {pipelineType === 'cold' ? 'Discovery Pipelines' : 'Pipelines'}</span>
-                <ArrowRight size={14} strokeWidth={2} />
-              </button>
-            )}
-          </div>
-        ) : columns.length === 0 ? (
-          [1, 2, 3, 4].map((n, colIdx) => (
-            <div key={n} className="leads-column">
-              <div className="leads-column-header">
-                <div className="leads-col-title-group">
-                  <Skeleton width="85px" height="15px" borderRadius="4px" />
-                </div>
-                <Skeleton width="18px" height="15px" borderRadius="10px" />
-              </div>
-              <div className="leads-column-cards">
-                {Array.from({length: skeletonCounts[colIdx] || 1}, (_, i) => i + 1).map((i) => (
-                  <div key={i} className="lead-card-skeleton">
-                    <div style={{ marginBottom: '2px' }}>
-                      <Skeleton width="110px" height="14px" />
-                    </div>
-                    <Skeleton width="100%" height="52px" borderRadius="4px" />
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))
-        ) : (
-          columns.map((column, colIdx) => {
-            const isEntryCol = Boolean(column.is_entry);
-            const columnLeads = filteredLeads.filter((l) => {
-              if (l.stage === column.id) return true;
-              // Fallback: if lead's stage does not match any current column, show it in the designated Entry Stage
-              if (isEntryCol && !columns.some((c) => c.id === l.stage)) {
-                return true;
-              }
-              return false;
-            });
-
-            const isCurrentStage = Boolean(
-              draggedLead && (
-                draggedLead.stage === column.id ||
-                (isEntryCol && (!draggedLead.stage || draggedLead.stage === 'new' || draggedLead.stage === 'New Leads'))
-              )
-            );
-            const isTargetColumn = dragOverColumnId === column.id && draggedLead && !isCurrentStage;
-
-            return (
-              <div
-                key={column.id}
-                className={`leads-column ${isTargetColumn ? 'drag-over-column' : ''}`}
-                onDragOver={(e) => handleColumnDragOver(e, column.id)}
-                onDrop={(e) => handleColumnDrop(e, column.id)}
-              >
-                {/* Column Header */}
-                <div className="leads-column-header">
-                  <div className="leads-col-title-group">
-                    <span className="leads-col-title">{column.label}</span>
-                  </div>
-                  <span className="leads-col-count">
-                    {isLoading ? (
-                      <Skeleton width="18px" height="15px" borderRadius="10px" />
-                    ) : (
-                      <span className="fade-in-value">{columnLeads.length}</span>
+                    {currentUser?.role === 'admin' && onNavigate && (
+                      <button
+                        type="button"
+                        className="leads-drawer-action-btn"
+                        onClick={() => {
+                          setIsMobileDrawerOpen(false);
+                          onNavigate('Admin', 'import');
+                        }}
+                      >
+                        <UploadCloud size={15} strokeWidth={1.8} />
+                        <span>Bulk Import CSV</span>
+                      </button>
                     )}
-                  </span>
+                  </div>
                 </div>
+              </div>
+            </aside>
+          </>
+        )}
 
-                {/* Column Cards (Shared Separators) */}
+        {/* Board Container with Common Separators */}
+        <div
+          ref={boardRef}
+          tabIndex={0}
+          className={`leads-board ${filterType === 'followups' ? 'followups-mode' : ''} ${draggedLeadId ? 'is-dragging-active' : ''}`}
+          onDragOver={handleBoardDragOver}
+          onDragLeave={stopAutoScroll}
+          onDrop={stopAutoScroll}
+        >
+          {filterType === 'followups' ? (
+            followUpColumns.map((col, colIdx) => {
+              const fuLimit = followUpLimits[col.id] || LEADS_PAGE_SIZE;
+              const visibleFollowUpItems = col.items.slice(0, fuLimit);
+              const hasMoreFollowUps = col.items.length > visibleFollowUpItems.length;
+              return (
                 <div
-                  className="leads-column-cards"
-                  onDragOver={(e) => handleColumnDragOver(e, column.id)}
+                  key={col.id}
+                  className="leads-column followups-column"
                 >
-                  {/* Drop Preview of dragged card in target column */}
-                  {isTargetColumn && draggedLead && (
-                    <div className="lead-card-drop-preview">
-                      <svg className="drop-preview-animated-border" aria-hidden="true">
-                        <rect x="1" y="1" width="calc(100% - 2px)" height="calc(100% - 2px)" rx="8" ry="8" />
-                      </svg>
-                      <div className="lead-card-header-handle" style={{ cursor: 'default' }}>
-                        <div className="lead-card-title-group">
-                          <span className="lead-card-name" title={draggedLead.name}>{draggedLead.name}</span>
+                  {/* Column Header */}
+                  <div className="leads-column-header">
+                    <div className="leads-col-title-group">
+                      <span className="leads-col-title">{col.label}</span>
+                    </div>
+                    <span className="leads-col-count">
+                      <span className="fade-in-value">{col.items.length}</span>
+                    </span>
+                  </div>
+
+                  {/* Column Cards */}
+                  <div
+                    className="leads-column-cards"
+                    onScroll={(e) => handleColumnScroll(e, col.id)}
+                  >
+                    {visibleFollowUpItems.length > 0 ? (
+                      <>
+                        {visibleFollowUpItems.map((lead, cardIdx) =>
+                          renderLeadCard(lead, Boolean(col.isDone), true, colIdx, cardIdx)
+                        )}
+                        {hasMoreFollowUps && (
+                          <button
+                            type="button"
+                            className="leads-column-load-more-btn"
+                            onClick={() =>
+                              setFollowUpLimits((prev) => ({
+                                ...prev,
+                                [col.id]: (prev[col.id] || LEADS_PAGE_SIZE) + LEADS_PAGE_SIZE
+                              }))
+                            }
+                          >
+                            Load more ({col.items.length - visibleFollowUpItems.length} more)
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <div className="leads-column-empty">
+                        <Ghost size={46} strokeWidth={1.2} className="leads-empty-ghost" />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          ) : (!isLoading && visiblePipelines.length === 0) ? (
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '60px 20px', textAlign: 'center' }}>
+              <div style={{ width: 48, height: 48, borderRadius: '50%', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', marginBottom: 16 }}>
+                {pipelineType === 'cold' ? <Compass size={24} strokeWidth={1.8} /> : <GitFork size={24} strokeWidth={1.8} />}
+              </div>
+              <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#0f172a', margin: '0 0 6px 0' }}>
+                No {pipelineType === 'cold' ? 'Discovery ' : ''}Pipelines Configured
+              </h3>
+              <p style={{ fontSize: '13px', color: '#64748b', maxWidth: 400, margin: '0 0 16px 0', lineHeight: 1.5 }}>
+                {pipelineType === 'cold'
+                  ? 'Create a discovery pipeline in Admin Settings to define stages and start managing prospects.'
+                  : 'No sales pipelines found. Please create one in Admin Settings.'}
+              </p>
+              {currentUser?.role === 'admin' && onNavigate && (
+                <button
+                  type="button"
+                  className="lead-create-btn"
+                  onClick={() => onNavigate('Admin', pipelineType === 'cold' ? 'discovery' : 'stages')}
+                  style={{ padding: '8px 16px', fontSize: '13px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <span>Configure {pipelineType === 'cold' ? 'Discovery Pipelines' : 'Pipelines'}</span>
+                  <ArrowRight size={14} strokeWidth={2} />
+                </button>
+              )}
+            </div>
+          ) : columns.length === 0 ? (
+            [1, 2, 3, 4].map((n, colIdx) => (
+              <div key={n} className="leads-column">
+                <div className="leads-column-header">
+                  <div className="leads-col-title-group">
+                    <Skeleton width="85px" height="15px" borderRadius="4px" />
+                  </div>
+                  <Skeleton width="18px" height="15px" borderRadius="10px" />
+                </div>
+                <div className="leads-column-cards">
+                  {Array.from({ length: skeletonCounts[colIdx] || 1 }, (_, i) => i + 1).map((i) => (
+                    <div key={i} className="lead-card-skeleton">
+                      <div style={{ marginBottom: '2px' }}>
+                        <Skeleton width="110px" height="14px" />
+                      </div>
+                      <Skeleton width="100%" height="52px" borderRadius="4px" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))
+          ) : (
+            columns.map((column, colIdx) => {
+              const isEntryCol = Boolean(column.is_entry);
+              const columnLeads = filteredLeads.filter((l) => {
+                if (l.stage === column.id) return true;
+                // Fallback: if lead's stage does not match any current column, show it in the designated Entry Stage
+                if (isEntryCol && !columns.some((c) => c.id === l.stage)) {
+                  return true;
+                }
+                return false;
+              });
+
+              const colMeta = columnPagination[column.id];
+              const colRenderLimit = colMeta?.renderLimit ?? LEADS_PAGE_SIZE;
+              const visibleColumnLeads = columnLeads.slice(0, colRenderLimit);
+              const displayColCount =
+                typeof colMeta?.totalCount === 'number'
+                  ? Math.max(colMeta.totalCount, columnLeads.length)
+                  : columnLeads.length;
+              const hasMoreInCol = Boolean(colMeta?.hasMore) || columnLeads.length > visibleColumnLeads.length;
+
+              const isCurrentStage = Boolean(
+                draggedLead && (
+                  draggedLead.stage === column.id ||
+                  (isEntryCol && (!draggedLead.stage || draggedLead.stage === 'new' || draggedLead.stage === 'New Leads'))
+                )
+              );
+              const isTargetColumn = dragOverColumnId === column.id && draggedLead && !isCurrentStage;
+
+              return (
+                <div
+                  key={column.id}
+                  className={`leads-column ${isTargetColumn ? 'drag-over-column' : ''}`}
+                  onDragOver={(e) => handleColumnDragOver(e, column.id)}
+                  onDrop={(e) => handleColumnDrop(e, column.id)}
+                >
+                  {/* Column Header */}
+                  <div className="leads-column-header">
+                    <div className="leads-col-title-group">
+                      <span className="leads-col-title">{column.label}</span>
+                    </div>
+                    <span className="leads-col-count">
+                      {isLoading ? (
+                        <Skeleton width="18px" height="15px" borderRadius="10px" />
+                      ) : (
+                        <span className="fade-in-value">{displayColCount}</span>
+                      )}
+                    </span>
+                  </div>
+
+                  {/* Column Cards (Shared Separators) */}
+                  <div
+                    className="leads-column-cards"
+                    onDragOver={(e) => handleColumnDragOver(e, column.id)}
+                    onScroll={(e) => handleColumnScroll(e, column.id)}
+                  >
+                    {/* Drop Preview of dragged card in target column */}
+                    {isTargetColumn && draggedLead && (
+                      <div className="lead-card-drop-preview">
+                        <svg className="drop-preview-animated-border" aria-hidden="true">
+                          <rect x="1" y="1" width="calc(100% - 2px)" height="calc(100% - 2px)" rx="8" ry="8" />
+                        </svg>
+                        <div className="lead-card-header-handle" style={{ cursor: 'default' }}>
+                          <div className="lead-card-title-group">
+                            <span className="lead-card-name" title={draggedLead.name}>{draggedLead.name}</span>
+                          </div>
+                          {resolveAssignee(draggedLead.assigned_to || draggedLead.assignedTo) && (
+                            <div className="lead-card-assign-wrap" style={{ pointerEvents: 'none' }}>
+                              <span className="lead-card-assignee-badge">
+                                {getInitials(resolveAssignee(draggedLead.assigned_to || draggedLead.assignedTo)?.name)}
+                              </span>
+                            </div>
+                          )}
                         </div>
-                        {resolveAssignee(draggedLead.assigned_to || draggedLead.assignedTo) && (
-                          <div className="lead-card-assign-wrap" style={{ pointerEvents: 'none' }}>
-                            <span className="lead-card-assignee-badge">
-                              {getInitials(resolveAssignee(draggedLead.assigned_to || draggedLead.assignedTo)?.name)}
+                        <div className="lead-card-contact-info">
+                          {draggedLead.phone && (
+                            <div className="lead-card-contact-row">
+                              <span className="lead-card-field-label">Phone :</span>
+                              <span>{formatPhoneNumber(draggedLead.phone)}</span>
+                            </div>
+                          )}
+                          {draggedLead.email && (
+                            <div className="lead-card-contact-row">
+                              <span className="lead-card-field-label">Email :</span>
+                              <span>{draggedLead.email}</span>
+                            </div>
+                          )}
+                          {draggedLead.city && (
+                            <div className="lead-card-contact-row">
+                              <span className="lead-card-field-label">City :</span>
+                              <span>{draggedLead.city}</span>
+                            </div>
+                          )}
+                          {!draggedLead.phone && !draggedLead.email && !draggedLead.city && (
+                            <div className="lead-card-empty-contact">
+                              <span>No contact details</span>
+                            </div>
+                          )}
+                        </div>
+                        <div className="lead-card-footer">
+                          <div className="lead-card-timestamp-col">
+                            <span className="lead-card-date">{formatDate(draggedLead.date || draggedLead.created_at)}</span>
+                            {formatTime(draggedLead.created_at || draggedLead.date) && (
+                              <span className="lead-card-time">{formatTime(draggedLead.created_at || draggedLead.date)}</span>
+                            )}
+                          </div>
+                          <div className="lead-card-actions">
+                            <span className="lead-card-stage-btn" style={{ pointerEvents: 'none' }}>
+                              <span className="lead-card-stage-label">{column.label}</span>
                             </span>
                           </div>
-                        )}
-                      </div>
-                      <div className="lead-card-contact-info">
-                        {draggedLead.phone && (
-                          <div className="lead-card-contact-row">
-                            <span className="lead-card-field-label">Phone :</span>
-                            <span>{formatPhoneNumber(draggedLead.phone)}</span>
-                          </div>
-                        )}
-                        {draggedLead.email && (
-                          <div className="lead-card-contact-row">
-                            <span className="lead-card-field-label">Email :</span>
-                            <span>{draggedLead.email}</span>
-                          </div>
-                        )}
-                        {draggedLead.city && (
-                          <div className="lead-card-contact-row">
-                            <span className="lead-card-field-label">City :</span>
-                            <span>{draggedLead.city}</span>
-                          </div>
-                        )}
-                        {!draggedLead.phone && !draggedLead.email && !draggedLead.city && (
-                          <div className="lead-card-empty-contact">
-                            <span>No contact details</span>
-                          </div>
-                        )}
-                      </div>
-                      <div className="lead-card-footer">
-                        <div className="lead-card-timestamp-col">
-                          <span className="lead-card-date">{formatDate(draggedLead.date || draggedLead.created_at)}</span>
-                          {formatTime(draggedLead.created_at || draggedLead.date) && (
-                            <span className="lead-card-time">{formatTime(draggedLead.created_at || draggedLead.date)}</span>
-                          )}
                         </div>
-                        <div className="lead-card-actions">
-                          <span className="lead-card-stage-btn" style={{ pointerEvents: 'none' }}>
-                            <span className="lead-card-stage-label">{column.label}</span>
-                          </span>
-                        </div>
-                      </div>
-                      {(() => {
-                        const previewFu = getLeadFollowUp(draggedLead.id, draggedLead.name);
-                        if (!previewFu) return null;
-                        const pUrgency = getFollowUpUrgency(previewFu.due_date);
-                        return (
-                          <div className={`lead-card-followup-footer followup-${pUrgency}`} style={{ pointerEvents: 'none' }}>
-                            <div className="lead-card-followup-content">
-                              <Clock size={11} strokeWidth={2.2} className="lead-card-followup-icon" />
-                              <span className="lead-card-followup-title">{previewFu.title}</span>
+                        {(() => {
+                          const previewFu = getLeadFollowUp(draggedLead.id, draggedLead.name);
+                          if (!previewFu) return null;
+                          const pUrgency = getFollowUpUrgency(previewFu.due_date);
+                          return (
+                            <div className={`lead-card-followup-footer followup-${pUrgency}`} style={{ pointerEvents: 'none' }}>
+                              <div className="lead-card-followup-content">
+                                <Clock size={11} strokeWidth={2.2} className="lead-card-followup-icon" />
+                                <span className="lead-card-followup-title">{previewFu.title}</span>
+                              </div>
+                              <span className="lead-card-followup-time">{formatFollowUpTime(previewFu.due_date)}</span>
                             </div>
-                            <span className="lead-card-followup-time">{formatFollowUpTime(previewFu.due_date)}</span>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  )}
-
-                  {isLoading ? (
-                    Array.from({length: skeletonCounts[colIdx] || 1}, (_, i) => i + 1).map((i) => (
-                      <div key={i} className="lead-card-skeleton">
-                        {/* Header with name */}
-                        <div style={{ marginBottom: '2px' }}>
-                          <Skeleton width="110px" height="14px" />
-                        </div>
-
-                        {/* Contact rows */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                          <Skeleton width="135px" height="12px" />
-                          <Skeleton width="165px" height="12px" />
-                          <Skeleton width="95px" height="12px" />
-                        </div>
-
-                        {/* Footer with date and actions */}
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
-                          <Skeleton width="65px" height="11px" />
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <Skeleton width="75px" height="22px" borderRadius="4px" />
-                            <Skeleton width="14px" height="14px" />
-                          </div>
-                        </div>
+                          );
+                        })()}
                       </div>
-                    ))
-                  ) : columnLeads.length > 0 ? (
-                    columnLeads.map((lead, cardIdx) =>
-                      renderLeadCard(lead, false, false, colIdx, cardIdx)
-                    )
-                  ) : isTargetColumn ? null : (
-                    <div className="leads-column-empty">
-                      <Ghost size={46} strokeWidth={1.2} className="leads-empty-ghost" />
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
+                    )}
+
+                    {isLoading ? (
+                      Array.from({ length: skeletonCounts[colIdx] || 1 }, (_, i) => i + 1).map((i) => (
+                        <div key={i} className="lead-card-skeleton">
+                          {/* Header with name */}
+                          <div style={{ marginBottom: '2px' }}>
+                            <Skeleton width="110px" height="14px" />
+                          </div>
+
+                          {/* Contact rows */}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                            <Skeleton width="135px" height="12px" />
+                            <Skeleton width="165px" height="12px" />
+                            <Skeleton width="95px" height="12px" />
+                          </div>
+
+                          {/* Footer with date and actions */}
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
+                            <Skeleton width="65px" height="11px" />
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <Skeleton width="75px" height="22px" borderRadius="4px" />
+                              <Skeleton width="14px" height="14px" />
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    ) : visibleColumnLeads.length > 0 ? (
+                      <>
+                        {visibleColumnLeads.map((lead, cardIdx) =>
+                          renderLeadCard(lead, false, false, colIdx, cardIdx)
+                        )}
+                        {colMeta?.isLoadingMore ? (
+                          <div className="leads-column-load-more" role="status" aria-live="polite">
+                            <div className="leads-load-pill">
+                              <span className="leads-load-bars" aria-hidden="true">
+                                <span />
+                                <span />
+                                <span />
+                                <span />
+                              </span>
+                              <span className="leads-load-label">
+                                Loading {entityPlural.toLowerCase()}
+                              </span>
+                            </div>
+                          </div>
+                        ) : hasMoreInCol ? (
+                            <button
+                              type="button"
+                              className="leads-column-load-more-btn"
+                              onClick={() => {
+                                if (colMeta?.hasMore) {
+                                  loadMoreColumnLeads(column.id);
+                                } else {
+                                  setColumnPagination((prev) => ({
+                                    ...prev,
+                                    [column.id]: {
+                                      ...(prev[column.id] || {}),
+                                      renderLimit: colRenderLimit + LEADS_PAGE_SIZE
+                                    }
+                                  }));
+                                }
+                              }}
+                            >
+                              Load more ({Math.max(1, displayColCount - visibleColumnLeads.length)} more)
+                            </button>
+                      ) : null}
+                          </>
+                        ) : isTargetColumn ? null : (
+                          <div className="leads-column-empty">
+                            <Ghost size={46} strokeWidth={1.2} className="leads-empty-ghost" />
+                          </div>
+                        )}
+                      </div>
+                  </div>
+                  );
           })
         )}
-        </div>
+                </div>
       </div>
 
-      {/* Quick New Lead Modal */}
-      {isModalOpen && (
-        <div className="lead-modal-backdrop" onClick={() => setIsModalOpen(false)}>
-          <div
-            className="lead-modal-container"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="lead-modal-header">
-              <h2 className="lead-modal-title">Create New {entitySingular}</h2>
-              <button
-                type="button"
-                className="lead-modal-close-btn"
-                onClick={() => setIsModalOpen(false)}
-                aria-label="Close"
-              >
-                <X size={18} strokeWidth={1.5} />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateLead}>
-              <div className="lead-modal-body">
-                {duplicateLeadWarning && (
-                  <div className="lead-duplicate-warning-banner">
-                    <AlertCircle size={16} className="lead-duplicate-warning-icon" />
-                    <div className="lead-duplicate-warning-content">
-                      <div className="lead-duplicate-warning-title">Duplicate Lead Detected</div>
-                      <div className="lead-duplicate-warning-desc">
-                        A lead matching these contact details already exists: <strong>{duplicateLeadWarning.name}</strong> (Stage: {duplicateLeadWarning.stage?.toUpperCase()}). See right notification panel for details.
-                      </div>
-                      <div className="lead-duplicate-warning-actions">
-                        <button
-                          type="button"
-                          className="lead-duplicate-action-btn"
-                          onClick={() => {
-                            setIsModalOpen(false);
-                            setSelectedLead(duplicateLeadWarning);
-                            setIsDetailOpen(true);
-                          }}
-                        >
-                          View Existing Lead
-                        </button>
-                        <button
-                          type="button"
-                          className="lead-duplicate-action-btn"
-                          onClick={(e) => handleCreateLead(e, true)}
-                        >
-                          Create Anyway
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <div className="lead-field-group">
-                  <label className="lead-field-label">Contact Name</label>
-                  <input
-                    type="text"
-                    className="lead-field-input"
-                    placeholder="e.g. Rahul Sharma"
-                    value={newLeadName}
-                    onChange={(e) => {
-                      setNewLeadName(e.target.value);
-                      setDuplicateLeadWarning(null);
-                    }}
-                    autoFocus
-                    required
-                  />
-                </div>
-
-                <div className="lead-field-group">
-                  <label className="lead-field-label">Phone Number</label>
-                  <input
-                    type="tel"
-                    className="lead-field-input"
-                    placeholder="e.g. +91 98201 44582"
-                    value={newLeadPhone}
-                    onChange={(e) => setNewLeadPhone(e.target.value)}
-                    onBlur={handlePhoneBlur}
-                  />
-                </div>
-
-                <div className="lead-field-group">
-                  <label className="lead-field-label">Email Address</label>
-                  <input
-                    type="email"
-                    className="lead-field-input"
-                    placeholder="e.g. rahul.sharma@company.in"
-                    value={newLeadEmail}
-                    onChange={(e) => setNewLeadEmail(e.target.value)}
-                    onBlur={handleEmailBlur}
-                  />
-                </div>
-
-                <div className="lead-field-group">
-                  <label className="lead-field-label">Initial Stage</label>
-                  <select
-                    className="lead-field-input"
-                    value={newLeadStage}
-                    onChange={(e) => setNewLeadStage(e.target.value)}
-                  >
-                    {columns.map((col) => (
-                      <option key={col.id} value={col.id}>
-                        {col.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Dynamically Render Configured Pipeline Fields */}
-                {activePipelineFields.filter((f) => !['name', 'phone', 'email'].includes(f.key)).length > 0 && (
-                  <div style={{ marginTop: '4px', paddingTop: '10px', borderTop: '1px solid #f1f5f9' }}>
-                    <div className="lead-prop-section-title" style={{ marginBottom: '10px' }}>
-                      Additional Details
-                    </div>
-                    {activePipelineFields
-                      .filter((f) => !['name', 'phone', 'email'].includes(f.key))
-                      .map((field) => {
-                        const targetKey = field.mapped_question || field.key;
-                        return (
-                          <div key={field.key} className="lead-field-group">
-                            <label className="lead-field-label">{field.label}</label>
-                            <input
-                              type="text"
-                              className="lead-field-input"
-                              placeholder={`Enter ${field.label.toLowerCase()}...`}
-                              value={newLeadCustomFields[targetKey] || ''}
-                              onChange={(e) =>
-                                setNewLeadCustomFields({
-                                  ...newLeadCustomFields,
-                                  [targetKey]: e.target.value
-                                })
-                              }
-                            />
-                          </div>
-                        );
-                      })}
-                  </div>
-                )}
-              </div>
-
-              <div className="lead-modal-footer">
+        {/* Quick New Lead Modal */}
+        {isModalOpen && (
+          <div className="lead-modal-backdrop" onClick={() => setIsModalOpen(false)}>
+            <div
+              className="lead-modal-container"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="lead-modal-header">
+                <h2 className="lead-modal-title">Create New {entitySingular}</h2>
                 <button
                   type="button"
-                  className="lead-modal-cancel-btn"
+                  className="lead-modal-close-btn"
                   onClick={() => setIsModalOpen(false)}
-                  disabled={isSubmitting}
+                  aria-label="Close"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="lead-modal-submit-btn"
-                  disabled={isSubmitting}
-                >
-                  {isSubmitting ? 'Creating...' : `Create ${entitySingular}`}
+                  <X size={18} strokeWidth={1.5} />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
 
-      {/* Full Lead Details & Form Questionnaire Modal */}
-      {/* Centered Lead Details Properties Table Modal */}
-      {isDetailOpen && selectedLead && createPortal(
-        <div className="lead-modal-backdrop lead-properties-backdrop" onClick={() => setIsDetailOpen(false)}>
-          <div
-            className="lead-modal-container lead-properties-modal"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
-            {/* Grab handle for mobile bottom sheet */}
-            <div className="lead-modal-sheet-handle" />
+              <form onSubmit={handleCreateLead}>
+                <div className="lead-modal-body">
+                  {duplicateLeadWarning && (
+                    <div className="lead-duplicate-warning-banner">
+                      <AlertCircle size={16} className="lead-duplicate-warning-icon" />
+                      <div className="lead-duplicate-warning-content">
+                        <div className="lead-duplicate-warning-title">Duplicate Lead Detected</div>
+                        <div className="lead-duplicate-warning-desc">
+                          A lead matching these contact details already exists: <strong>{duplicateLeadWarning.name}</strong> (Stage: {duplicateLeadWarning.stage?.toUpperCase()}). See right notification panel for details.
+                        </div>
+                        <div className="lead-duplicate-warning-actions">
+                          <button
+                            type="button"
+                            className="lead-duplicate-action-btn"
+                            onClick={() => {
+                              setIsModalOpen(false);
+                              setSelectedLead(duplicateLeadWarning);
+                              setIsDetailOpen(true);
+                            }}
+                          >
+                            View Existing Lead
+                          </button>
+                          <button
+                            type="button"
+                            className="lead-duplicate-action-btn"
+                            onClick={(e) => handleCreateLead(e, true)}
+                          >
+                            Create Anyway
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
-            {/* Modal Header */}
-            <div className="lead-modal-header lead-properties-header">
-              <div className="lead-properties-header-content">
-                <div className="lead-properties-header-actions">
-                  {selectedLead.phone && (
-                    <a
-                      href={`https://wa.me/${selectedLead.phone.replace(/[^0-9]/g, '')}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="lead-prop-action-btn"
-                      title="WhatsApp Web"
-                    >
-                      <MessageSquare size={12} strokeWidth={2} />
-                      <span>WhatsApp</span>
-                    </a>
-                  )}
-                  {selectedLead.email && (
-                    <a
-                      href={`mailto:${selectedLead.email}`}
-                      className="lead-prop-action-btn"
-                      title="Send Email"
-                    >
-                      <Mail size={12} strokeWidth={2} />
-                      <span>Email</span>
-                    </a>
-                  )}
-                  {(!selectedLeadFollowUp || selectedLeadFollowUp.status === 'completed') && filterType !== 'followups' && (
-                    <button
-                      type="button"
-                      className="lead-prop-action-btn"
-                      onClick={() => {
-                        setFollowUpTargetLead(selectedLead);
-                        setIsScheduleFollowUpOpen(true);
+                  <div className="lead-field-group">
+                    <label className="lead-field-label">Contact Name</label>
+                    <input
+                      type="text"
+                      className="lead-field-input"
+                      placeholder="e.g. Rahul Sharma"
+                      value={newLeadName}
+                      onChange={(e) => {
+                        setNewLeadName(e.target.value);
+                        setDuplicateLeadWarning(null);
                       }}
-                      title="Schedule Follow-up"
+                      autoFocus
+                      required
+                    />
+                  </div>
+
+                  <div className="lead-field-group">
+                    <label className="lead-field-label">Phone Number</label>
+                    <input
+                      type="tel"
+                      className="lead-field-input"
+                      placeholder="e.g. +91 98201 44582"
+                      value={newLeadPhone}
+                      onChange={(e) => setNewLeadPhone(e.target.value)}
+                      onBlur={handlePhoneBlur}
+                    />
+                  </div>
+
+                  <div className="lead-field-group">
+                    <label className="lead-field-label">Email Address</label>
+                    <input
+                      type="email"
+                      className="lead-field-input"
+                      placeholder="e.g. rahul.sharma@company.in"
+                      value={newLeadEmail}
+                      onChange={(e) => setNewLeadEmail(e.target.value)}
+                      onBlur={handleEmailBlur}
+                    />
+                  </div>
+
+                  <div className="lead-field-group">
+                    <label className="lead-field-label">Initial Stage</label>
+                    <select
+                      className="lead-field-input"
+                      value={newLeadStage}
+                      onChange={(e) => setNewLeadStage(e.target.value)}
                     >
-                      <CalendarClock size={12} strokeWidth={2} />
-                      <span>Follow-up</span>
-                    </button>
+                      {columns.map((col) => (
+                        <option key={col.id} value={col.id}>
+                          {col.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Dynamically Render Configured Pipeline Fields */}
+                  {activePipelineFields.filter((f) => !['name', 'phone', 'email'].includes(f.key)).length > 0 && (
+                    <div style={{ marginTop: '4px', paddingTop: '10px', borderTop: '1px solid #f1f5f9' }}>
+                      <div className="lead-prop-section-title" style={{ marginBottom: '10px' }}>
+                        Additional Details
+                      </div>
+                      {activePipelineFields
+                        .filter((f) => !['name', 'phone', 'email'].includes(f.key))
+                        .map((field) => {
+                          const targetKey = field.mapped_question || field.key;
+                          return (
+                            <div key={field.key} className="lead-field-group">
+                              <label className="lead-field-label">{field.label}</label>
+                              <input
+                                type="text"
+                                className="lead-field-input"
+                                placeholder={`Enter ${field.label.toLowerCase()}...`}
+                                value={newLeadCustomFields[targetKey] || ''}
+                                onChange={(e) =>
+                                  setNewLeadCustomFields({
+                                    ...newLeadCustomFields,
+                                    [targetKey]: e.target.value
+                                  })
+                                }
+                              />
+                            </div>
+                          );
+                        })}
+                    </div>
                   )}
                 </div>
-              </div>
-              <div className="lead-properties-close-wrap">
-                <button
-                  type="button"
-                  className="lead-properties-seamless-close-btn"
-                  onClick={() => setIsDetailOpen(false)}
-                  aria-label="Close"
-                  title="Close"
-                >
-                  <X size={20} strokeWidth={2} />
-                </button>
-              </div>
-            </div>
 
-            {/* Modal Body: Switch between Properties and Activity Timeline */}
-            {leadDetailTab === 'details' ? (
-              <div className="lead-properties-body">
-                {selectedLeadFollowUp && (
-                  <div className="lead-modal-followup-card">
-                    <div className="lead-modal-followup-card-header">
-                      <div className="lead-modal-followup-card-title-group">
-                        <Clock size={15} strokeWidth={2.2} className="lead-modal-followup-card-icon" />
-                        <span className="lead-modal-followup-card-title">
-                          {selectedLeadFollowUp.title || 'Follow-up Remarks'}
-                        </span>
-                      </div>
-                      <span
-                        className={`lead-modal-followup-card-badge badge-${selectedLeadFollowUp.status === 'completed'
-                          ? 'done'
-                          : getFollowUpUrgency(selectedLeadFollowUp.due_date)
-                          }`}
+                <div className="lead-modal-footer">
+                  <button
+                    type="button"
+                    className="lead-modal-cancel-btn"
+                    onClick={() => setIsModalOpen(false)}
+                    disabled={isSubmitting}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="lead-modal-submit-btn"
+                    disabled={isSubmitting}
+                  >
+                    {isSubmitting ? 'Creating...' : `Create ${entitySingular}`}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Full Lead Details & Form Questionnaire Modal */}
+        {/* Centered Lead Details Properties Table Modal */}
+        {isDetailOpen && selectedLead && createPortal(
+          <div className="lead-modal-backdrop lead-properties-backdrop" onClick={() => setIsDetailOpen(false)}>
+            <div
+              className="lead-modal-container lead-properties-modal"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+            >
+              {/* Grab handle for mobile bottom sheet */}
+              <div className="lead-modal-sheet-handle" />
+
+              {/* Modal Header */}
+              <div className="lead-modal-header lead-properties-header">
+                <div className="lead-properties-header-content">
+                  <div className="lead-properties-header-actions">
+                    {selectedLead.phone && (
+                      <a
+                        href={`https://wa.me/${selectedLead.phone.replace(/[^0-9]/g, '')}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="lead-prop-action-btn"
+                        title="WhatsApp Web"
                       >
-                        {selectedLeadFollowUp.status === 'completed'
-                          ? 'Completed'
-                          : formatFollowUpTime(selectedLeadFollowUp.due_date)}
-                      </span>
-                    </div>
-                    {selectedLeadFollowUp.description ? (
-                      <div className="lead-modal-followup-card-desc">
-                        {selectedLeadFollowUp.description}
-                      </div>
-                    ) : (
-                      <div className="lead-modal-followup-card-desc empty">
-                        No additional remarks provided.
-                      </div>
+                        <MessageSquare size={12} strokeWidth={2} />
+                        <span>WhatsApp</span>
+                      </a>
+                    )}
+                    {selectedLead.email && (
+                      <a
+                        href={`mailto:${selectedLead.email}`}
+                        className="lead-prop-action-btn"
+                        title="Send Email"
+                      >
+                        <Mail size={12} strokeWidth={2} />
+                        <span>Email</span>
+                      </a>
+                    )}
+                    {(!selectedLeadFollowUp || selectedLeadFollowUp.status === 'completed') && filterType !== 'followups' && (
+                      <button
+                        type="button"
+                        className="lead-prop-action-btn"
+                        onClick={() => {
+                          setFollowUpTargetLead(selectedLead);
+                          setIsScheduleFollowUpOpen(true);
+                        }}
+                        title="Schedule Follow-up"
+                      >
+                        <CalendarClock size={12} strokeWidth={2} />
+                        <span>Follow-up</span>
+                      </button>
                     )}
                   </div>
-                )}
+                </div>
+                <div className="lead-properties-close-wrap">
+                  <button
+                    type="button"
+                    className="lead-properties-seamless-close-btn"
+                    onClick={() => setIsDetailOpen(false)}
+                    aria-label="Close"
+                    title="Close"
+                  >
+                    <X size={20} strokeWidth={2} />
+                  </button>
+                </div>
+              </div>
 
-                {/* Minimal Local Business & Google Maps Location Panel */}
-                {selectedLead.custom_fields && (selectedLead.custom_fields.is_local_business || selectedLead.custom_fields.google_maps_url || selectedLead.custom_fields.address || selectedLead.custom_fields.rating) && (
-                  <div className="lead-local-business-card">
-                    <div className="lead-local-top-row">
-                      <div className="lead-local-address-wrap">
-                        <MapPin size={14} strokeWidth={2} className="lead-local-map-icon" />
-                        <span className="lead-local-address-text" title={selectedLead.custom_fields.address || selectedLead.city || 'Google Maps Listing'}>
-                          {selectedLead.custom_fields.address || `${selectedLead.city || 'Local Business'}, ${selectedLead.custom_fields.country || ''}`.trim() || 'Google Maps Listing'}
+              {/* Modal Body: Switch between Properties and Activity Timeline */}
+              {leadDetailTab === 'details' ? (
+                <div className="lead-properties-body">
+                  {selectedLeadFollowUp && (
+                    <div className="lead-modal-followup-card">
+                      <div className="lead-modal-followup-card-header">
+                        <div className="lead-modal-followup-card-title-group">
+                          <Clock size={15} strokeWidth={2.2} className="lead-modal-followup-card-icon" />
+                          <span className="lead-modal-followup-card-title">
+                            {selectedLeadFollowUp.title || 'Follow-up Remarks'}
+                          </span>
+                        </div>
+                        <span
+                          className={`lead-modal-followup-card-badge badge-${selectedLeadFollowUp.status === 'completed'
+                            ? 'done'
+                            : getFollowUpUrgency(selectedLeadFollowUp.due_date)
+                            }`}
+                        >
+                          {selectedLeadFollowUp.status === 'completed'
+                            ? 'Completed'
+                            : formatFollowUpTime(selectedLeadFollowUp.due_date)}
                         </span>
                       </div>
-                      {selectedLead.custom_fields.google_maps_url && (
-                        <a
-                          href={selectedLead.custom_fields.google_maps_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="lead-local-maps-link"
-                          title="Open location on Google Maps"
-                        >
-                          <span>Open in Maps</span>
-                          <ArrowUpRight size={13} />
-                        </a>
+                      {selectedLeadFollowUp.description ? (
+                        <div className="lead-modal-followup-card-desc">
+                          {selectedLeadFollowUp.description}
+                        </div>
+                      ) : (
+                        <div className="lead-modal-followup-card-desc empty">
+                          No additional remarks provided.
+                        </div>
                       )}
                     </div>
+                  )}
 
-                    {(selectedLead.custom_fields.category || selectedLead.custom_fields.rating) && (
-                      <div className="lead-local-meta-row">
-                        {selectedLead.custom_fields.category && (
-                          <span className="lead-local-category-tag">
-                            {selectedLead.custom_fields.category}
+                  {/* Minimal Local Business & Google Maps Location Panel */}
+                  {selectedLead.custom_fields && (selectedLead.custom_fields.is_local_business || selectedLead.custom_fields.google_maps_url || selectedLead.custom_fields.address || selectedLead.custom_fields.rating) && (
+                    <div className="lead-local-business-card">
+                      <div className="lead-local-top-row">
+                        <div className="lead-local-address-wrap">
+                          <MapPin size={14} strokeWidth={2} className="lead-local-map-icon" />
+                          <span className="lead-local-address-text" title={selectedLead.custom_fields.address || selectedLead.city || 'Google Maps Listing'}>
+                            {selectedLead.custom_fields.address || `${selectedLead.city || 'Local Business'}, ${selectedLead.custom_fields.country || ''}`.trim() || 'Google Maps Listing'}
                           </span>
-                        )}
-                        {selectedLead.custom_fields.rating && (
-                          <span className="lead-local-rating-text">
-                            <span style={{ color: '#eab308' }}>★</span>
-                            <span style={{ fontWeight: 600, color: '#0f172a' }}>{selectedLead.custom_fields.rating}</span>
-                            {selectedLead.custom_fields.review_count && (
-                              <span style={{ color: '#64748b' }}>({selectedLead.custom_fields.review_count} reviews)</span>
-                            )}
-                          </span>
+                        </div>
+                        {selectedLead.custom_fields.google_maps_url && (
+                          <a
+                            href={selectedLead.custom_fields.google_maps_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="lead-local-maps-link"
+                            title="Open location on Google Maps"
+                          >
+                            <span>Open in Maps</span>
+                            <ArrowUpRight size={13} />
+                          </a>
                         )}
                       </div>
-                    )}
-                  </div>
-                )}
 
-                <table className="lead-properties-table">
-                  <tbody>
-                    <tr>
-                      <td className="lead-prop-label">Full Name</td>
-                      <td className="lead-prop-value">{selectedLead.name || '—'}</td>
-                    </tr>
-
-                    <tr>
-                      <td className="lead-prop-label">Phone Number</td>
-                      <td className="lead-prop-value">
-                        <div className="lead-prop-copy-wrap">
-                          <span>{formatPhoneNumber(selectedLead.phone) || '—'}</span>
-                          {selectedLead.phone && (
-                            <button
-                              type="button"
-                              className="lead-prop-copy-btn"
-                              onClick={() => copyToClipboard(selectedLead.phone, 'phone')}
-                              title="Copy Phone"
-                            >
-                              {copiedField === 'phone' ? (
-                                <Check size={11} strokeWidth={2.5} className="copied-check" />
-                              ) : (
-                                <Copy size={11} strokeWidth={2} />
+                      {(selectedLead.custom_fields.category || selectedLead.custom_fields.rating) && (
+                        <div className="lead-local-meta-row">
+                          {selectedLead.custom_fields.category && (
+                            <span className="lead-local-category-tag">
+                              {selectedLead.custom_fields.category}
+                            </span>
+                          )}
+                          {selectedLead.custom_fields.rating && (
+                            <span className="lead-local-rating-text">
+                              <span style={{ color: '#eab308' }}>★</span>
+                              <span style={{ fontWeight: 600, color: '#0f172a' }}>{selectedLead.custom_fields.rating}</span>
+                              {selectedLead.custom_fields.review_count && (
+                                <span style={{ color: '#64748b' }}>({selectedLead.custom_fields.review_count} reviews)</span>
                               )}
-                            </button>
+                            </span>
                           )}
                         </div>
-                      </td>
-                    </tr>
+                      )}
+                    </div>
+                  )}
 
-                    <tr>
-                      <td className="lead-prop-label">Email Address</td>
-                      <td className="lead-prop-value">
-                        <div className="lead-prop-copy-wrap">
-                          <span>{selectedLead.email || '—'}</span>
-                          {selectedLead.email && (
-                            <button
-                              type="button"
-                              className="lead-prop-copy-btn"
-                              onClick={() => copyToClipboard(selectedLead.email, 'email')}
-                              title="Copy Email"
-                            >
-                              {copiedField === 'email' ? (
-                                <Check size={11} strokeWidth={2.5} className="copied-check" />
-                              ) : (
-                                <Copy size={11} strokeWidth={2} />
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-
-                    <tr>
-                      <td className="lead-prop-label">City / Location</td>
-                      <td className="lead-prop-value">{selectedLead.city || getLeadFieldValue(selectedLead, { key: 'city', mapped_question: 'city' }) || '—'}</td>
-                    </tr>
-
-                    <tr>
-                      <td className="lead-prop-label">Pipeline Stage</td>
-                      <td className="lead-prop-value">
-                        <select
-                          className="lead-prop-select"
-                          value={selectedLead.stage}
-                          onChange={(e) => handleUpdateLeadStage(selectedLead.id, e.target.value)}
-                          disabled={!canEditLead}
-                        >
-                          {columns.map((col) => (
-                            <option key={col.id} value={col.id}>
-                              {col.label}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
-
-                    {isAdmin && (
+                  <table className="lead-properties-table">
+                    <tbody>
                       <tr>
-                        <td className="lead-prop-label">Assigned To</td>
+                        <td className="lead-prop-label">Full Name</td>
+                        <td className="lead-prop-value">{selectedLead.name || '—'}</td>
+                      </tr>
+
+                      <tr>
+                        <td className="lead-prop-label">Phone Number</td>
+                        <td className="lead-prop-value">
+                          <div className="lead-prop-copy-wrap">
+                            <span>{formatPhoneNumber(selectedLead.phone) || '—'}</span>
+                            {selectedLead.phone && (
+                              <button
+                                type="button"
+                                className="lead-prop-copy-btn"
+                                onClick={() => copyToClipboard(selectedLead.phone, 'phone')}
+                                title="Copy Phone"
+                              >
+                                {copiedField === 'phone' ? (
+                                  <Check size={11} strokeWidth={2.5} className="copied-check" />
+                                ) : (
+                                  <Copy size={11} strokeWidth={2} />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+
+                      <tr>
+                        <td className="lead-prop-label">Email Address</td>
+                        <td className="lead-prop-value">
+                          <div className="lead-prop-copy-wrap">
+                            <span>{selectedLead.email || '—'}</span>
+                            {selectedLead.email && (
+                              <button
+                                type="button"
+                                className="lead-prop-copy-btn"
+                                onClick={() => copyToClipboard(selectedLead.email, 'email')}
+                                title="Copy Email"
+                              >
+                                {copiedField === 'email' ? (
+                                  <Check size={11} strokeWidth={2.5} className="copied-check" />
+                                ) : (
+                                  <Copy size={11} strokeWidth={2} />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+
+                      <tr>
+                        <td className="lead-prop-label">City / Location</td>
+                        <td className="lead-prop-value">{selectedLead.city || getLeadFieldValue(selectedLead, { key: 'city', mapped_question: 'city' }) || '—'}</td>
+                      </tr>
+
+                      <tr>
+                        <td className="lead-prop-label">Pipeline Stage</td>
                         <td className="lead-prop-value">
                           <select
                             className="lead-prop-select"
-                            value={selectedLead.assigned_to || selectedLead.assignedTo || 'unassigned'}
-                            onChange={(e) => handleAssignLead(selectedLead.id, e.target.value)}
+                            value={selectedLead.stage}
+                            onChange={(e) => handleUpdateLeadStage(selectedLead.id, e.target.value)}
+                            disabled={!canEditLead}
                           >
-                            <option value="unassigned">Unassigned</option>
-                            {teamMembers.map((m) => (
-                              <option key={m.id} value={m.name}>
-                                {m.name} ({m.role})
+                            {columns.map((col) => (
+                              <option key={col.id} value={col.id}>
+                                {col.label}
                               </option>
                             ))}
                           </select>
                         </td>
                       </tr>
-                    )}
 
-                    <tr>
-                      <td className="lead-prop-label">Lead Source</td>
-                      <td className="lead-prop-value">{selectedLead.form_name || selectedLead.source || 'Meta Ad Campaign'}</td>
-                    </tr>
-
-                    <tr>
-                      <td className="lead-prop-label">Created Date</td>
-                      <td className="lead-prop-value">
-                        {formatDate(selectedLead.date || selectedLead.created_at)}
-                        {formatTime(selectedLead.created_at || selectedLead.date) ? ` at ${formatTime(selectedLead.created_at || selectedLead.date)}` : ''}
-                      </td>
-                    </tr>
-
-                    {/* PIPELINE CONFIGURED FIELDS SECTION */}
-                    {activePipelineFields.filter((f) => !['name', 'phone', 'email', 'city'].includes(f.key?.toLowerCase())).map((field) => {
-                      const currentVal = getLeadFieldValue(selectedLead, field);
-                      const targetKey = field.mapped_question || field.key;
-
-                      return (
-                        <tr key={field.key}>
-                          <td className="lead-prop-label">{field.label}</td>
+                      {isAdmin && (
+                        <tr>
+                          <td className="lead-prop-label">Assigned To</td>
                           <td className="lead-prop-value">
-                            {canEditLead ? (
-                              <input
-                                type="text"
-                                className="lead-prop-custom-input"
-                                placeholder={`Enter ${field.label.toLowerCase()}...`}
-                                value={currentVal || ''}
-                                onChange={(e) => handleUpdateCustomProperty(selectedLead.id, targetKey, e.target.value)}
-                              />
-                            ) : (
-                              currentVal || '—'
-                            )}
+                            <select
+                              className="lead-prop-select"
+                              value={selectedLead.assigned_to || selectedLead.assignedTo || 'unassigned'}
+                              onChange={(e) => handleAssignLead(selectedLead.id, e.target.value)}
+                            >
+                              <option value="unassigned">Unassigned</option>
+                              {teamMembers.map((m) => (
+                                <option key={m.id} value={m.name}>
+                                  {m.name} ({m.role})
+                                </option>
+                              ))}
+                            </select>
                           </td>
                         </tr>
-                      );
-                    })}
+                      )}
 
-                    {/* Notes Row */}
-                    <tr>
-                      <td className="lead-prop-label lead-prop-notes-label">Internal Notes</td>
-                      <td className="lead-prop-value">
-                        <textarea
-                          className="lead-prop-notes-area"
-                          placeholder="Write meeting takeaways, qualification notes, follow-up timeline..."
-                          value={selectedLead.notes || ''}
-                          onChange={(e) => handleUpdateLeadNotes(selectedLead.id, e.target.value)}
-                          rows={3}
-                        />
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-
-                {/* Unmapped / Form Submission / Discovery Data */}
-                {(() => {
-                  const definedKeys = new Set();
-                  activePipelineFields.forEach((f) => {
-                    if (f.key) definedKeys.add(f.key);
-                    if (f.mapped_question) definedKeys.add(f.mapped_question);
-                    if (f.label) definedKeys.add(f.label);
-                  });
-                  definedKeys.add('name');
-                  definedKeys.add('phone');
-                  definedKeys.add('email');
-                  definedKeys.add('city');
-                  definedKeys.add('City');
-                  definedKeys.add('notes');
-
-                  const CUSTOM_FIELD_LABELS = {
-                    thread_url: 'Original Post / Thread URL',
-                    website: 'Website / Link',
-                    scraped_snippet: 'Discovered Context / Snippet',
-                    discovery_query: 'Targeting Query',
-                    discovery_source: 'Discovery Channel',
-                    linkedin: 'LinkedIn Profile',
-                    company: 'Company Name',
-                    company_size: 'Company Size',
-                    industry: 'Industry',
-                    domain: 'Source Domain'
-                  };
-
-                  // Internal keys to suppress: system flags or exact duplicates of table 1 fields
-                  const SYSTEM_SUPPRESSED_KEYS = new Set([
-                    'scraped_at',       // Already represented by Created Date in table 1
-                    'is_live_scraped',  // Internal boolean
-                    'target_mode',      // Internal configuration flag
-                    'requirement',      // Duplicate of interest ("Inquiry & Need")
-                    'location',         // Duplicate of city ("City / Location")
-                    'source',           // Duplicate of form_name ("Lead Source")
-                    'domain',           // Duplicate/subsumed by thread_url or website
-                    'date',             // Already in Created Date
-                    'created_at',       // Already in Created Date
-                    'form_id',          // Internal ID
-                    'form_name',        // Already in Lead Source
-                    'leadgen_id',       // Internal ID
-                    'assigned_to',      // Already in Assigned To
-                    'assignedTo',       // Already in Assigned To
-                    'stage',            // Already in Pipeline Stage
-                    'address',          // Rendered in Google Maps & Local Presence Card
-                    'rating',           // Rendered in Google Maps & Local Presence Card
-                    'review_count',     // Rendered in Google Maps & Local Presence Card
-                    'category',         // Rendered in Google Maps & Local Presence Card
-                    'google_maps_url',  // Rendered in Google Maps & Local Presence Card
-                    'is_local_business',// Internal flag
-                    'icp_score',        // Rendered in AI Prospect Intelligence Card
-                    'icp_tier',         // Rendered in AI Prospect Intelligence Card
-                    'icp_reasoning',    // Rendered in AI Prospect Intelligence Card
-                    'ai_icebreaker',    // Rendered in AI Prospect Intelligence Card
-                    'identified_pain_point', // Rendered in AI Prospect Intelligence Card
-                    'suggested_value_prop',  // Rendered in AI Prospect Intelligence Card
-                    'engine',           // Internal discovery engine identifier
-                    'verified_email',   // Shown in email badge
-                    'mail_provider',    // Shown in email badge
-                    'phone_type',       // Shown in phone badge
-                    'is_valid_email',   // Internal flag
-                    'source_domain',    // Internal flag
-                    'form_key',         // Pixel internal metadata
-                    'tracking_id',      // Pixel internal metadata
-                    'pixel_id',         // Pixel internal metadata
-                    'form_name',        // Already shown in Lead Source
-                    'site_domain',      // Internal domain metadata
-                    'page_url',         // Internal page metadata
-                    'submission_count', // Internal submission counter
-                    'last_submitted_at',// Internal timestamp
-                    'submissions_history', // Internal history array/object
-                    'reassigned_meta'   // Internal reassignment banner metadata
-                  ]);
-
-                  const cf = selectedLead.custom_fields || {};
-                  const unmappedEntries = [];
-
-                  for (const [k, v] of Object.entries(cf)) {
-                    if (v === null || v === undefined || v === '') continue;
-                    if (typeof v === 'object' && !Array.isArray(v)) continue;
-                    if (definedKeys.has(k)) continue;
-                    if (SYSTEM_SUPPRESSED_KEYS.has(k)) continue;
-
-                    // Deduplicate thread_url and website if identical
-                    if (k === 'website' && cf.thread_url && cf.thread_url === v) continue;
-                    if (k === 'designation' && (v === cf.persona || definedKeys.has('persona'))) continue;
-                    if (k === 'company' && (!v || v === 'Personal Inquiry')) continue;
-
-                    const displayQuestion = CUSTOM_FIELD_LABELS[k] || k.replace(/_+/g, ' ').trim().replace(/^\w/, (c) => c.toUpperCase());
-                    unmappedEntries.push({ key: k, label: displayQuestion, value: v });
-                  }
-
-                  if (unmappedEntries.length === 0) return null;
-
-                  const isCold = activePipeline?.pipeline_type === 'cold' || pipelineType === 'cold';
-                  const sectionTitle = isCold ? 'Discovery & Source Context' : 'Form Submission Data';
-
-                  return (
-                    <div className="lead-prop-table-section">
-                      <div className="lead-prop-section-divider-bar">
-                        <span className="lead-prop-section-title">{sectionTitle}</span>
-                        <span className="lead-prop-section-badge">
-                          {unmappedEntries.length} {unmappedEntries.length === 1 ? 'item' : 'items'}
-                        </span>
-                      </div>
-                      <table className="lead-properties-table">
-                        <tbody>
-                          {unmappedEntries.map(({ key, label, value }) => {
-                            // Humanize answer if ISO date string
-                            let displayAnswer = value;
-                            if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(value)) {
-                              const dDate = formatDate(value);
-                              const dTime = formatTime(value);
-                              displayAnswer = dTime ? `${dDate} at ${dTime}` : dDate;
-                            } else if (Array.isArray(value)) {
-                              displayAnswer = value.join(', ');
-                            } else if (typeof value === 'string' && (key === 'discovery_source')) {
-                              displayAnswer = value.charAt(0).toUpperCase() + value.slice(1);
-                            } else {
-                              displayAnswer = String(value);
-                            }
-
-                            // If URL, make it a nice clickable link
-                            const isUrl = typeof value === 'string' && /^https?:\/\//i.test(value);
-
-                            return (
-                              <tr key={key}>
-                                <td className="lead-prop-label">{label}</td>
-                                <td className="lead-prop-value">
-                                  {isUrl ? (
-                                    <a
-                                      href={value}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      style={{
-                                        color: '#2563eb',
-                                        textDecoration: 'underline',
-                                        wordBreak: 'break-all',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: 4
-                                      }}
-                                    >
-                                      <span>{displayAnswer}</span>
-                                      <ArrowUpRight size={13} style={{ flexShrink: 0 }} />
-                                    </a>
-                                  ) : (
-                                    displayAnswer
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  );
-                })()}
-              </div>
-            ) : (
-              <div className="lead-properties-body lead-audit-table-wrap">
-                {isLoadingActivities ? (
-                  <div className="lead-activity-tab-loading">
-                    <Clock size={16} className="spinning" />
-                    <span>Loading audit records...</span>
-                  </div>
-                ) : leadActivities.length === 0 ? (
-                  <div className="lead-activity-tab-empty">
-                    <Ghost size={32} strokeWidth={1.2} />
-                    <p>No activity records logged yet for this lead.</p>
-                  </div>
-                ) : (
-                  <table className="lead-audit-table">
-                    <thead>
                       <tr>
-                        <th className="audit-col-time">Time</th>
-                        <th className="audit-col-event">Event</th>
-                        <th className="audit-col-details">Details</th>
-                        <th className="audit-col-user">User / Source</th>
+                        <td className="lead-prop-label">Lead Source</td>
+                        <td className="lead-prop-value">{selectedLead.form_name || selectedLead.source || 'Meta Ad Campaign'}</td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {leadActivities.map((act, index) => {
-                        const isArrival =
-                          act.type === 'lead_created' || act.type === 'arrival' || act.type === 'lead_received';
-                        const isAssignment = act.type === 'assignment';
-                        const isStageChange = act.type === 'stage_change';
-                        const isWhatsApp = act.type === 'whatsapp_sent';
-                        const isEmail = act.type === 'email_sent';
 
-                        const fromLabel =
-                          columns.find((c) => c.id === act.from_stage)?.label || act.from_stage || 'Initial';
-                        const toLabel =
-                          columns.find((c) => c.id === act.to_stage)?.label || act.to_stage || 'Stage';
+                      <tr>
+                        <td className="lead-prop-label">Created Date</td>
+                        <td className="lead-prop-value">
+                          {formatDate(selectedLead.date || selectedLead.created_at)}
+                          {formatTime(selectedLead.created_at || selectedLead.date) ? ` at ${formatTime(selectedLead.created_at || selectedLead.date)}` : ''}
+                        </td>
+                      </tr>
+
+                      {/* PIPELINE CONFIGURED FIELDS SECTION */}
+                      {activePipelineFields.filter((f) => !['name', 'phone', 'email', 'city'].includes(f.key?.toLowerCase())).map((field) => {
+                        const currentVal = getLeadFieldValue(selectedLead, field);
+                        const targetKey = field.mapped_question || field.key;
 
                         return (
-                          <tr key={act.id || index}>
-                            <td className="audit-cell-time">
-                              {formatActivityTimestamp(act.created_at)}
-                            </td>
-                            <td className="audit-cell-event">
-                              <span
-                                className={`audit-pill ${isWhatsApp
-                                  ? 'audit-pill-arrival'
-                                  : isEmail
-                                    ? 'audit-pill-stage'
-                                    : isStageChange
-                                      ? 'audit-pill-stage'
-                                      : isAssignment
-                                        ? 'audit-pill-assign'
-                                        : isArrival
-                                          ? 'audit-pill-arrival'
-                                          : 'audit-pill-default'
-                                  }`}
-                                style={
-                                  isWhatsApp
-                                    ? { background: '#dcfce7', color: '#15803d' }
-                                    : isEmail
-                                      ? { background: '#e0f2fe', color: '#0369a1' }
-                                      : undefined
-                                }
-                              >
-                                {isWhatsApp
-                                  ? 'WhatsApp'
-                                  : isEmail
-                                    ? 'Email'
-                                    : isStageChange
-                                      ? 'Stage Change'
-                                      : isAssignment
-                                        ? 'Assignment'
-                                        : isArrival
-                                          ? 'Lead Ingested'
-                                          : 'Update'}
-                              </span>
-                            </td>
-                            <td className="audit-cell-details">
-                              {isWhatsApp && (
-                                <span className="audit-text-main" style={{ color: '#166534', fontWeight: 500 }}>
-                                  {act.details || 'Automated WhatsApp template sent'}
-                                </span>
+                          <tr key={field.key}>
+                            <td className="lead-prop-label">{field.label}</td>
+                            <td className="lead-prop-value">
+                              {canEditLead ? (
+                                <input
+                                  type="text"
+                                  className="lead-prop-custom-input"
+                                  placeholder={`Enter ${field.label.toLowerCase()}...`}
+                                  value={currentVal || ''}
+                                  onChange={(e) => handleUpdateCustomProperty(selectedLead.id, targetKey, e.target.value)}
+                                />
+                              ) : (
+                                currentVal || '—'
                               )}
-                              {isEmail && (
-                                <span className="audit-text-main" style={{ color: '#0369a1', fontWeight: 500 }}>
-                                  {act.details || 'Automated Email sent'}
-                                </span>
-                              )}
-                              {isStageChange && (
-                                <div className="audit-stage-transition">
-                                  <span className="audit-stage-tag">{fromLabel}</span>
-                                  <span className="audit-stage-arrow">→</span>
-                                  <span className="audit-stage-tag active">{toLabel}</span>
-                                </div>
-                              )}
-                              {isAssignment && (
-                                <span className="audit-text-main">
-                                  Assigned to <strong>{act.assigned_to === 'unassigned' ? 'Unassigned' : act.assigned_to}</strong>
-                                </span>
-                              )}
-                              {isArrival && (
-                                <div className="audit-arrival-info">
-                                  <span>{act.source || selectedLead.form_name || selectedLead.source || 'Meta Ad Campaign'}</span>
-                                  {selectedLead.custom_fields && Object.keys(selectedLead.custom_fields).length > 0 && (
-                                    <span className="audit-field-count">
-                                      ({Object.keys(selectedLead.custom_fields).length} form answers)
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                              {!isWhatsApp && !isEmail && !isStageChange && !isAssignment && !isArrival && (
-                                <span>{act.details || 'Lead modified'}</span>
-                              )}
-                            </td>
-                            <td className="audit-cell-user">
-                              {act.user_name || (isArrival ? 'System (Webhook)' : isAssignment ? 'Lead Routing' : 'Admin')}
                             </td>
                           </tr>
                         );
                       })}
+
+                      {/* Notes Row */}
+                      <tr>
+                        <td className="lead-prop-label lead-prop-notes-label">Internal Notes</td>
+                        <td className="lead-prop-value">
+                          <textarea
+                            className="lead-prop-notes-area"
+                            placeholder="Write meeting takeaways, qualification notes, follow-up timeline..."
+                            value={selectedLead.notes || ''}
+                            onChange={(e) => handleUpdateLeadNotes(selectedLead.id, e.target.value)}
+                            rows={3}
+                          />
+                        </td>
+                      </tr>
                     </tbody>
                   </table>
-                )}
-              </div>
-            )}
 
-            <div className="lead-modal-footer lead-properties-footer">
-              <div className="lead-properties-footer-left">
-                <div className="lead-footer-segmented-toggle">
-                  <button
-                    type="button"
-                    className={`lead-footer-toggle-btn ${leadDetailTab === 'details' ? 'active' : ''}`}
-                    onClick={() => setLeadDetailTab('details')}
-                  >
-                    Properties
-                  </button>
-                  <button
-                    type="button"
-                    className={`lead-footer-toggle-btn ${leadDetailTab === 'activity' ? 'active' : ''}`}
-                    onClick={() => setLeadDetailTab('activity')}
-                  >
-                    <span>Activity</span>
-                    {leadActivities.length > 0 && (
-                      <span className="lead-footer-toggle-badge">{leadActivities.length}</span>
-                    )}
-                  </button>
-                </div>
-                {filterType === 'followups' ? (
-                  selectedLeadFollowUp && canDeleteFollowUp(currentUser, selectedLeadFollowUp, selectedLead) && (
-                    <button
-                      type="button"
-                      className="lead-detail-delete-btn"
-                      onClick={() =>
-                        setFollowUpToDelete({
-                          lead: selectedLead,
-                          followUp: selectedLeadFollowUp
-                        })
-                      }
-                      title="Remove follow-up"
-                    >
-                      <Trash2 size={13} strokeWidth={2} />
-                      <span>Delete Follow-up</span>
-                    </button>
-                  )
-                ) : (
-                  canDeleteLead && (
-                    <button
-                      type="button"
-                      className="lead-detail-delete-btn"
-                      onClick={() => setLeadToDelete(selectedLead)}
-                      title="Delete lead permanently"
-                    >
-                      <Trash2 size={13} strokeWidth={2} />
-                      <span>Delete Lead</span>
-                    </button>
-                  )
-                )}
-              </div>
-              <button
-                type="button"
-                className="lead-modal-submit-btn"
-                onClick={() => setIsDetailOpen(false)}
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
+                  {/* Unmapped / Form Submission / Discovery Data */}
+                  {(() => {
+                    const definedKeys = new Set();
+                    activePipelineFields.forEach((f) => {
+                      if (f.key) definedKeys.add(f.key);
+                      if (f.mapped_question) definedKeys.add(f.mapped_question);
+                      if (f.label) definedKeys.add(f.label);
+                    });
+                    definedKeys.add('name');
+                    definedKeys.add('phone');
+                    definedKeys.add('email');
+                    definedKeys.add('city');
+                    definedKeys.add('City');
+                    definedKeys.add('notes');
 
-      {/* Custom Delete Confirmation Modal */}
-      {leadToDelete && createPortal(
-        <div className="lead-modal-backdrop" style={{ zIndex: 10050 }} onClick={() => setLeadToDelete(null)}>
-          <div
-            className="lead-delete-confirm-modal"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="lead-delete-confirm-body">
-              <div className="lead-delete-confirm-title">
-                <Trash2 size={16} strokeWidth={2} style={{ color: '#dc2626' }} />
-                <span>Delete Lead</span>
-              </div>
-              <p className="lead-delete-confirm-desc">
-                Are you sure you want to delete <strong>{leadToDelete.name || 'this lead'}</strong>? This action cannot be undone.
-              </p>
-            </div>
-            <div className="lead-delete-confirm-footer">
-              <button
-                type="button"
-                className="lead-modal-cancel-btn"
-                onClick={() => setLeadToDelete(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="lead-delete-confirm-btn"
-                onClick={() => {
-                  handleDeleteLead(leadToDelete.id);
-                  if (selectedLead?.id === leadToDelete.id) {
-                    setIsDetailOpen(false);
-                  }
-                  setLeadToDelete(null);
-                }}
-              >
-                <Trash2 size={13} strokeWidth={2} />
-                <span>Delete</span>
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
+                    const CUSTOM_FIELD_LABELS = {
+                      thread_url: 'Original Post / Thread URL',
+                      website: 'Website / Link',
+                      scraped_snippet: 'Discovered Context / Snippet',
+                      discovery_query: 'Targeting Query',
+                      discovery_source: 'Discovery Channel',
+                      linkedin: 'LinkedIn Profile',
+                      company: 'Company Name',
+                      company_size: 'Company Size',
+                      industry: 'Industry',
+                      domain: 'Source Domain'
+                    };
 
-      {/* Custom Delete Follow-up Confirmation Modal */}
-      {followUpToDelete && (
-        <div className="lead-modal-backdrop" style={{ zIndex: 350 }} onClick={() => !isDeletingFollowUp && setFollowUpToDelete(null)}>
-          <div
-            className="lead-delete-confirm-modal"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="lead-delete-confirm-body">
-              <div className="lead-delete-confirm-title">
-                <Trash2 size={16} strokeWidth={2} style={{ color: '#dc2626' }} />
-                <span>Delete Follow-up</span>
-              </div>
-              <p className="lead-delete-confirm-desc">
-                Are you sure you want to remove the follow-up for <strong>{followUpToDelete.lead?.name || 'this lead'}</strong>?
-              </p>
-              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '6px' }}>
-                The lead will remain safe and intact in your CRM pipeline.
-              </div>
-            </div>
-            <div className="lead-delete-confirm-footer">
-              <button
-                type="button"
-                className="lead-modal-cancel-btn"
-                disabled={isDeletingFollowUp}
-                onClick={() => setFollowUpToDelete(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="lead-delete-confirm-btn"
-                disabled={isDeletingFollowUp}
-                onClick={() => handleDeleteFollowUp(followUpToDelete.followUp)}
-              >
-                <Trash2 size={13} strokeWidth={2} />
-                <span>{isDeletingFollowUp ? 'Deleting...' : 'Delete'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                    // Internal keys to suppress: system flags or exact duplicates of table 1 fields
+                    const SYSTEM_SUPPRESSED_KEYS = new Set([
+                      'scraped_at',       // Already represented by Created Date in table 1
+                      'is_live_scraped',  // Internal boolean
+                      'target_mode',      // Internal configuration flag
+                      'requirement',      // Duplicate of interest ("Inquiry & Need")
+                      'location',         // Duplicate of city ("City / Location")
+                      'source',           // Duplicate of form_name ("Lead Source")
+                      'domain',           // Duplicate/subsumed by thread_url or website
+                      'date',             // Already in Created Date
+                      'created_at',       // Already in Created Date
+                      'form_id',          // Internal ID
+                      'form_name',        // Already in Lead Source
+                      'leadgen_id',       // Internal ID
+                      'assigned_to',      // Already in Assigned To
+                      'assignedTo',       // Already in Assigned To
+                      'stage',            // Already in Pipeline Stage
+                      'address',          // Rendered in Google Maps & Local Presence Card
+                      'rating',           // Rendered in Google Maps & Local Presence Card
+                      'review_count',     // Rendered in Google Maps & Local Presence Card
+                      'category',         // Rendered in Google Maps & Local Presence Card
+                      'google_maps_url',  // Rendered in Google Maps & Local Presence Card
+                      'is_local_business',// Internal flag
+                      'icp_score',        // Rendered in AI Prospect Intelligence Card
+                      'icp_tier',         // Rendered in AI Prospect Intelligence Card
+                      'icp_reasoning',    // Rendered in AI Prospect Intelligence Card
+                      'ai_icebreaker',    // Rendered in AI Prospect Intelligence Card
+                      'identified_pain_point', // Rendered in AI Prospect Intelligence Card
+                      'suggested_value_prop',  // Rendered in AI Prospect Intelligence Card
+                      'engine',           // Internal discovery engine identifier
+                      'verified_email',   // Shown in email badge
+                      'mail_provider',    // Shown in email badge
+                      'phone_type',       // Shown in phone badge
+                      'is_valid_email',   // Internal flag
+                      'source_domain',    // Internal flag
+                      'form_key',         // Pixel internal metadata
+                      'tracking_id',      // Pixel internal metadata
+                      'pixel_id',         // Pixel internal metadata
+                      'form_name',        // Already shown in Lead Source
+                      'site_domain',      // Internal domain metadata
+                      'page_url',         // Internal page metadata
+                      'submission_count', // Internal submission counter
+                      'last_submitted_at',// Internal timestamp
+                      'submissions_history', // Internal history array/object
+                      'reassigned_meta'   // Internal reassignment banner metadata
+                    ]);
 
-      {/* Schedule Follow-up Modal */}
-      <ScheduleFollowUpModal
-        isOpen={isScheduleFollowUpOpen}
-        onClose={() => {
-          setIsScheduleFollowUpOpen(false);
-          setFollowUpTargetLead(null);
-        }}
-        lead={followUpTargetLead || selectedLead}
-        availableLeads={leads}
-        currentUser={currentUser}
-        onSuccess={() => {
-          fetchFollowUps().then(setFollowUps);
-        }}
-      />
+                    const cf = selectedLead.custom_fields || {};
+                    const unmappedEntries = [];
 
-      {/* Sleek Floating Bulk Action Bar */}
-      {selectedLeadIds.size > 0 && (
-        <div className="leads-bulk-bar-container">
-          <div className="leads-bulk-bar">
-            <div className="leads-bulk-bar-info">
-              <span className="leads-bulk-count-badge">
-                {selectedLeadIds.size}
-              </span>
-              <span className="leads-bulk-info-text">
-                {selectedLeadIds.size === 1 ? 'lead selected' : 'leads selected'}
-              </span>
-            </div>
+                    for (const [k, v] of Object.entries(cf)) {
+                      if (v === null || v === undefined || v === '') continue;
+                      if (typeof v === 'object' && !Array.isArray(v)) continue;
+                      if (definedKeys.has(k)) continue;
+                      if (SYSTEM_SUPPRESSED_KEYS.has(k)) continue;
 
-            <div className="leads-bulk-divider" />
+                      // Deduplicate thread_url and website if identical
+                      if (k === 'website' && cf.thread_url && cf.thread_url === v) continue;
+                      if (k === 'designation' && (v === cf.persona || definedKeys.has('persona'))) continue;
+                      if (k === 'company' && (!v || v === 'Personal Inquiry')) continue;
 
-            <div className="leads-bulk-actions">
-              {/* Move Stage Dropdown */}
-              {canEditLead && (
-                <div className="leads-bulk-dropdown-wrap" ref={bulkStageDropdownRef}>
-                  <button
-                    type="button"
-                    className={`btn-bulk-action ${isBulkStageMenuOpen ? 'active' : ''}`}
-                    onClick={() => {
-                      setIsBulkAssigneeMenuOpen(false);
-                      setIsBulkStageMenuOpen((prev) => !prev);
-                    }}
-                  >
-                    <FolderInput size={14} strokeWidth={2} />
-                    <span>Move Stage</span>
-                    <ChevronDown size={12} strokeWidth={2} />
-                  </button>
+                      const displayQuestion = CUSTOM_FIELD_LABELS[k] || k.replace(/_+/g, ' ').trim().replace(/^\w/, (c) => c.toUpperCase());
+                      unmappedEntries.push({ key: k, label: displayQuestion, value: v });
+                    }
 
-                  {isBulkStageMenuOpen && (
-                    <div className="leads-bulk-menu">
-                      <div className="leads-bulk-menu-header">Move {selectedLeadIds.size} leads to</div>
-                      <div className="leads-bulk-menu-scroll">
-                        {columns.map((col) => (
-                          <button
-                            key={col.id}
-                            type="button"
-                            className="leads-bulk-menu-item"
-                            onClick={() => handleBulkMoveStage(col.id)}
-                          >
-                            <span>{col.label}</span>
-                          </button>
-                        ))}
+                    if (unmappedEntries.length === 0) return null;
+
+                    const isCold = activePipeline?.pipeline_type === 'cold' || pipelineType === 'cold';
+                    const sectionTitle = isCold ? 'Discovery & Source Context' : 'Form Submission Data';
+
+                    return (
+                      <div className="lead-prop-table-section">
+                        <div className="lead-prop-section-divider-bar">
+                          <span className="lead-prop-section-title">{sectionTitle}</span>
+                          <span className="lead-prop-section-badge">
+                            {unmappedEntries.length} {unmappedEntries.length === 1 ? 'item' : 'items'}
+                          </span>
+                        </div>
+                        <table className="lead-properties-table">
+                          <tbody>
+                            {unmappedEntries.map(({ key, label, value }) => {
+                              // Humanize answer if ISO date string
+                              let displayAnswer = value;
+                              if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(value)) {
+                                const dDate = formatDate(value);
+                                const dTime = formatTime(value);
+                                displayAnswer = dTime ? `${dDate} at ${dTime}` : dDate;
+                              } else if (Array.isArray(value)) {
+                                displayAnswer = value.join(', ');
+                              } else if (typeof value === 'string' && (key === 'discovery_source')) {
+                                displayAnswer = value.charAt(0).toUpperCase() + value.slice(1);
+                              } else {
+                                displayAnswer = String(value);
+                              }
+
+                              // If URL, make it a nice clickable link
+                              const isUrl = typeof value === 'string' && /^https?:\/\//i.test(value);
+
+                              return (
+                                <tr key={key}>
+                                  <td className="lead-prop-label">{label}</td>
+                                  <td className="lead-prop-value">
+                                    {isUrl ? (
+                                      <a
+                                        href={value}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        style={{
+                                          color: '#2563eb',
+                                          textDecoration: 'underline',
+                                          wordBreak: 'break-all',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 4
+                                        }}
+                                      >
+                                        <span>{displayAnswer}</span>
+                                        <ArrowUpRight size={13} style={{ flexShrink: 0 }} />
+                                      </a>
+                                    ) : (
+                                      displayAnswer
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
                       </div>
+                    );
+                  })()}
+                </div>
+              ) : (
+                <div className="lead-properties-body lead-audit-table-wrap">
+                  {isLoadingActivities ? (
+                    <div className="lead-activity-tab-loading">
+                      <Clock size={16} className="spinning" />
+                      <span>Loading audit records...</span>
                     </div>
+                  ) : leadActivities.length === 0 ? (
+                    <div className="lead-activity-tab-empty">
+                      <Ghost size={32} strokeWidth={1.2} />
+                      <p>No activity records logged yet for this lead.</p>
+                    </div>
+                  ) : (
+                    <table className="lead-audit-table">
+                      <thead>
+                        <tr>
+                          <th className="audit-col-time">Time</th>
+                          <th className="audit-col-event">Event</th>
+                          <th className="audit-col-details">Details</th>
+                          <th className="audit-col-user">User / Source</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {leadActivities.map((act, index) => {
+                          const isArrival =
+                            act.type === 'lead_created' || act.type === 'arrival' || act.type === 'lead_received';
+                          const isAssignment = act.type === 'assignment';
+                          const isStageChange = act.type === 'stage_change';
+                          const isWhatsApp = act.type === 'whatsapp_sent';
+                          const isEmail = act.type === 'email_sent';
+
+                          const fromLabel =
+                            columns.find((c) => c.id === act.from_stage)?.label || act.from_stage || 'Initial';
+                          const toLabel =
+                            columns.find((c) => c.id === act.to_stage)?.label || act.to_stage || 'Stage';
+
+                          return (
+                            <tr key={act.id || index}>
+                              <td className="audit-cell-time">
+                                {formatActivityTimestamp(act.created_at)}
+                              </td>
+                              <td className="audit-cell-event">
+                                <span
+                                  className={`audit-pill ${isWhatsApp
+                                    ? 'audit-pill-arrival'
+                                    : isEmail
+                                      ? 'audit-pill-stage'
+                                      : isStageChange
+                                        ? 'audit-pill-stage'
+                                        : isAssignment
+                                          ? 'audit-pill-assign'
+                                          : isArrival
+                                            ? 'audit-pill-arrival'
+                                            : 'audit-pill-default'
+                                    }`}
+                                  style={
+                                    isWhatsApp
+                                      ? { background: '#dcfce7', color: '#15803d' }
+                                      : isEmail
+                                        ? { background: '#e0f2fe', color: '#0369a1' }
+                                        : undefined
+                                  }
+                                >
+                                  {isWhatsApp
+                                    ? 'WhatsApp'
+                                    : isEmail
+                                      ? 'Email'
+                                      : isStageChange
+                                        ? 'Stage Change'
+                                        : isAssignment
+                                          ? 'Assignment'
+                                          : isArrival
+                                            ? 'Lead Ingested'
+                                            : 'Update'}
+                                </span>
+                              </td>
+                              <td className="audit-cell-details">
+                                {isWhatsApp && (
+                                  <span className="audit-text-main" style={{ color: '#166534', fontWeight: 500 }}>
+                                    {act.details || 'Automated WhatsApp template sent'}
+                                  </span>
+                                )}
+                                {isEmail && (
+                                  <span className="audit-text-main" style={{ color: '#0369a1', fontWeight: 500 }}>
+                                    {act.details || 'Automated Email sent'}
+                                  </span>
+                                )}
+                                {isStageChange && (
+                                  <div className="audit-stage-transition">
+                                    <span className="audit-stage-tag">{fromLabel}</span>
+                                    <span className="audit-stage-arrow">→</span>
+                                    <span className="audit-stage-tag active">{toLabel}</span>
+                                  </div>
+                                )}
+                                {isAssignment && (
+                                  <span className="audit-text-main">
+                                    Assigned to <strong>{act.assigned_to === 'unassigned' ? 'Unassigned' : act.assigned_to}</strong>
+                                  </span>
+                                )}
+                                {isArrival && (
+                                  <div className="audit-arrival-info">
+                                    <span>{act.source || selectedLead.form_name || selectedLead.source || 'Meta Ad Campaign'}</span>
+                                    {selectedLead.custom_fields && Object.keys(selectedLead.custom_fields).length > 0 && (
+                                      <span className="audit-field-count">
+                                        ({Object.keys(selectedLead.custom_fields).length} form answers)
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                                {!isWhatsApp && !isEmail && !isStageChange && !isAssignment && !isArrival && (
+                                  <span>{act.details || 'Lead modified'}</span>
+                                )}
+                              </td>
+                              <td className="audit-cell-user">
+                                {act.user_name || (isArrival ? 'System (Webhook)' : isAssignment ? 'Lead Routing' : 'Admin')}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   )}
                 </div>
               )}
 
-              {/* Assign To Dropdown */}
-              {isAdmin && (
-                <div className="leads-bulk-dropdown-wrap" ref={bulkAssigneeDropdownRef}>
-                  <button
-                    type="button"
-                    className={`btn-bulk-action ${isBulkAssigneeMenuOpen ? 'active' : ''}`}
-                    onClick={() => {
-                      setIsBulkStageMenuOpen(false);
-                      setIsBulkAssigneeMenuOpen((prev) => !prev);
-                    }}
-                  >
-                    <UserCheck size={14} strokeWidth={2} />
-                    <span>Assign To</span>
-                    <ChevronDown size={12} strokeWidth={2} />
-                  </button>
-
-                  {isBulkAssigneeMenuOpen && (
-                    <div className="leads-bulk-menu">
-                      <div className="leads-bulk-menu-header">Assign {selectedLeadIds.size} leads to</div>
-                      <div className="leads-bulk-menu-scroll">
-                        {teamMembers.map((member) => (
-                          <button
-                            key={member.id}
-                            type="button"
-                            className="leads-bulk-menu-item"
-                            onClick={() => handleBulkAssign(member.name)}
-                          >
-                            <span className="lead-assignee-avatar-mini">{getInitials(member.name)}</span>
-                            <span>{member.name}</span>
-                          </button>
-                        ))}
-                        <button
-                          type="button"
-                          className="leads-bulk-menu-item"
-                          onClick={() => handleBulkAssign('unassigned')}
-                        >
-                          <span className="lead-assignee-avatar-mini muted">—</span>
-                          <span style={{ color: '#64748b' }}>Unassigned</span>
-                        </button>
-                      </div>
-                    </div>
+              <div className="lead-modal-footer lead-properties-footer">
+                <div className="lead-properties-footer-left">
+                  <div className="lead-footer-segmented-toggle">
+                    <button
+                      type="button"
+                      className={`lead-footer-toggle-btn ${leadDetailTab === 'details' ? 'active' : ''}`}
+                      onClick={() => setLeadDetailTab('details')}
+                    >
+                      Properties
+                    </button>
+                    <button
+                      type="button"
+                      className={`lead-footer-toggle-btn ${leadDetailTab === 'activity' ? 'active' : ''}`}
+                      onClick={() => setLeadDetailTab('activity')}
+                    >
+                      <span>Activity</span>
+                      {leadActivities.length > 0 && (
+                        <span className="lead-footer-toggle-badge">{leadActivities.length}</span>
+                      )}
+                    </button>
+                  </div>
+                  {filterType === 'followups' ? (
+                    selectedLeadFollowUp && canDeleteFollowUp(currentUser, selectedLeadFollowUp, selectedLead) && (
+                      <button
+                        type="button"
+                        className="lead-detail-delete-btn"
+                        onClick={() =>
+                          setFollowUpToDelete({
+                            lead: selectedLead,
+                            followUp: selectedLeadFollowUp
+                          })
+                        }
+                        title="Remove follow-up"
+                      >
+                        <Trash2 size={13} strokeWidth={2} />
+                        <span>Delete Follow-up</span>
+                      </button>
+                    )
+                  ) : (
+                    canDeleteLead && (
+                      <button
+                        type="button"
+                        className="lead-detail-delete-btn"
+                        onClick={() => setLeadToDelete(selectedLead)}
+                        title="Delete lead permanently"
+                      >
+                        <Trash2 size={13} strokeWidth={2} />
+                        <span>Delete Lead</span>
+                      </button>
+                    )
                   )}
                 </div>
-              )}
-
-              {/* Delete Button */}
-              {canDeleteLead && (
                 <button
                   type="button"
-                  className="btn-bulk-action danger"
-                  onClick={() => setIsBulkDeleteModalOpen(true)}
-                  title="Delete selected leads"
+                  className="lead-modal-submit-btn"
+                  onClick={() => setIsDetailOpen(false)}
                 >
-                  <Trash2 size={14} strokeWidth={2} />
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+        {/* Custom Delete Confirmation Modal */}
+        {leadToDelete && createPortal(
+          <div className="lead-modal-backdrop" style={{ zIndex: 10050 }} onClick={() => setLeadToDelete(null)}>
+            <div
+              className="lead-delete-confirm-modal"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="lead-delete-confirm-body">
+                <div className="lead-delete-confirm-title">
+                  <Trash2 size={16} strokeWidth={2} style={{ color: '#dc2626' }} />
+                  <span>Delete Lead</span>
+                </div>
+                <p className="lead-delete-confirm-desc">
+                  Are you sure you want to delete <strong>{leadToDelete.name || 'this lead'}</strong>? This action cannot be undone.
+                </p>
+              </div>
+              <div className="lead-delete-confirm-footer">
+                <button
+                  type="button"
+                  className="lead-modal-cancel-btn"
+                  onClick={() => setLeadToDelete(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="lead-delete-confirm-btn"
+                  onClick={() => {
+                    handleDeleteLead(leadToDelete.id);
+                    if (selectedLead?.id === leadToDelete.id) {
+                      setIsDetailOpen(false);
+                    }
+                    setLeadToDelete(null);
+                  }}
+                >
+                  <Trash2 size={13} strokeWidth={2} />
                   <span>Delete</span>
                 </button>
-              )}
+              </div>
             </div>
+          </div>,
+          document.body
+        )}
 
-            <div className="leads-bulk-divider" />
-
-            {/* Deselect Button */}
-            <button
-              type="button"
-              className="btn-bulk-deselect"
-              onClick={() => {
-                setSelectedLeadIds(new Set());
-                setLastSelectedLeadId(null);
-                setIsBulkStageMenuOpen(false);
-                setIsBulkAssigneeMenuOpen(false);
-              }}
-              title="Clear selection (Esc)"
+        {/* Custom Delete Follow-up Confirmation Modal */}
+        {followUpToDelete && (
+          <div className="lead-modal-backdrop" style={{ zIndex: 350 }} onClick={() => !isDeletingFollowUp && setFollowUpToDelete(null)}>
+            <div
+              className="lead-delete-confirm-modal"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
             >
-              <X size={14} strokeWidth={2} />
-              <span>Deselect</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Bulk Delete Confirmation Modal */}
-      {isBulkDeleteModalOpen && (
-        <div className="lead-modal-backdrop" style={{ zIndex: 400 }} onClick={() => setIsBulkDeleteModalOpen(false)}>
-          <div className="lead-modal-container" style={{ maxWidth: '420px' }} onClick={(e) => e.stopPropagation()}>
-            <div className="lead-modal-header">
-              <h2 className="lead-modal-title" style={{ color: '#ef4444', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Trash2 size={18} />
-                <span>Delete {selectedLeadIds.size} Leads</span>
-              </h2>
-              <button
-                type="button"
-                className="lead-modal-close-btn"
-                onClick={() => setIsBulkDeleteModalOpen(false)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="lead-modal-body" style={{ fontSize: '13.5px', color: '#475569', lineHeight: 1.5, padding: '16px 20px' }}>
-              Are you sure you want to permanently delete <strong>{selectedLeadIds.size}</strong> selected {selectedLeadIds.size === 1 ? 'lead' : 'leads'}? This action cannot be undone and will remove all associated logs and history.
-            </div>
-            <div className="lead-modal-footer" style={{ padding: '14px 20px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-              <button
-                type="button"
-                className="lead-modal-cancel-btn"
-                onClick={() => setIsBulkDeleteModalOpen(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="lead-delete-confirm-btn"
-                onClick={handleBulkDelete}
-              >
-                <Trash2 size={13} strokeWidth={2} />
-                <span>Delete Leads</span>
-              </button>
+              <div className="lead-delete-confirm-body">
+                <div className="lead-delete-confirm-title">
+                  <Trash2 size={16} strokeWidth={2} style={{ color: '#dc2626' }} />
+                  <span>Delete Follow-up</span>
+                </div>
+                <p className="lead-delete-confirm-desc">
+                  Are you sure you want to remove the follow-up for <strong>{followUpToDelete.lead?.name || 'this lead'}</strong>?
+                </p>
+                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '6px' }}>
+                  The lead will remain safe and intact in your CRM pipeline.
+                </div>
+              </div>
+              <div className="lead-delete-confirm-footer">
+                <button
+                  type="button"
+                  className="lead-modal-cancel-btn"
+                  disabled={isDeletingFollowUp}
+                  onClick={() => setFollowUpToDelete(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="lead-delete-confirm-btn"
+                  disabled={isDeletingFollowUp}
+                  onClick={() => handleDeleteFollowUp(followUpToDelete.followUp)}
+                >
+                  <Trash2 size={13} strokeWidth={2} />
+                  <span>{isDeletingFollowUp ? 'Deleting...' : 'Delete'}</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Custom Excel / CSV Report Builder Modal */}
-      <ExportReportModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-        allLeads={leads}
-        filteredLeads={filteredLeads}
-        selectedLeadIds={selectedLeadIds}
-        pipelinesList={pipelinesList}
-        activePipelineName={activePipeline?.name}
-        onSuccess={(msg) => {
-          addNotification({
-            type: 'success',
-            title: 'Report Downloaded',
-            message: msg,
-            timestamp: new Date().toISOString()
-          });
-        }}
-      />
-    </div>
-  );
+        {/* Schedule Follow-up Modal */}
+        <ScheduleFollowUpModal
+          isOpen={isScheduleFollowUpOpen}
+          onClose={() => {
+            setIsScheduleFollowUpOpen(false);
+            setFollowUpTargetLead(null);
+          }}
+          lead={followUpTargetLead || selectedLead}
+          availableLeads={leads}
+          currentUser={currentUser}
+          onSuccess={() => {
+            fetchFollowUps().then(setFollowUps);
+          }}
+        />
+
+        {/* Sleek Floating Bulk Action Bar */}
+        {selectedLeadIds.size > 0 && (
+          <div className="leads-bulk-bar-container">
+            <div className="leads-bulk-bar">
+              <div className="leads-bulk-bar-info">
+                <span className="leads-bulk-count-badge">
+                  {selectedLeadIds.size}
+                </span>
+                <span className="leads-bulk-info-text">
+                  {selectedLeadIds.size === 1 ? 'lead selected' : 'leads selected'}
+                </span>
+              </div>
+
+              <div className="leads-bulk-divider" />
+
+              <div className="leads-bulk-actions">
+                {/* Move Stage Dropdown */}
+                {canEditLead && (
+                  <div className="leads-bulk-dropdown-wrap" ref={bulkStageDropdownRef}>
+                    <button
+                      type="button"
+                      className={`btn-bulk-action ${isBulkStageMenuOpen ? 'active' : ''}`}
+                      onClick={() => {
+                        setIsBulkAssigneeMenuOpen(false);
+                        setIsBulkStageMenuOpen((prev) => !prev);
+                      }}
+                    >
+                      <FolderInput size={14} strokeWidth={2} />
+                      <span>Move Stage</span>
+                      <ChevronDown size={12} strokeWidth={2} />
+                    </button>
+
+                    {isBulkStageMenuOpen && (
+                      <div className="leads-bulk-menu">
+                        <div className="leads-bulk-menu-header">Move {selectedLeadIds.size} leads to</div>
+                        <div className="leads-bulk-menu-scroll">
+                          {columns.map((col) => (
+                            <button
+                              key={col.id}
+                              type="button"
+                              className="leads-bulk-menu-item"
+                              onClick={() => handleBulkMoveStage(col.id)}
+                            >
+                              <span>{col.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Assign To Dropdown */}
+                {isAdmin && (
+                  <div className="leads-bulk-dropdown-wrap" ref={bulkAssigneeDropdownRef}>
+                    <button
+                      type="button"
+                      className={`btn-bulk-action ${isBulkAssigneeMenuOpen ? 'active' : ''}`}
+                      onClick={() => {
+                        setIsBulkStageMenuOpen(false);
+                        setIsBulkAssigneeMenuOpen((prev) => !prev);
+                      }}
+                    >
+                      <UserCheck size={14} strokeWidth={2} />
+                      <span>Assign To</span>
+                      <ChevronDown size={12} strokeWidth={2} />
+                    </button>
+
+                    {isBulkAssigneeMenuOpen && (
+                      <div className="leads-bulk-menu">
+                        <div className="leads-bulk-menu-header">Assign {selectedLeadIds.size} leads to</div>
+                        <div className="leads-bulk-menu-scroll">
+                          {teamMembers.map((member) => (
+                            <button
+                              key={member.id}
+                              type="button"
+                              className="leads-bulk-menu-item"
+                              onClick={() => handleBulkAssign(member.name)}
+                            >
+                              <span className="lead-assignee-avatar-mini">{getInitials(member.name)}</span>
+                              <span>{member.name}</span>
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            className="leads-bulk-menu-item"
+                            onClick={() => handleBulkAssign('unassigned')}
+                          >
+                            <span className="lead-assignee-avatar-mini muted">—</span>
+                            <span style={{ color: '#64748b' }}>Unassigned</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Delete Button */}
+                {canDeleteLead && (
+                  <button
+                    type="button"
+                    className="btn-bulk-action danger"
+                    onClick={() => setIsBulkDeleteModalOpen(true)}
+                    title="Delete selected leads"
+                  >
+                    <Trash2 size={14} strokeWidth={2} />
+                    <span>Delete</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="leads-bulk-divider" />
+
+              {/* Deselect Button */}
+              <button
+                type="button"
+                className="btn-bulk-deselect"
+                onClick={() => {
+                  setSelectedLeadIds(new Set());
+                  setLastSelectedLeadId(null);
+                  setIsBulkStageMenuOpen(false);
+                  setIsBulkAssigneeMenuOpen(false);
+                }}
+                title="Clear selection (Esc)"
+              >
+                <X size={14} strokeWidth={2} />
+                <span>Deselect</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Bulk Delete Confirmation Modal */}
+        {isBulkDeleteModalOpen && (
+          <div className="lead-modal-backdrop" style={{ zIndex: 400 }} onClick={() => setIsBulkDeleteModalOpen(false)}>
+            <div className="lead-modal-container" style={{ maxWidth: '420px' }} onClick={(e) => e.stopPropagation()}>
+              <div className="lead-modal-header">
+                <h2 className="lead-modal-title" style={{ color: '#ef4444', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Trash2 size={18} />
+                  <span>Delete {selectedLeadIds.size} Leads</span>
+                </h2>
+                <button
+                  type="button"
+                  className="lead-modal-close-btn"
+                  onClick={() => setIsBulkDeleteModalOpen(false)}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="lead-modal-body" style={{ fontSize: '13.5px', color: '#475569', lineHeight: 1.5, padding: '16px 20px' }}>
+                Are you sure you want to permanently delete <strong>{selectedLeadIds.size}</strong> selected {selectedLeadIds.size === 1 ? 'lead' : 'leads'}? This action cannot be undone and will remove all associated logs and history.
+              </div>
+              <div className="lead-modal-footer" style={{ padding: '14px 20px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                <button
+                  type="button"
+                  className="lead-modal-cancel-btn"
+                  onClick={() => setIsBulkDeleteModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="lead-delete-confirm-btn"
+                  onClick={handleBulkDelete}
+                >
+                  <Trash2 size={13} strokeWidth={2} />
+                  <span>Delete Leads</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Custom Excel / CSV Report Builder Modal */}
+        <ExportReportModal
+          isOpen={isExportModalOpen}
+          onClose={() => setIsExportModalOpen(false)}
+          allLeads={leads}
+          filteredLeads={filteredLeads}
+          selectedLeadIds={selectedLeadIds}
+          pipelinesList={pipelinesList}
+          activePipelineName={activePipeline?.name}
+          onSuccess={(msg) => {
+            addNotification({
+              type: 'success',
+              title: 'Report Downloaded',
+              message: msg,
+              timestamp: new Date().toISOString()
+            });
+          }}
+        />
+      </div>
+      );
 }

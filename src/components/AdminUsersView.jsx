@@ -632,14 +632,14 @@ export default function AdminUsersView({
 
     const trimmedSecret = (deleteSecret || '').trim();
     if (!trimmedSecret) {
-      setDeleteSecretError('Please enter your password or PIN to confirm deletion.');
+      setDeleteSecretError('Please enter your admin password to confirm deletion.');
       return;
     }
 
     const adminEmail = currentUser?.email || activeAdmin?.email;
     const authCheck = await verifyUserCredentials(adminEmail, trimmedSecret, { attachSession: false });
     if (!authCheck.success) {
-      setDeleteSecretError('Incorrect credentials. Please enter your valid admin password or PIN.');
+      setDeleteSecretError('Incorrect credentials. Please enter your valid admin password.');
       return;
     }
 
@@ -1640,14 +1640,14 @@ export default function AdminUsersView({
 
                 <div className="admin-delete-pin-group">
                   <label htmlFor="delete-secret-input" className="admin-delete-pin-label">
-                    Enter your admin password or PIN to confirm
+                    Enter your admin password to confirm
                   </label>
                   <div className="admin-delete-pin-wrapper">
                     <input
                       id="delete-secret-input"
                       type="password"
                       autoFocus
-                      placeholder="Admin password or PIN"
+                      placeholder="Admin password"
                       value={deleteSecret}
                       onChange={(e) => {
                         setDeleteSecret(e.target.value);

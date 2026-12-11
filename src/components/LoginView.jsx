@@ -31,7 +31,7 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
     const trimmedSecret = rawSecret.trim();
 
     if (!trimmedEmail || !trimmedSecret) {
-      setErrorMessage('Please enter both your work account and password or PIN.');
+      setErrorMessage('Please enter both your work account and password.');
       return;
     }
 
@@ -112,7 +112,7 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
             <div className="form-group">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                 <span className="form-label" style={{ marginBottom: 0 }}>
-                  PASSWORD / ACCESS PIN
+                  PASSWORD
                 </span>
                 <button
                   type="button"
@@ -131,7 +131,7 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
                   name="passcode_token"
                   type={showPassword ? 'text' : 'password'}
                   className="input-field password-input"
-                  placeholder="Enter password or 4-digit PIN"
+                  placeholder="Enter password"
                   autoComplete="off"
                   autoCorrect="off"
                   autoCapitalize="none"
