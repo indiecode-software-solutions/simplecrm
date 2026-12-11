@@ -150,6 +150,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const canViewFollowUps = hasPermission(currentUser, 'followups', 'view');
 
   const [isLoading, setIsLoading] = useState(true);
+  const [skeletonCounts, setSkeletonCounts] = useState(() => Array.from({length: 4}, () => Math.floor(Math.random() * 3) + 2));
   const [tableMissing, setTableMissing] = useState(false);
   const [filterType, setFilterType] = useState(canViewAllLeads ? 'all' : 'my'); // 'all' | 'my' | 'unassigned'
   const [searchQuery, setSearchQuery] = useState('');
@@ -3529,7 +3530,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
             )}
           </div>
         ) : columns.length === 0 ? (
-          [1, 2, 3, 4].map((n) => (
+          [1, 2, 3, 4].map((n, colIdx) => (
             <div key={n} className="leads-column">
               <div className="leads-column-header">
                 <div className="leads-col-title-group">
@@ -3538,7 +3539,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 <Skeleton width="18px" height="15px" borderRadius="10px" />
               </div>
               <div className="leads-column-cards">
-                {[1, 2].map((i) => (
+                {Array.from({length: skeletonCounts[colIdx] || 1}, (_, i) => i + 1).map((i) => (
                   <div key={i} className="lead-card-skeleton">
                     <div style={{ marginBottom: '2px' }}>
                       <Skeleton width="110px" height="14px" />
@@ -3669,7 +3670,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                   )}
 
                   {isLoading ? (
-                    [1, 2].map((i) => (
+                    Array.from({length: skeletonCounts[colIdx] || 1}, (_, i) => i + 1).map((i) => (
                       <div key={i} className="lead-card-skeleton">
                         {/* Header with name */}
                         <div style={{ marginBottom: '2px' }}>

@@ -67,12 +67,53 @@
   margin: 10px 16px;
   padding: 10px 12px;
   border-radius: 8px;
-  background-color: #ffffff;
+  background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);
   border: 1px solid #e2e8f0;
-  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overflow: hidden;
+}
+
+/* Shimmer highlight strip across the card */
+.lead-card-skeleton::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 30px;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.4) 50%, transparent 100%);
+  transform: translateX(-100%);
+  animation: shimmerSlide 1s infinite cubic-bezier(0.4, 0, 0.2, 1);
+  pointer-events: none;
+}
+
+@keyframes shimmerSlide {
+  to {
+    transform: translateX(200%);
+  }
+}
+
+/* Subtle pulse variation for diversity */
+.lead-card-skeleton.pulse {
+  animation: skeletonPulse 2s ease-in-out infinite;
+}
+
+@keyframes skeletonPulse {
+  0%, 100% {
+    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
+  }
+  50% {
+    box-shadow: 0 1px 6px 0 rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.4) inset;
+  }
+}
+
+/* Alternate skeleton: lighter background */
+.lead-card-skeleton.light {
+  background: linear-gradient(135deg, #f8fafc 0%, #e2e5e9 100%);
+  border-color: #d1d9e1;
 }
 
 .deal-row-skeleton {
