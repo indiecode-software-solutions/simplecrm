@@ -380,3 +380,90 @@ export async function sendWhatsAppMessage({
     loggedRecord
   };
 }
+
+/**
+ * Checks whether WhatsApp Cloud API credentials exist for the active company
+ */
+export async function isWhatsAppCloudConnected() {
+  const cfg = await getWhatsAppConfig();
+  return Boolean(cfg?.whatsapp_phone_number_id?.trim() && cfg?.whatsapp_access_token?.trim());
+}
+
+/**
+ * Sends a freeform text message via Meta WhatsApp Cloud API (within 24h customer care window)
+ * and logs it to whatsapp_messages + lead_activities.
+ */
+export async function sendWhatsAppTextMessage({
+  to,
+  text,
+  leadId = null,
+  leadName = 'Lead',
+  pipelineId = null,
+  stageId = null,
+  overrideConfig = null
+}) {
+  const config = overrideConfig || (await getWhatsAppConfig());
+  if (!config) {
+    throw new Error('WhatsApp Cloud API is not configured.');
+  }
+
+  const phoneId = config.whatsapp_phone_number_id?.trim();
+  const token = config.whatsapp_access_token?.trim();
+
+  if (!phoneId || !token) {
+    throw new Error('WhatsApp Phone Number ID or Access Token is missing in Integrations.');
+  }
+
+  const cleanPhone = formatWhatsAppNumber(to);
+  if (!cleanPhone || cleanPhone.length < 10) {
+    throw new Error(`Invalid recipient phone number: "${to}".`);
+  }
+
+  const messageBody = String(text || '').trim();
+  if (!messageBody) {
+    throw new Error('Message text cannot be empty.');
+  }
+
+  const response = await fetch(`https://graph.facebook.com/v20.0/${phoneId}/messages`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: cleanPhone,
+      type: 'text',
+      text: {
+        preview_url: false,
+        body: messageBody
+      }
+    })
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.error) {
+    const errMsg = data?.error?.message || `WhatsApp Cloud API error (HTTP ${response.status})`;
+    throw new Error(errMsg);
+  }
+
+  const loggedRecord = await recordWhatsAppMessage({
+    leadId,
+    leadName,
+    phone: cleanPhone,
+    pipelineId,
+    stageId,
+    templateName: 'ai_copilot_direct',
+    messageBody,
+    isAutomated: false,
+    status: 'sent'
+  });
+
+  return {
+    success: true,
+    messageId: data.messages?.[0]?.id || null,
+    recipient: cleanPhone,
+    loggedRecord
+  };
+}

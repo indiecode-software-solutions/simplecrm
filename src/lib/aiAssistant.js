@@ -1,25 +1,25 @@
 /**
- * aiAssistant.js - CRM AI Assistant Intelligence & Execution Engine
+ * aiAssistant.js - CRM AI Co-Pilot Intelligence & Execution Engine
  *
  * Capabilities:
- * 1. Powered by OpenRouter free models (nvidia/nemotron-3.5-super-vl:free & minimax/minimax-m3.1-flash:free)
- * 2. Strict Role-Based Access Control (RBAC): scopes live CRM data, leads, deals, metrics, and actions to user permissions.
- * 3. Conversational Context & Multi-turn memory: resolves pronouns (he/she/they/him/her) across chat turns.
- * 4. Deep Temporal & Rep Analytics: exact per-rep stage breakdowns, activities in past 2 days / 7 days, leads contacted or moved.
- * 5. Executive CRM actions (stage transitions with permission verification, task creation in Sticky Notes).
+ * 1. Powered by Supabase Edge Function (`ai-assistant`) with intelligent local engine fallback.
+ * 2. Strict Role-Based Access Control (RBAC): scopes leads, deals, metrics, and mutations.
+ * 3. Separates Sales Leads vs. Discovery/Cold Prospects (excluded by default unless on Discovery or queried).
+ * 4. Structured UI Blocks: live leads tables, monochrome bar metrics, editable outreach drafts, and multi-step confirmation tables.
+ * 5. Multi-intent Voice-to-CRM parsing (stage move + internal note + scheduled follow-up + assignment) with always-preview confirmation.
  */
 
 import { supabase } from './supabase';
 import { getActiveCompanyId, readTenantString, writeTenantString, removeTenantCache } from './tenant';
 import { createStickyNote } from './todos';
+import { createFollowUp, getStoredFollowUps } from './followups';
 import { recordActivity, getStoredActivities } from './activities';
+import { sendMetaCapiEvent } from './metaCapi';
 import {
-  normalizePermissions,
   hasPermission,
   getLeadScope,
   isLeadAssignedToUser,
-  getDashboardScope,
-  getAnalyticsScope
+  getDashboardScope
 } from './permissions';
 import {
   generatePipelineConfigFromPrompt,
@@ -27,23 +27,18 @@ import {
 } from './pipelineAiGenerator';
 
 const OPENROUTER_STORAGE_KEY = 'crm_openrouter_api_key';
-const GEMINI_STORAGE_KEY = 'crm_gemini_api_key';
 
 export const OPENROUTER_MODELS = [
-  'minimax/minimax-m3.1-flash:free',
   'google/gemini-2.0-flash-exp:free',
   'meta-llama/llama-3.3-70b-instruct:free',
-  'nvidia/nemotron-3.5-super-vl:free',
-  'nvidia/nemotron-3.5-lightning:free'
+  'minimax/minimax-m3.1-flash:free'
 ];
 
-/**
- * Retrieve OpenRouter API Key from localStorage or environment
- */
 export function getOpenRouterApiKey() {
   try {
     return (
       readTenantString(OPENROUTER_STORAGE_KEY) ||
+      (typeof import.meta !== 'undefined' ? import.meta.env?.VITE_OPENROUTER_API_KEY : '') ||
       (typeof process !== 'undefined' ? process.env?.OPENROUTER_API_KEY : '') ||
       ''
     );
@@ -62,7 +57,6 @@ export function setOpenRouterApiKey(key) {
   } catch {}
 }
 
-// Backwards-compatible aliases
 export function getGeminiApiKey() {
   return getOpenRouterApiKey();
 }
@@ -94,15 +88,38 @@ export function getLeadTimestamp(lead) {
   return null;
 }
 
+function formatAgeLabel(ts) {
+  if (!ts) return '—';
+  const diffMs = Math.max(0, Date.now() - ts);
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 60) return `${Math.max(1, mins)}m ago`;
+  const hrs = Math.floor(diffMs / 3600000);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+}
+
+function formatCurrencyInr(val) {
+  const num = Number(val) || 0;
+  if (num >= 10000000) return `₹${(num / 10000000).toFixed(2)} Cr`;
+  if (num >= 100000) return `₹${(num / 100000).toFixed(1)} L`;
+  return `₹${Math.round(num).toLocaleString('en-IN')}`;
+}
+
+function humanizeFieldVal(val) {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'object') return JSON.stringify(val);
+  return String(val).replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 /**
- * Resolve stage IDs (e.g. "stage 1792581059922" or "stage_123") to friendly human-readable stage names
+ * Resolve stage IDs (e.g. "stage_1792...") to friendly human-readable stage names
  */
 export function resolveStageName(stageIdOrName, pipelinesList = []) {
   if (!stageIdOrName) return 'New';
   const raw = String(stageIdOrName).trim();
   if (!raw) return 'New';
 
-  // 1. Look up in pipelinesList stages
   if (Array.isArray(pipelinesList)) {
     for (const pipe of pipelinesList) {
       if (Array.isArray(pipe?.stages)) {
@@ -125,7 +142,6 @@ export function resolveStageName(stageIdOrName, pipelinesList = []) {
     }
   }
 
-  // 2. Canonical standard names
   const lower = raw.toLowerCase().replace(/[-_]/g, ' ');
   if (lower === 'new' || lower === 'new leads' || lower === 'new lead') return 'New';
   if (lower === 'contacted' || lower === 'contact') return 'Contacted';
@@ -144,15 +160,212 @@ export function resolveStageName(stageIdOrName, pipelinesList = []) {
   if (lower.includes('converted') || lower.includes('won') || lower.includes('closed won') || lower.includes('deal closed')) return 'Converted';
   if (lower.includes('lost') || lower.includes('junk') || lower.includes('dropped') || lower.includes('not interested') || lower.includes('closed lost')) return 'Lost';
 
-  // 3. If raw looks like a generated ID e.g. "stage 1792581059922" or "stage_1792..."
   if (/^stage[\s_-]*\d+/i.test(raw) || /^\d{10,}/.test(raw)) {
     return 'Custom Stage';
   }
 
-  // 4. Default: title case with underscores replaced
-  return raw
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+  return raw.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/**
+ * Resolve a target stage input (name, label, or id) against a specific lead's pipeline
+ */
+export function resolveStageForLead(lead, targetStageInput, pipelinesList = []) {
+  const pipes = Array.isArray(pipelinesList) ? pipelinesList : [];
+  const leadPipe =
+    pipes.find((p) => p.id === lead?.pipeline_id) ||
+    pipes.find((p) => p.pipeline_type !== 'cold' && p.is_default) ||
+    pipes.find((p) => p.pipeline_type !== 'cold') ||
+    pipes[0] ||
+    null;
+
+  const stages = Array.isArray(leadPipe?.stages) ? leadPipe.stages : [];
+  const q = String(targetStageInput || '').trim().toLowerCase();
+
+  if (q && stages.length > 0) {
+    const exact = stages.find((s) => {
+      const sId = String(s.id || '').toLowerCase().trim();
+      const sLabel = String(s.label || s.name || '').toLowerCase().trim();
+      return sId === q || sLabel === q;
+    });
+    if (exact) {
+      return {
+        stageId: exact.id || exact.name || exact.label,
+        stageLabel: exact.label || exact.name || exact.id,
+        pipeline: leadPipe
+      };
+    }
+
+    const partial = stages.find((s) => {
+      const sLabel = String(s.label || s.name || '').toLowerCase().trim();
+      return sLabel && (sLabel.includes(q) || q.includes(sLabel));
+    });
+    if (partial) {
+      return {
+        stageId: partial.id || partial.name || partial.label,
+        stageLabel: partial.label || partial.name || partial.id,
+        pipeline: leadPipe
+      };
+    }
+  }
+
+  // Try across all sales pipelines if not found on leadPipe
+  if (q) {
+    for (const p of pipes) {
+      for (const s of p.stages || []) {
+        const sId = String(s.id || '').toLowerCase().trim();
+        const sLabel = String(s.label || s.name || '').toLowerCase().trim();
+        if (sId === q || sLabel === q || (sLabel && (sLabel.includes(q) || q.includes(sLabel)))) {
+          return {
+            stageId: s.id || s.name || s.label,
+            stageLabel: s.label || s.name || s.id,
+            pipeline: p
+          };
+        }
+      }
+    }
+  }
+
+  const fallbackLabel = targetStageInput ? resolveStageName(targetStageInput, pipes) : 'Contacted';
+  return {
+    stageId: targetStageInput || fallbackLabel,
+    stageLabel: fallbackLabel,
+    pipeline: leadPipe
+  };
+}
+
+function getPipelineStageOptions(lead, pipelinesList = []) {
+  const pipes = Array.isArray(pipelinesList) ? pipelinesList : [];
+  const leadPipe =
+    pipes.find((p) => p.id === lead?.pipeline_id) ||
+    pipes.find((p) => p.pipeline_type !== 'cold' && p.is_default) ||
+    pipes.find((p) => p.pipeline_type !== 'cold') ||
+    pipes[0];
+
+  const stages = Array.isArray(leadPipe?.stages) ? leadPipe.stages : [];
+  if (stages.length > 0) {
+    return stages.map((s) => ({
+      value: s.id || s.name || s.label,
+      label: s.label || s.name || s.id
+    }));
+  }
+  return [
+    { value: 'new', label: 'New' },
+    { value: 'contacted', label: 'Contacted' },
+    { value: 'qualified', label: 'Qualified' },
+    { value: 'won', label: 'Won' },
+    { value: 'lost', label: 'Lost' }
+  ];
+}
+
+/**
+ * Partition Sales vs Discovery/Cold pipelines and leads.
+ * Excludes Discovery/Cold prospects by default unless activeTab === 'Prospecting' or explicitly requested.
+ */
+export function partitionCrmData({ leads = [], pipelinesList = [], activeTab = '', queryText = '' }) {
+  const coldPipelines = (pipelinesList || []).filter((p) => p.pipeline_type === 'cold');
+  const salesPipelines = (pipelinesList || []).filter((p) => p.pipeline_type !== 'cold');
+  const coldPipelineIds = new Set(coldPipelines.map((p) => p.id).filter(Boolean));
+
+  const isColdLead = (l) => l?.pipeline_type === 'cold' || (l?.pipeline_id && coldPipelineIds.has(l.pipeline_id));
+
+  const salesLeads = (leads || []).filter((l) => !isColdLead(l));
+  const coldLeads = (leads || []).filter((l) => isColdLead(l));
+
+  const wantsDiscovery =
+    activeTab === 'Prospecting' ||
+    /\b(discovery|cold\s*lead|cold\s*prospect|cold\s*pipeline|prospect|prospects|scraped|autopilot)\b/i.test(queryText || '');
+
+  return {
+    salesPipelines,
+    coldPipelines,
+    coldPipelineIds,
+    salesLeads,
+    coldLeads,
+    wantsDiscovery,
+    activePipelines: wantsDiscovery ? pipelinesList : salesPipelines,
+    activeLeads: wantsDiscovery ? (activeTab === 'Prospecting' && !/\b(sales|inbound)\b/i.test(queryText || '') ? coldLeads : leads) : salesLeads
+  };
+}
+
+/**
+ * Parse natural date/time strings into "YYYY-MM-DDTHH:mm" for CustomDateTimePicker
+ */
+export function parseNaturalDateTime(inputText = '') {
+  const text = String(inputText || '').toLowerCase();
+  const base = new Date();
+  let target = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 11, 0, 0, 0);
+  let foundDate = false;
+
+  if (/\btomorrow\b|\btmrw\b/i.test(text)) {
+    target.setDate(target.getDate() + 1);
+    foundDate = true;
+  } else if (/\bday after tomorrow\b/i.test(text)) {
+    target.setDate(target.getDate() + 2);
+    foundDate = true;
+  } else if (/\btoday\b|\btonight\b|\bthis evening\b/i.test(text)) {
+    foundDate = true;
+  } else {
+    const inDaysMatch = text.match(/\bin\s+(\d+)\s+days?\b/i);
+    if (inDaysMatch) {
+      target.setDate(target.getDate() + Math.max(1, parseInt(inDaysMatch[1], 10)));
+      foundDate = true;
+    } else if (/\bnext week\b/i.test(text)) {
+      target.setDate(target.getDate() + 7);
+      foundDate = true;
+    } else {
+      const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+      for (let idx = 0; idx < weekdays.length; idx++) {
+        if (new RegExp(`\\b${weekdays[idx]}\\b`, 'i').test(text)) {
+          const currentDay = base.getDay();
+          let diff = (idx - currentDay + 7) % 7;
+          if (diff === 0) diff = 7;
+          target.setDate(target.getDate() + diff);
+          foundDate = true;
+          break;
+        }
+      }
+    }
+  }
+
+  let foundTime = false;
+  const timeMatch = text.match(/\b(?:at|@)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+  if (timeMatch) {
+    let hr = parseInt(timeMatch[1], 10);
+    const min = timeMatch[2] ? parseInt(timeMatch[2], 10) : 0;
+    const period = timeMatch[3].toLowerCase();
+    if (period === 'pm' && hr < 12) hr += 12;
+    if (period === 'am' && hr === 12) hr = 0;
+    target.setHours(hr, min >= 30 ? 30 : 0, 0, 0);
+    foundTime = true;
+  } else {
+    const inHoursMatch = text.match(/\bin\s+(\d+)\s+hours?\b/i);
+    if (inHoursMatch) {
+      const future = new Date(Date.now() + parseInt(inHoursMatch[1], 10) * 3600000);
+      target = future;
+      target.setMinutes(future.getMinutes() >= 30 ? 30 : 0, 0, 0);
+      foundDate = true;
+      foundTime = true;
+    } else if (/\bevening\b|\btonight\b/i.test(text)) {
+      target.setHours(18, 0, 0, 0);
+      foundTime = true;
+    } else if (/\bafternoon\b/i.test(text)) {
+      target.setHours(15, 0, 0, 0);
+      foundTime = true;
+    } else if (/\bmorning\b/i.test(text)) {
+      target.setHours(10, 0, 0, 0);
+      foundTime = true;
+    }
+  }
+
+  if (!foundDate && !foundTime) {
+    // Default next business slot: tomorrow 11:00 AM
+    target.setDate(target.getDate() + 1);
+    target.setHours(11, 0, 0, 0);
+  }
+
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
 }
 
 /**
@@ -202,11 +415,17 @@ export function findRelevantLeads(query, leadsList = []) {
 
   const q = query.toLowerCase().trim();
 
-  // If the query is an aggregate or analytical question without a specific person inquiry, do not match individual leads
-  const isBroadAnalytical = /\b(how many|distribution|breakdown|statistics|stats|pipeline summary|overview|summary|today|yesterday|this week|stale leads|deal value|total leads|revenue)\b/i.test(q);
-  if (isBroadAnalytical && !/\b(who is|details for|about|contact|call|phone|email)\b/i.test(q)) {
+  const isBroadAnalytical = /\b(how many|distribution|breakdown|statistics|stats|pipeline summary|overview|summary|today|yesterday|this week|stale leads|untouched|deal value|total leads|revenue|ad spend|ad budget|cpl|cost per lead|burn rate)\b/i.test(q);
+  if (isBroadAnalytical && !/\b(who is|details for|about|contact|call|phone|email|move|update|assign|draft|whatsapp|note|remind|follow[- ]?up)\b/i.test(q)) {
     return [];
   }
+
+  // First check exact full-name substring match
+  const exactFullMatches = leadsList.filter((l) => {
+    const name = (l.name || '').toLowerCase().trim();
+    return name.length >= 3 && q.includes(name);
+  });
+  if (exactFullMatches.length > 0) return exactFullMatches;
 
   const stopWords = new Set([
     'give', 'details', 'tell', 'about', 'lead', 'leads', 'show', 'info', 'what', 'who',
@@ -215,7 +434,12 @@ export function findRelevantLeads(query, leadsList = []) {
     'come', 'arrived', 'today', 'yesterday', 'tomorrow', 'week', 'month', 'year', 'distribution',
     'breakdown', 'split', 'ratio', 'count', 'total', 'stats', 'statistics', 'number', 'numbers',
     'percentage', 'incoming', 'received', 'added', 'created', 'got', 'and', 'with', 'from',
-    'stage', 'stages', 'pipeline', 'pipelines', 'all'
+    'stage', 'stages', 'pipeline', 'pipelines', 'all', 'move', 'mark', 'change', 'set', 'update',
+    'note', 'notes', 'add', 'append', 'remind', 'reminder', 'follow', 'followup', 'schedule',
+    'assign', 'reassign', 'draft', 'whatsapp', 'email', 'message', 'msg', 'send', 'write',
+    'just', 'spoke', 'called', 'talked', 'him', 'her', 'his', 'she', 'he', 'they', 'their',
+    'wants', 'interested', 'at', 'pm', 'am', 'on', 'monday', 'tuesday', 'wednesday', 'thursday',
+    'friday', 'saturday', 'sunday', 'call', 'booked', 'new', 'contacted', 'qualified', 'won', 'lost'
   ]);
 
   const words = q
@@ -236,32 +460,20 @@ export function findRelevantLeads(query, leadsList = []) {
       if (w.length >= 3 && (email.includes(w) || city.includes(w))) return true;
       if (w.length >= 4 && phone.includes(w)) return true;
 
-      // Phonetic/spelling normalization (e.g. kaushik <-> koushik, sachin <-> sachiinn)
-      const normW = w
-        .replace(/au/g, 'ou')
-        .replace(/ii/g, 'i')
-        .replace(/sh/g, 's')
-        .replace(/ph/g, 'f');
-
-      const normName = name
-        .replace(/au/g, 'ou')
-        .replace(/ii/g, 'i')
-        .replace(/sh/g, 's')
-        .replace(/ph/g, 'f');
-
-      if (normW.length >= 3 && (normName.includes(normW) || normW.includes(normName))) {
+      const normW = w.replace(/au/g, 'ou').replace(/ii/g, 'i').replace(/sh/g, 's').replace(/ph/g, 'f');
+      const normName = name.replace(/au/g, 'ou').replace(/ii/g, 'i').replace(/sh/g, 's').replace(/ph/g, 'f');
+      if (normW.length >= 3 && (normName.includes(normW) || normName.split(/\s+/).some((tok) => tok === normW))) {
         return true;
       }
     }
     return false;
   });
 
-  // Sort matched: prioritize leads whose name contains one of the search words exactly
   return matched.sort((a, b) => {
     const aName = (a.name || '').toLowerCase();
     const bName = (b.name || '').toLowerCase();
-    const aExact = words.some((w) => aName.includes(w));
-    const bExact = words.some((w) => bName.includes(w));
+    const aExact = words.some((w) => aName.split(/\s+/).includes(w));
+    const bExact = words.some((w) => bName.split(/\s+/).includes(w));
     if (aExact && !bExact) return -1;
     if (!aExact && bExact) return 1;
     return 0;
@@ -309,51 +521,284 @@ export function getScopedDeals(deals = [], scopedLeads = [], currentUser = {}) {
   });
 }
 
+function isEntryStage(lead, pipelinesList = []) {
+  const pipe = (pipelinesList || []).find((p) => p.id === lead?.pipeline_id);
+  const stRaw = String(lead?.stage || '').toLowerCase().trim();
+  if (pipe && Array.isArray(pipe.stages) && pipe.stages.length > 0) {
+    const first = pipe.stages[0];
+    const firstId = String(first?.id || '').toLowerCase().trim();
+    const firstLabel = String(first?.label || first?.name || '').toLowerCase().trim();
+    if (stRaw === firstId || stRaw === firstLabel) return true;
+  }
+  const label = resolveStageName(lead?.stage, pipelinesList).toLowerCase();
+  return label === 'new' || label === 'new leads' || label === 'new lead';
+}
+
 /**
- * Build rich, structured snapshot of live CRM data strictly scoped to currentUser
+ * Convert raw CRM leads into clean table row DTOs
  */
-export function buildCrmContext({ leads = [], deals = [], pipelinesList = [], usersList = [], currentUser = {}, activities = [] }) {
-  const scopedLeads = getScopedLeads(leads, currentUser);
-  const scopedDeals = getScopedDeals(deals, scopedLeads, currentUser);
+function serializeLeadsForTable(targetLeads = [], pipelinesList = []) {
+  const pipeMap = new Map();
+  (pipelinesList || []).forEach((p) => {
+    if (p?.id) pipeMap.set(p.id, p.name);
+  });
+
+  return targetLeads.map((l) => {
+    const ts = getLeadTimestamp(l);
+    return {
+      id: l.id,
+      name: l.name || 'Unnamed Lead',
+      phone: l.phone || '',
+      email: l.email || '',
+      city: l.city || '',
+      stageId: l.stage || '',
+      stageLabel: resolveStageName(l.stage, pipelinesList),
+      pipelineId: l.pipeline_id || '',
+      pipelineName: pipeMap.get(l.pipeline_id) || 'Default',
+      assignedTo: l.assigned_to || l.assignedTo || 'Unassigned',
+      source: l.form_name || l.source || 'Direct',
+      createdAt: ts,
+      ageLabel: formatAgeLabel(ts),
+      stageOptions: getPipelineStageOptions(l, pipelinesList),
+      rawLead: l
+    };
+  });
+}
+
+/**
+ * Build Live Briefing pulse strip & screen-aware prompts when modal opens
+ */
+export function buildAiBriefing({
+  leads = [],
+  deals = [],
+  pipelinesList = [],
+  currentUser = {},
+  activeTab = 'Dashboard',
+  adminSubTab = '',
+  adBudget = null,
+  canViewAdBudget = false
+}) {
+  const { salesLeads, coldLeads } = partitionCrmData({ leads, pipelinesList, activeTab: 'Leads' });
+  const scopedSalesLeads = getScopedLeads(salesLeads, currentUser);
+
+  const now = Date.now();
+  const oneDayMs = 24 * 60 * 60 * 1000;
+  const sevenDaysMs = 7 * oneDayMs;
+
+  const entryLeads = scopedSalesLeads.filter((l) => isEntryStage(l, pipelinesList));
+  const untouchedOver24h = entryLeads.filter((l) => {
+    const ts = getLeadTimestamp(l);
+    return ts && now - ts >= oneDayMs;
+  });
+
+  // Follow-ups due today or overdue
+  const followUps = getStoredFollowUps().filter((f) => f && f.status !== 'completed');
+  const endOfToday = new Date();
+  endOfToday.setHours(23, 59, 59, 999);
+  const dueOrOverdueFollowUps = followUps.filter((f) => {
+    const t = new Date(f.due_date).getTime();
+    return !isNaN(t) && t <= endOfToday.getTime();
+  });
+  const overdueCount = followUps.filter((f) => {
+    const t = new Date(f.due_date).getTime();
+    return !isNaN(t) && t < now;
+  }).length;
+
+  // Recent 7d won leads
+  const wonStages = new Set();
+  (pipelinesList || [])
+    .filter((p) => p.pipeline_type !== 'cold')
+    .forEach((p) => {
+      (p.stages || []).forEach((s) => {
+        const lbl = String(s?.label || s?.name || '').toLowerCase();
+        if (s?.is_won || /(won|converted|onboarded)/i.test(lbl)) {
+          if (s.id) wonStages.add(String(s.id).toLowerCase());
+          if (lbl) wonStages.add(lbl);
+        }
+      });
+    });
+
+  const wonCount = scopedSalesLeads.filter((l) => {
+    const st = String(l.stage || '').toLowerCase().trim();
+    return st === 'won' || st === 'converted' || wonStages.has(st);
+  }).length;
+
+  // Ad budget runway
+  let thirdPulse = {
+    id: 'pipeline',
+    label: 'Active Sales Leads',
+    value: String(scopedSalesLeads.length),
+    sublabel: `${wonCount} won total`,
+    prompt: 'Give me a pipeline stage breakdown and conversion summary'
+  };
+
+  if (canViewAdBudget && adBudget) {
+    const balance = adBudget.prepaidBalance ?? adBudget.remainingSpendCap ?? null;
+    const todaySpend = Number(adBudget.todayInsights?.spend || 0);
+    const recentDaily = Array.isArray(adBudget.dailyInsights) ? adBudget.dailyInsights.slice(-7) : [];
+    const avgBurn =
+      recentDaily.length > 0
+        ? recentDaily.reduce((s, d) => s + (Number(d.spend) || 0), 0) / recentDaily.length
+        : todaySpend;
+    const runwayDays = avgBurn > 0 && balance !== null ? Math.floor(balance / avgBurn) : null;
+
+    thirdPulse = {
+      id: 'ad_budget',
+      label: 'Meta Ad Budget',
+      value: balance !== null ? formatCurrencyInr(balance) : formatCurrencyInr(adBudget.amountSpent || 0),
+      sublabel: runwayDays !== null ? `~${runwayDays}d runway` : `${formatCurrencyInr(todaySpend)} today`,
+      prompt: 'Analyze our Meta ad spend, daily burn rate, and cost per lead'
+    };
+  }
+
+  const pulseItems = [
+    {
+      id: 'untouched',
+      label: 'Untouched (>24h)',
+      value: String(untouchedOver24h.length),
+      sublabel: entryLeads.length > 0 ? `${entryLeads.length} total in entry` : 'All caught up',
+      prompt: 'Show untouched leads waiting over 24 hours and help me triage them'
+    },
+    {
+      id: 'followups',
+      label: 'Follow-ups Due',
+      value: String(dueOrOverdueFollowUps.length),
+      sublabel: overdueCount > 0 ? `${overdueCount} overdue now` : 'Due today & upcoming',
+      prompt: 'Show my overdue and today scheduled follow-ups'
+    },
+    thirdPulse
+  ];
+
+  // Context-aware chips
+  const ctxMap = {
+    Leads: {
+      label: 'Leads Board',
+      chips: [
+        'Show untouched leads waiting over 24 hours',
+        'Summarize stage breakdown across sales pipelines',
+        'Reassign untouched leads evenly among the team',
+        'Which rep worked on the most leads in the past 48 hours?'
+      ]
+    },
+    Analytics: {
+      label: 'Analytics',
+      chips: [
+        'Compare Meta lead forms and cost per lead',
+        'Analyze our Meta ad spend and daily burn rate',
+        'Show pipeline conversion and rep performance chart',
+        'How many sales leads arrived this week vs yesterday?'
+      ]
+    },
+    Prospecting: {
+      label: 'Discovery',
+      chips: [
+        `Summarize our ${coldLeads.length} Discovery prospects`,
+        'Create a new B2B discovery pipeline for interior designers in India',
+        'Show Discovery prospects not contacted yet',
+        'Compare our sales pipeline vs Discovery pipeline'
+      ]
+    },
+    Messages: {
+      label: 'WhatsApp Messages',
+      chips: [
+        'Draft a WhatsApp follow-up for the newest lead',
+        'Show untouched leads waiting over 24 hours',
+        'Draft an email check-in for leads in Follow Up',
+        'Show my overdue and today scheduled follow-ups'
+      ]
+    },
+    Todos: {
+      label: "To-Do's",
+      chips: [
+        'Show my overdue and today scheduled follow-ups',
+        'Create follow-up tasks for stale leads',
+        'Summarize my pipeline priorities for today',
+        'Remind me to review Meta leads tomorrow at 11 AM'
+      ]
+    },
+    Admin: {
+      label: adminSubTab ? `Admin · ${adminSubTab}` : 'Admin',
+      chips: [
+        'Show rep workload and stage distribution chart',
+        'Analyze our Meta ad spend, daily burn rate, and cost per lead',
+        'Reassign unassigned leads evenly across sales reps',
+        'Create a custom B2B discovery pipeline'
+      ]
+    }
+  };
+
+  const activeConfig = ctxMap[activeTab] || {
+    label: activeTab || 'Dashboard',
+    chips: [
+      'Show untouched leads waiting over 24 hours',
+      'Give me a pipeline stage breakdown and conversion summary',
+      canViewAdBudget && adBudget
+        ? 'Analyze our Meta ad spend, daily burn rate, and cost per lead'
+        : 'Show rep workload and past 48 hours activity',
+      'Show my overdue and today scheduled follow-ups'
+    ]
+  };
+
+  return {
+    pulseItems,
+    smartChips: activeConfig.chips,
+    contextLabel: activeConfig.label
+  };
+}
+
+/**
+ * Build rich, structured snapshot of live CRM data strictly scoped to currentUser & sales/discovery rules
+ */
+export function buildCrmContext({
+  leads = [],
+  deals = [],
+  pipelinesList = [],
+  usersList = [],
+  currentUser = {},
+  activities = [],
+  activeTab = '',
+  queryText = '',
+  adBudget = null
+}) {
+  const partitioned = partitionCrmData({ leads, pipelinesList, activeTab, queryText });
+  const scopedLeads = getScopedLeads(partitioned.activeLeads, currentUser);
+  const scopedSalesLeads = getScopedLeads(partitioned.salesLeads, currentUser);
+  const scopedDeals = getScopedDeals(deals, scopedSalesLeads, currentUser);
 
   const totalLeads = scopedLeads.length;
   const totalDeals = scopedDeals.length;
 
   const totalPipelineValue =
     scopedDeals.reduce((sum, d) => sum + (Number(d.value) || 0), 0) +
-    scopedLeads.reduce((sum, l) => sum + (Number(l.value) || 0), 0);
+    scopedLeads.reduce((sum, l) => sum + (Number(l.value || l.deal_value) || 0), 0);
 
-  // Group leads by stage (resolving internal stage IDs to human labels)
   const stageCounts = {};
   scopedLeads.forEach((l) => {
     const st = resolveStageName(l.stage, pipelinesList);
     stageCounts[st] = (stageCounts[st] || 0) + 1;
   });
 
-  // Group leads by pipeline
   const pipelineMap = new Map();
-  pipelinesList.forEach((p) => {
+  (pipelinesList || []).forEach((p) => {
     pipelineMap.set(p.id, p.name);
   });
+
   const pipelineCounts = {};
   scopedLeads.forEach((l) => {
     const pName = pipelineMap.get(l.pipeline_id) || 'Default Pipeline';
     pipelineCounts[pName] = (pipelineCounts[pName] || 0) + 1;
   });
 
-  // Stale leads: created > 5 days ago and still in new/contacted
   const now = Date.now();
-  const fiveDaysMs = 5 * 24 * 60 * 60 * 1000;
-  const twoDaysMs = 48 * 60 * 60 * 1000;
-  const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+  const oneDayMs = 24 * 60 * 60 * 1000;
+  const fiveDaysMs = 5 * oneDayMs;
+  const twoDaysMs = 2 * oneDayMs;
+  const sevenDaysMs = 7 * oneDayMs;
 
-  // Time boundaries for Today & Yesterday in local time
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const todayStartMs = todayStart.getTime();
-
-  const yesterdayStart = new Date(todayStartMs - 24 * 60 * 60 * 1000);
-  const yesterdayStartMs = yesterdayStart.getTime();
+  const yesterdayStartMs = todayStartMs - oneDayMs;
 
   const leadsToday = [];
   const todayStageCounts = {};
@@ -363,11 +808,14 @@ export function buildCrmContext({ leads = [], deals = [], pipelinesList = [], us
 
   const staleLeads = scopedLeads.filter((l) => {
     const age = now - (getLeadTimestamp(l) || now);
-    const st = String(l.stage || '').toLowerCase();
-    return age > fiveDaysMs && (st === 'new' || st === 'new leads' || st === 'contacted');
+    return age > fiveDaysMs && isEntryStage(l, pipelinesList);
   });
 
-  // Comprehensive Rep Breakdown (exact counts per stage & timeframe)
+  const untouchedLeads24h = scopedLeads.filter((l) => {
+    const age = now - (getLeadTimestamp(l) || now);
+    return age >= oneDayMs && isEntryStage(l, pipelinesList);
+  });
+
   const repBreakdown = {};
   scopedLeads.forEach((l) => {
     const rep = (l.assigned_to || l.assignedTo || 'Unassigned').trim();
@@ -408,39 +856,28 @@ export function buildCrmContext({ leads = [], deals = [], pipelinesList = [], us
     }
   });
 
-  // Rep workload simple map
   const repWorkload = {};
   Object.entries(repBreakdown).forEach(([rep, data]) => {
     repWorkload[rep] = data.total;
   });
 
-  // Top 5 highest value leads
   const topLeads = [...scopedLeads]
-    .filter((l) => Number(l.value) > 0)
-    .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0))
-    .slice(0, 5);
+    .filter((l) => Number(l.value || l.deal_value) > 0)
+    .sort((a, b) => (Number(b.value || b.deal_value) || 0) - (Number(a.value || a.deal_value) || 0))
+    .slice(0, 6);
 
   const isScopeAll = !currentUser || currentUser.role === 'admin' || getLeadScope(currentUser) === 'all';
 
-  // Analyze Activities in the past 2 days & 7 days
   const activitiesPast2Days = [];
-  const repActivities2Days = {};
   const repWorkedOnLeads2Days = {};
 
   activities.forEach((act) => {
     const actTime = new Date(act.created_at || 0).getTime();
     if (!actTime) return;
-
     const rep = (act.user_name || act.assigned_to || 'System').trim();
-    const age = now - actTime;
-
-    if (age <= twoDaysMs) {
+    if (now - actTime <= twoDaysMs) {
       activitiesPast2Days.push(act);
-      repActivities2Days[rep] = (repActivities2Days[rep] || 0) + 1;
-
-      if (!repWorkedOnLeads2Days[rep]) {
-        repWorkedOnLeads2Days[rep] = new Map();
-      }
+      if (!repWorkedOnLeads2Days[rep]) repWorkedOnLeads2Days[rep] = new Map();
       const leadKey = act.lead_id || act.lead_name || 'unknown';
       repWorkedOnLeads2Days[rep].set(leadKey, {
         leadName: act.lead_name || 'Lead',
@@ -453,26 +890,71 @@ export function buildCrmContext({ leads = [], deals = [], pipelinesList = [], us
     }
   });
 
-  // Human-readable summary of rep workload & stage distribution
-  const repBreakdownSummary = Object.entries(repBreakdown).map(([rep, d]) => {
-    const stageSummary = Object.entries(d.stages).map(([st, count]) => `${st}: ${count}`).join(', ');
-    const newArrivals = d.newPast2Days > 0 ? ` | ${d.newPast2Days} new leads arrived in last 48h (${d.newPast2DaysNames.join(', ')})` : '';
-    return `• **${rep}**: ${d.total} leads total (${stageSummary})${newArrivals}`;
-  }).join('\n');
+  const repBreakdownSummary = Object.entries(repBreakdown)
+    .map(([rep, d]) => {
+      const stageSummary = Object.entries(d.stages)
+        .map(([st, count]) => `${st}: ${count}`)
+        .join(', ');
+      return `• **${rep}**: ${d.total} leads (${stageSummary})`;
+    })
+    .join('\n');
 
-  // Human-readable summary of leads worked on in the past 2 days
-  const repWorkedOnSummary = Object.entries(repWorkedOnLeads2Days).map(([rep, leadMap]) => {
-    const items = Array.from(leadMap.values()).map((item) => {
-      if (item.type === 'stage_change' && item.fromStage && item.toStage) {
-        return `"${item.leadName}" (moved from ${item.fromStage} to ${item.toStage})`;
-      }
-      return `"${item.leadName}" (${item.type})`;
-    });
-    return `• **${rep}**: worked on ${leadMap.size} lead(s) in past 48h: ${items.join('; ')}`;
-  }).join('\n');
+  const repWorkedOnSummary = Object.entries(repWorkedOnLeads2Days)
+    .map(([rep, leadMap]) => {
+      const items = Array.from(leadMap.values()).map((item) => {
+        if (item.type === 'stage_change' && item.fromStage && item.toStage) {
+          return `"${item.leadName}" (${item.fromStage} → ${item.toStage})`;
+        }
+        return `"${item.leadName}" (${item.type})`;
+      });
+      return `• **${rep}**: ${leadMap.size} lead(s) in past 48h — ${items.join('; ')}`;
+    })
+    .join('\n');
+
+  // Meta Ad Budget & Form ROI metrics (strictly on sales leads, never cold prospects)
+  const metaSalesLeads = scopedSalesLeads.filter((l) => {
+    const src = String(l.source || l.form_name || '').toLowerCase();
+    return Boolean(l.form_id || l.leadgen_id || l.form_name || src.includes('meta') || src.includes('facebook'));
+  });
+  const formCounts = {};
+  metaSalesLeads.forEach((l) => {
+    const fName = l.form_name || 'Direct Meta Form';
+    formCounts[fName] = (formCounts[fName] || 0) + 1;
+  });
+
+  let adMetrics = null;
+  if (adBudget) {
+    const balance = adBudget.prepaidBalance ?? adBudget.remainingSpendCap ?? null;
+    const todaySpend = Number(adBudget.todayInsights?.spend || 0);
+    const lifetimeSpend = Number(adBudget.amountSpent || 0);
+    const daily30 = Array.isArray(adBudget.dailyInsights) ? adBudget.dailyInsights : [];
+    const spend30d = daily30.reduce((s, d) => s + (Number(d.spend) || 0), 0);
+    const activeDays = daily30.filter((d) => Number(d.spend) > 0);
+    const avgDailyBurn =
+      activeDays.length > 0
+        ? activeDays.slice(-7).reduce((s, d) => s + (Number(d.spend) || 0), 0) / Math.min(7, activeDays.length)
+        : todaySpend;
+    const runwayDays = avgDailyBurn > 0 && balance !== null ? Math.floor(balance / avgDailyBurn) : null;
+    const cpl30d = metaSalesLeads.length > 0 && spend30d > 0 ? spend30d / metaSalesLeads.length : null;
+    adMetrics = {
+      accountName: adBudget.name || adBudget.accountId,
+      balance,
+      todaySpend,
+      lifetimeSpend,
+      spend30d,
+      avgDailyBurn,
+      runwayDays,
+      metaLeadsCount: metaSalesLeads.length,
+      cpl30d,
+      formCounts
+    };
+  }
 
   return {
     isScopeAll,
+    wantsDiscovery: partitioned.wantsDiscovery,
+    salesLeadsCount: scopedSalesLeads.length,
+    coldLeadsExcludedCount: partitioned.coldLeads.length,
     totalLeads,
     totalDeals,
     totalPipelineValue,
@@ -488,7 +970,8 @@ export function buildCrmContext({ leads = [], deals = [], pipelinesList = [], us
     leadsPast7Days,
     leadsPast7DaysCount: leadsPast7Days.length,
     staleLeadsCount: staleLeads.length,
-    staleLeads: staleLeads.slice(0, 8),
+    staleLeads: staleLeads.slice(0, 12),
+    untouchedLeads24h,
     repWorkload,
     repBreakdown,
     repBreakdownSummary,
@@ -496,48 +979,456 @@ export function buildCrmContext({ leads = [], deals = [], pipelinesList = [], us
     activitiesPast2DaysCount: activitiesPast2Days.length,
     activitiesPast2Days: activitiesPast2Days.slice(0, 20),
     topLeads,
+    adMetrics,
     users: isScopeAll
       ? usersList.map((u) => ({ id: u.id, name: u.name, email: u.email, role: u.role }))
       : usersList.filter((u) => u.id === currentUser?.id).map((u) => ({ id: u.id, name: u.name, email: u.email, role: u.role })),
-    pipelines: pipelinesList.map((p) => ({
+    pipelines: (partitioned.activePipelines || []).map((p) => ({
       id: p.id,
       name: p.name,
+      pipeline_type: p.pipeline_type || 'sales',
       stages: (p.stages || []).map((s) => s.label || s.name || s.id)
     }))
   };
 }
 
 /**
- * Intelligent Fallback & Rule-based CRM Analytics Engine
- * Provides instant responses respecting user RBAC if OpenRouter is unreachable.
- * Includes conversational context memory to resolve pronouns (he/she/they/him/her).
+ * Resolve which single lead is targeted by a prompt (or by chatHistory / focusLead)
  */
-export function queryLocalCrmEngine(userQuery, { leads = [], deals = [], pipelinesList = [], usersList = [], currentUser = {}, activities = [], chatHistory = [] }) {
-  const q = userQuery.toLowerCase().trim();
-  const scopedLeads = getScopedLeads(leads, currentUser);
-  const context = buildCrmContext({ leads, deals, pipelinesList, usersList, currentUser, activities });
-  const scopeNotice = context.isScopeAll ? '' : ` *(Scoped to your assigned leads)*`;
+function resolveTargetLead(userMessage, scopedLeads = [], chatHistory = [], focusLead = null) {
+  if (focusLead) {
+    // Only override focusLead if user explicitly mentions a different lead in scopedLeads
+    const explicit = findRelevantLeads(userMessage, scopedLeads);
+    if (explicit.length === 1 && explicit[0].id !== focusLead.id) {
+      return explicit[0];
+    }
+    return focusLead;
+  }
 
-  // Check if query is targeting a specific representative (e.g. Dipak, Nikita, etc.)
+  const matched = findRelevantLeads(userMessage, scopedLeads);
+  if (matched.length === 1) return matched[0];
+  if (matched.length > 1) {
+    const qLower = userMessage.toLowerCase();
+    const exact = matched.find((l) => l.name && qLower.includes(l.name.toLowerCase().trim()));
+    if (exact) return exact;
+    return matched[0];
+  }
+
+  // Fallback to pronoun / recent lead in chatHistory
+  if (/\b(he|him|his|she|her|they|them|this lead|that lead)\b/i.test(userMessage) && Array.isArray(chatHistory)) {
+    for (let i = chatHistory.length - 1; i >= 0; i--) {
+      const m = chatHistory[i];
+      if (m?.leadId) {
+        const byId = scopedLeads.find((l) => l.id === m.leadId);
+        if (byId) return byId;
+      }
+      const prevMatches = findRelevantLeads(m?.text || '', scopedLeads);
+      if (prevMatches.length > 0) return prevMatches[0];
+    }
+  }
+  return null;
+}
+
+/**
+ * Deterministic Multi-Intent & Voice-to-CRM Parser
+ * Turns compound requests like:
+ *   "Just spoke to Prem, interested in 40 seats, move him to Call Booked, add note, and remind me Thursday at 3pm"
+ * into an interactive multi-step ActionPlan preview (never executes without user confirmation).
+ */
+export function parseMultiActionIntent(
+  userMessage,
+  { scopedLeads = [], pipelinesList = [], usersList = [], currentUser = {}, chatHistory = [], focusLead = null }
+) {
+  const raw = String(userMessage || '').trim();
+  const q = raw.toLowerCase();
+  if (!raw) return null;
+
+  const canEdit = hasPermission(currentUser, 'leads', 'edit');
+
+  // 1. Bulk Reassign Untouched/Unassigned Leads
+  const isBulkReassign =
+    /\b(reassign|distribute|balance|assign)\b/i.test(q) &&
+    /\b(untouched|unassigned|stale|new\s+leads|all\s+leads|between|among|evenly|equally)\b/i.test(q);
+
+  if (isBulkReassign) {
+    const activeReps = (usersList || []).filter((u) => u && u.name && u.is_active !== false);
+    // Check if user named specific reps
+    const namedReps = activeReps.filter((u) => {
+      const n = u.name.toLowerCase();
+      const first = n.split(/\s+/)[0];
+      return q.includes(n) || (first.length >= 3 && new RegExp(`\\b${first}\\b`, 'i').test(q));
+    });
+    const targetReps = namedReps.length > 0 ? namedReps : activeReps;
+
+    let pool = [];
+    if (/\bunassigned\b/i.test(q)) {
+      pool = scopedLeads.filter((l) => !l.assigned_to && !l.assignedTo);
+    } else if (/\buntouched|new\b/i.test(q)) {
+      pool = scopedLeads.filter((l) => isEntryStage(l, pipelinesList));
+    } else {
+      pool = scopedLeads.filter((l) => isEntryStage(l, pipelinesList));
+    }
+
+    if (targetReps.length === 0 || pool.length === 0) {
+      return {
+        text: pool.length === 0
+          ? 'No matching untouched or unassigned leads were found in your current scope.'
+          : 'No active team members were found to assign leads to.',
+        uiBlocks: [],
+        actionPlan: null,
+        draftCard: null,
+        model: 'local-crm-engine'
+      };
+    }
+
+    const slicePool = pool.slice(0, 15);
+    const assignments = slicePool.map((l, idx) => ({
+      leadId: l.id,
+      leadName: l.name || 'Unnamed Lead',
+      currentAssignee: l.assigned_to || 'Unassigned',
+      assignTo: targetReps[idx % targetReps.length].name
+    }));
+
+    return {
+      text: canEdit
+        ? `Prepared a balanced distribution plan for **${assignments.length} leads** across **${targetReps.map((r) => r.name).join(', ')}**. Review or adjust assignees below before applying.`
+        : 'You do not have permission to edit or reassign leads.',
+      uiBlocks: [],
+      actionPlan: canEdit
+        ? {
+            type: 'action_plan',
+            title: `Distribute ${assignments.length} Leads`,
+            steps: [
+              {
+                id: `step_bulk_${Date.now()}`,
+                enabled: true,
+                type: 'bulk_assign_leads',
+                label: 'Bulk Lead Assignment',
+                assignments,
+                repOptions: activeReps.map((u) => ({ value: u.name, label: u.name }))
+              }
+            ]
+          }
+        : null,
+      draftCard: null,
+      model: 'local-crm-engine'
+    };
+  }
+
+  // 2. Single-lead compound actions (Stage + Note + Follow-up + Assignee)
+  const targetLead = resolveTargetLead(raw, scopedLeads, chatHistory, focusLead);
+  const steps = [];
+
+  // 2a. Stage move detection
+  const stageRegex =
+    /(?:move|change|update|set|put|mark)(?:\s+\w+){0,3}?(?:\s+stage)?\s+(?:to|as|into)\s+["']?([a-zA-Z0-9\s._-]{2,32})["']?(?=,|\.|;|\band\b|\bthen\b|\badd\b|\bschedule\b|\bremind\b|\bnote\b|$)/i;
+  const stageMatch = raw.match(stageRegex);
+  if (stageMatch && targetLead) {
+    const stageCandidate = stageMatch[1].trim();
+    if (!/^(notes?|internal notes?|follow[- ]?ups?|me|crm)$/i.test(stageCandidate)) {
+      const resolved = resolveStageForLead(targetLead, stageCandidate, pipelinesList);
+      steps.push({
+        id: `step_stage_${Date.now()}`,
+        enabled: true,
+        type: 'update_lead_stage',
+        label: 'Pipeline Stage',
+        leadId: targetLead.id,
+        leadName: targetLead.name || 'Lead',
+        newStageId: resolved.stageId,
+        newStageLabel: resolved.stageLabel,
+        stageOptions: getPipelineStageOptions(targetLead, pipelinesList)
+      });
+    }
+  }
+
+  // 2b. Assign single lead detection
+  const assignMatch = raw.match(/\b(?:assign|reassign|give|hand\s*over)(?:\s+\w+){0,3}?\s+to\s+([a-zA-Z0-9\s._-]{2,30})(?=,|\.|;|\band\b|$)/i);
+  if (assignMatch && targetLead) {
+    const repQuery = assignMatch[1].trim().toLowerCase();
+    const matchedUser = (usersList || []).find(
+      (u) => u?.name && (u.name.toLowerCase() === repQuery || u.name.toLowerCase().includes(repQuery) || repQuery.includes(u.name.toLowerCase().split(' ')[0]))
+    );
+    if (matchedUser) {
+      steps.push({
+        id: `step_assign_${Date.now() + 1}`,
+        enabled: true,
+        type: 'assign_lead',
+        label: 'Assigned Rep',
+        leadId: targetLead.id,
+        leadName: targetLead.name || 'Lead',
+        assignTo: matchedUser.name,
+        repOptions: (usersList || []).filter((u) => u?.name).map((u) => ({ value: u.name, label: u.name }))
+      });
+    }
+  }
+
+  // 2c. Internal Note detection
+  const hasExplicitNote = /\b(add\s+(?:this\s+|that\s+)?(?:to\s+)?(?:the\s+)?notes?|log\s+(?:a\s+)?note|internal\s+note|note\s+that|spoke\s+(?:to|with)|called\s+\w+|he\s+wants|she\s+wants|interested\s+in|budget\s+is)\b/i.test(raw);
+  if (hasExplicitNote && targetLead) {
+    let noteText = '';
+    const quotedNote = raw.match(/(?:note|notes)\s*[:\-]\s*["']?([^"'\n]+)["']?/i);
+    if (quotedNote) {
+      noteText = quotedNote[1].trim();
+    } else {
+      // Extract clean call context by stripping command clauses
+      noteText = raw
+        .replace(stageRegex, '')
+        .replace(/\b(and\s+)?(remind me|schedule(?:\s+a)?\s+follow[- ]?up|follow[- ]?up).*$/i, '')
+        .replace(/\b(add\s+(?:this|that)\s+to\s+notes?|log\s+(?:a\s+)?note|add\s+note)\b/gi, '')
+        .replace(/^(just\s+spoke\s+(?:to|with)\s+[a-z\s]+?,?\s*)/i, '')
+        .replace(/^[\s,;.\-]+|[\s,;.\-]+$/g, '')
+        .trim();
+      if (!noteText || noteText.length < 4) {
+        noteText = raw.trim();
+      }
+    }
+    if (noteText) {
+      steps.push({
+        id: `step_note_${Date.now() + 2}`,
+        enabled: true,
+        type: 'append_lead_note',
+        label: 'Internal Note',
+        leadId: targetLead.id,
+        leadName: targetLead.name || 'Lead',
+        noteText: noteText.charAt(0).toUpperCase() + noteText.slice(1)
+      });
+    }
+  }
+
+  // 2d. Follow-up / Reminder detection
+  const hasFollowUpIntent = /\b(remind me|schedule(?:\s+a)?\s+follow[- ]?up|follow[- ]?up\s+(?:with|on|at|tomorrow|today|next|in)|call\s+back)\b/i.test(raw);
+  if (hasFollowUpIntent) {
+    const dueDate = parseNaturalDateTime(raw);
+    const titleTopic = raw
+      .replace(/^.*?\b(?:remind me to|schedule(?:\s+a)?\s+follow[- ]?up(?:\s+to|\s+for|\s+with)?|call back)\b/i, '')
+      .replace(/\b(?:tomorrow|today|tonight|next\s+week|in\s+\d+\s+days?|on\s+\w+day|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi, '')
+      .replace(/\b(?:at|@)?\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, '')
+      .replace(/^[\s,;.\-]+|[\s,;.\-]+$/g, '')
+      .trim();
+
+    if (targetLead) {
+      const cleanTitle = titleTopic && titleTopic.length > 3
+        ? titleTopic.charAt(0).toUpperCase() + titleTopic.slice(1)
+        : `Follow up with ${targetLead.name}`;
+      steps.push({
+        id: `step_fu_${Date.now() + 3}`,
+        enabled: true,
+        type: 'schedule_followup',
+        label: 'Schedule Follow-up',
+        leadId: targetLead.id,
+        leadName: targetLead.name || 'Lead',
+        leadPhone: targetLead.phone || '',
+        leadEmail: targetLead.email || '',
+        title: cleanTitle,
+        dueDate,
+        description: `Scheduled via AI Co-Pilot (${currentUser?.name || 'Rep'})`
+      });
+    } else if (/\btask|sticky|note\b/i.test(raw) || hasFollowUpIntent) {
+      const taskTitle = titleTopic && titleTopic.length > 3
+        ? titleTopic.charAt(0).toUpperCase() + titleTopic.slice(1)
+        : raw.replace(/create task|add task|remind me to/gi, '').trim() || 'Follow up with priority leads';
+      steps.push({
+        id: `step_task_${Date.now() + 3}`,
+        enabled: true,
+        type: 'create_task',
+        label: 'Sticky Note Task',
+        title: taskTitle,
+        description: `Scheduled for ${dueDate.replace('T', ' ')}`
+      });
+    }
+  }
+
+  if (steps.length > 0) {
+    const gatedSteps = steps.filter((s) => {
+      if (s.type === 'update_lead_stage' || s.type === 'append_lead_note' || s.type === 'assign_lead') {
+        return canEdit;
+      }
+      return true;
+    });
+
+    if (gatedSteps.length === 0) {
+      return {
+        text: 'Your account does not have permission to edit leads. Ask an admin to grant Leads Edit access.',
+        uiBlocks: [],
+        actionPlan: null,
+        draftCard: null,
+        model: 'local-crm-engine'
+      };
+    }
+
+    return {
+      text: targetLead
+        ? `Prepared **${gatedSteps.length} update${gatedSteps.length === 1 ? '' : 's'}** for **${targetLead.name}**. Review or edit fields below before applying.`
+        : `Prepared **${gatedSteps.length} action${gatedSteps.length === 1 ? '' : 's'}** below. Review and confirm when ready.`,
+      uiBlocks: [],
+      actionPlan: {
+        type: 'action_plan',
+        title: targetLead ? `Updates for ${targetLead.name}` : 'Proposed Action',
+        steps: gatedSteps
+      },
+      draftCard: null,
+      model: 'local-crm-engine'
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Rule-based Analytical Intelligence Engine with Structured UI Blocks
+ */
+export function queryLocalCrmEngine(
+  userQuery,
+  {
+    leads = [],
+    deals = [],
+    pipelinesList = [],
+    usersList = [],
+    currentUser = {},
+    activities = [],
+    chatHistory = [],
+    activeTab = '',
+    adBudget = null,
+    focusLead = null
+  }
+) {
+  const q = String(userQuery || '').toLowerCase().trim();
+  const context = buildCrmContext({
+    leads,
+    deals,
+    pipelinesList,
+    usersList,
+    currentUser,
+    activities,
+    activeTab,
+    queryText: userQuery,
+    adBudget
+  });
+
+  const partitioned = partitionCrmData({ leads, pipelinesList, activeTab, queryText: userQuery });
+  const scopedLeads = getScopedLeads(partitioned.activeLeads, currentUser);
+  const scopeNotice = context.isScopeAll ? '' : ' (Scoped to your assigned leads)';
+
+  // 0. Check multi-action / voice post-call commands first
+  const actionIntent = parseMultiActionIntent(userQuery, {
+    scopedLeads,
+    pipelinesList,
+    usersList,
+    currentUser,
+    chatHistory,
+    focusLead
+  });
+  if (actionIntent) {
+    return actionIntent;
+  }
+
+  // 0.5. Overdue & Today's Follow-ups
+  if (/\b(follow[- ]?ups?|overdue|due today|callbacks?)\b/i.test(q) && !/\b(draft|message|whatsapp|email)\b/i.test(q)) {
+    const followUps = getStoredFollowUps().filter((f) => f && f.status !== 'completed');
+    const now = Date.now();
+    const endOfToday = new Date();
+    endOfToday.setHours(23, 59, 59, 999);
+
+    const relevant = followUps
+      .filter((f) => {
+        const t = new Date(f.due_date).getTime();
+        return !isNaN(t) && t <= endOfToday.getTime();
+      })
+      .sort((a, b) => new Date(a.due_date).getTime() - new Date(b.due_date).getTime());
+
+    if (relevant.length === 0) {
+      return {
+        text: `No overdue or due-today follow-ups are pending. (${followUps.length} upcoming later.)`,
+        uiBlocks: [],
+        actionPlan: null,
+        draftCard: null,
+        model: 'local-crm-engine'
+      };
+    }
+
+    const matchedLeads = relevant
+      .map((f) => scopedLeads.find((l) => l.id === f.lead_id || (l.name && f.lead_name && l.name.toLowerCase() === f.lead_name.toLowerCase())))
+      .filter(Boolean);
+
+    const summaryLines = relevant
+      .slice(0, 6)
+      .map((f) => {
+        const isOver = new Date(f.due_date).getTime() < now;
+        const when = new Date(f.due_date).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' });
+        return `• **${f.lead_name}** — ${f.title} (${isOver ? 'Overdue: ' : 'Due: '}${when})`;
+      })
+      .join('\n');
+
+    return {
+      text: `Found **${relevant.length} follow-up${relevant.length === 1 ? '' : 's'}** overdue or due today:\n\n${summaryLines}`,
+      uiBlocks: matchedLeads.length > 0
+        ? [{ type: 'leads_table', title: 'Follow-Up Leads', subtitle: `${matchedLeads.length} matching records`, leads: serializeLeadsForTable(matchedLeads.slice(0, 8), pipelinesList) }]
+        : [],
+      actionPlan: null,
+      draftCard: null,
+      model: 'local-crm-engine'
+    };
+  }
+
+  // 0.7. Meta Ad Budget, Burn Rate & Form Cost-per-Lead Intelligence
+  if (/\b(ad\s*budget|ad\s*spend|burn\s*rate|runway|cpl|cost\s*per\s*lead|meta\s*spend|roas|ad\s*forms?|lead\s*forms?)\b/i.test(q)) {
+    if (!context.adMetrics) {
+      return {
+        text: 'Meta Ad Budget metrics are not loaded or your account does not have Ad Budget visibility enabled. Check **Admin → Integrations → Facebook Ads** to verify connection.',
+        uiBlocks: [],
+        actionPlan: null,
+        draftCard: null,
+        model: 'local-crm-engine'
+      };
+    }
+    const m = context.adMetrics;
+    const formEntries = Object.entries(m.formCounts).sort((a, b) => b[1] - a[1]);
+    const maxFormLeads = formEntries[0]?.[1] || 1;
+
+    const lines = [
+      `**Account**: ${m.accountName}`,
+      m.balance !== null ? `**Available Balance**: ${formatCurrencyInr(m.balance)}` : null,
+      `**Today's Spend**: ${formatCurrencyInr(m.todaySpend)} | **30-Day Spend**: ${formatCurrencyInr(m.spend30d)}`,
+      m.avgDailyBurn > 0 ? `**Avg. Daily Burn (7d)**: ${formatCurrencyInr(m.avgDailyBurn)}/day${m.runwayDays !== null ? ` (~${m.runwayDays} days runway)` : ''}` : null,
+      `**Meta Sales Leads**: ${m.metaLeadsCount}${m.cpl30d ? ` (Est. 30d CPL: ${formatCurrencyInr(m.cpl30d)}/lead)` : ''} — excludes Discovery/cold prospects.`
+    ].filter(Boolean);
+
+    const uiBlocks = formEntries.length > 0
+      ? [
+          {
+            type: 'metrics_chart',
+            title: 'Meta Lead Form Volume',
+            subtitle: `${m.metaLeadsCount} inbound Meta leads`,
+            items: formEntries.slice(0, 6).map(([name, count]) => ({
+              label: name,
+              value: count,
+              formattedValue: `${count} leads`,
+              pct: Math.round((count / maxFormLeads) * 100)
+            }))
+          }
+        ]
+      : [];
+
+    return {
+      text: `### Meta Ad Spend & Form Performance\n\n${lines.map((l) => `• ${l}`).join('\n')}`,
+      uiBlocks,
+      actionPlan: null,
+      draftCard: null,
+      model: 'local-crm-engine'
+    };
+  }
+
+  // 1. Rep-specific inquiries & multi-turn pronoun resolution
   const repNames = Object.keys(context.repBreakdown);
   let matchedRep = repNames.find((r) => {
     const rLower = r.toLowerCase();
     const firstWord = rLower.split(' ')[0];
-    return q.includes(rLower) || (firstWord.length > 2 && q.includes(firstWord));
+    return q.includes(rLower) || (firstWord.length > 2 && new RegExp(`\\b${firstWord}\\b`, 'i').test(q));
   });
 
-  // Multi-turn conversational context resolution: ONLY resolve pronouns like "he", "she", "him", "his", "her"
-  // and never match rep names from the assistant's own generic help/welcome message.
-  const hasRepPronoun = /\b(he|him|his|she|her|they|them|their)\b/i.test(q);
-  if (!matchedRep && hasRepPronoun && chatHistory && chatHistory.length > 0) {
+  if (!matchedRep && /\b(he|him|his|she|her|they|them|their)\b/i.test(q) && Array.isArray(chatHistory)) {
     for (let i = chatHistory.length - 1; i >= 0; i--) {
-      const prevText = (chatHistory[i].text || '').toLowerCase();
-      if (
-        prevText.includes('i am your crm ai assistant') ||
-        prevText.includes('here are things you can ask me')
-      ) {
-        continue;
-      }
+      const prevText = (chatHistory[i]?.text || '').toLowerCase();
       const prevRep = repNames.find((r) => {
         const rLower = r.toLowerCase();
         const firstWord = rLower.split(' ')[0];
@@ -550,1011 +1441,1169 @@ export function queryLocalCrmEngine(userQuery, { leads = [], deals = [], pipelin
     }
   }
 
-  if (matchedRep) {
+  if (matchedRep && !/\b(move|reassign|assign|draft|whatsapp|email)\b/i.test(q)) {
     const repData = context.repBreakdown[matchedRep];
-    const stagesText = Object.entries(repData.stages)
-      .map(([s, c]) => `• **${s.charAt(0).toUpperCase() + s.slice(1)}**: ${c}`)
-      .join('\n');
+    const stageEntries = Object.entries(repData.stages).sort((a, b) => b[1] - a[1]);
+    const maxCount = stageEntries[0]?.[1] || 1;
+    const repLeads = scopedLeads.filter((l) => (l.assigned_to || l.assignedTo || 'Unassigned').trim() === matchedRep);
 
-    const wantsActivity =
-      /\b(contacted|worked on|past 2 days|activity|worked|doing|performing|performance|status|progress|update|updates|summary|report|he|his|him|she|her|they|their)\b/i.test(q) ||
-      /\b(how is|how's|hows)\b/i.test(q);
+    const repSpecificWork = (context.repWorkedOnSummary || '')
+      .split('\n')
+      .find((line) => line.toLowerCase().includes(matchedRep.toLowerCase()));
 
-    const wantsLeadCounts = /\b(new|how many|leads|count|total)\b/i.test(q) && !wantsActivity;
-
-    // Inherit previous turn's intent when user sends a short follow-up like "and nainish?" or "what about sajid?"
-    let inheritedActivity = false;
-    let inheritedLeadCounts = false;
-    if (!wantsActivity && !wantsLeadCounts && Array.isArray(chatHistory) && chatHistory.length > 0) {
-      for (let i = chatHistory.length - 1; i >= 0; i--) {
-        const prev = (chatHistory[i]?.text || '').toLowerCase();
-        if (!prev) continue;
-        if (
-          prev.includes('rep activity:') ||
-          /\b(contacted|worked on|past 2 days|activity|doing|performing|performance)\b/i.test(prev)
-        ) {
-          inheritedActivity = true;
-          break;
-        }
-        if (prev.includes('leads for ') || /\b(how many|new leads)\b/i.test(prev)) {
-          inheritedLeadCounts = true;
-          break;
-        }
-      }
-    }
-
-    // Show Rep Activity if explicitly asked, inherited from previous turn, or as default when a rep is named
-    if (wantsActivity || inheritedActivity || (!wantsLeadCounts && !inheritedLeadCounts)) {
-      const workedSummary = context.repWorkedOnSummary || '';
-      const repSpecificWork = workedSummary
-        .split('\n')
-        .find((line) => line.toLowerCase().includes(matchedRep.toLowerCase()));
-
-      let responseText = `### 👤 Rep Activity: ${matchedRep}\n\n`;
-      if (repSpecificWork) {
-        responseText += `📊 **Past 48 Hours Activity:**\n${repSpecificWork.replace(/^• \*\*/, '**')}\n\n`;
-      } else {
-        responseText += `📊 In the past 2 days, no stage movements or direct call logs were recorded by ${matchedRep}.\n\n`;
-      }
-
-      if (repData.newPast2Days > 0) {
-        responseText += `📥 **New Leads Assigned (Past 48 Hours)**: ${repData.newPast2Days} (${repData.newPast2DaysNames.join(', ')})\n\n`;
-      }
-
-      responseText += `#### Current Pipeline for ${matchedRep} (${repData.total} Total Leads):\n${stagesText}`;
-
-      return {
-        text: responseText,
-        action: null
-      };
-    }
-
-    // Did user ask how many new leads or total leads this rep has?
-    if (wantsLeadCounts || inheritedLeadCounts) {
-      const newCount = repData.stages['new'] || repData.stages['new leads'] || 0;
-      return {
-        text: `### 👤 Leads for ${matchedRep}\n\n` +
-          `• **New Leads**: **${newCount}**\n` +
-          `• **Total Assigned Leads**: **${repData.total}**\n\n` +
-          `#### Complete Stage Breakdown:\n${stagesText}` +
-          (repData.newPast2Days > 0 ? `\n\n*Note: ${repData.newPast2Days} new leads were received in the past 48 hours.*` : ''),
-        action: null
-      };
-    }
+    return {
+      text: `### Rep Overview: ${matchedRep}\n\n` +
+        (repSpecificWork ? `${repSpecificWork.replace(/^• /, '')}\n\n` : 'No stage changes recorded in the past 48 hours.\n\n') +
+        `**Total Assigned Leads**: ${repData.total} | **New (48h)**: ${repData.newPast2Days}`,
+      uiBlocks: [
+        {
+          type: 'metrics_chart',
+          title: `${matchedRep} — Stage Breakdown`,
+          subtitle: `${repData.total} leads`,
+          items: stageEntries.map(([st, cnt]) => ({
+            label: st,
+            value: cnt,
+            formattedValue: `${cnt}`,
+            pct: Math.round((cnt / maxCount) * 100)
+          }))
+        },
+        ...(repLeads.length > 0
+          ? [{ type: 'leads_table', title: `Recent Leads for ${matchedRep}`, subtitle: `${Math.min(repLeads.length, 6)} of ${repLeads.length}`, leads: serializeLeadsForTable(repLeads.slice(0, 6), pipelinesList) }]
+          : [])
+      ],
+      actionPlan: null,
+      draftCard: null,
+      model: 'local-crm-engine'
+    };
   }
 
-  // 1. Time-Based Inflow & Distribution Engine (Today, Yesterday, This Week, General Distribution)
+  // 2. Draft WhatsApp / Email message
+  if (/\b(draft|write|compose)\b/i.test(q) || /\b(whatsapp|email)\b/i.test(q)) {
+    const foundLead = resolveTargetLead(userQuery, scopedLeads, chatHistory, focusLead) || scopedLeads[0];
+    const leadName = foundLead?.name || 'there';
+    const repName = currentUser?.name || 'SimpleCRM Team';
+    const isEmailPreferred = /\bemail|mail\b/i.test(q) && !/\bwhatsapp\b/i.test(q);
+    const interest = foundLead?.custom_fields?.interest || foundLead?.interest || foundLead?.form_name || 'your inquiry';
+    const cleanInterest = humanizeFieldVal(interest);
+
+    const body = `Hi ${leadName},\n\nFollowing up on ${cleanInterest}. Are you available for a quick 10-minute call today or tomorrow to discuss next steps?\n\nBest regards,\n${repName}`;
+
+    return {
+      text: `Prepared an editable ${isEmailPreferred ? 'Email' : 'WhatsApp'} draft for **${leadName}**. Edit below before sending.`,
+      uiBlocks: [],
+      actionPlan: null,
+      draftCard: {
+        channel: isEmailPreferred ? 'email' : 'whatsapp',
+        leadId: foundLead?.id || null,
+        leadName,
+        leadPhone: foundLead?.phone || '',
+        leadEmail: foundLead?.email || '',
+        pipelineId: foundLead?.pipeline_id || null,
+        stageId: foundLead?.stage || null,
+        subject: `Following up on ${cleanInterest}`,
+        body
+      },
+      model: 'local-crm-engine'
+    };
+  }
+
+  // 3. Untouched (>24h) or Stale (>5d) Leads
+  if (/\b(untouched|waiting over 24|24 hours|stale|inactive|attention|neglected|triage)\b/i.test(q)) {
+    const is24hQuery = /\b(untouched|24|triage)\b/i.test(q);
+    const targetPool = is24hQuery ? context.untouchedLeads24h : context.staleLeads;
+    const thresholdLabel = is24hQuery ? 'waiting over 24 hours in entry stage' : 'stalled > 5 days';
+
+    if (targetPool.length === 0) {
+      return {
+        text: `No sales leads are currently ${thresholdLabel}${scopeNotice}.`,
+        uiBlocks: [],
+        actionPlan: null,
+        draftCard: null,
+        model: 'local-crm-engine'
+      };
+    }
+
+    const previewLeads = targetPool.slice(0, 8);
+    return {
+      text: `Found **${targetPool.length} lead${targetPool.length === 1 ? '' : 's'}** ${thresholdLabel}${scopeNotice}. You can open, message, or propose stage/rep updates inline below.`,
+      uiBlocks: [
+        {
+          type: 'leads_table',
+          title: is24hQuery ? 'Untouched Leads (>24h)' : 'Stale Leads (>5d)',
+          subtitle: `Showing ${previewLeads.length} of ${targetPool.length}`,
+          leads: serializeLeadsForTable(previewLeads, pipelinesList)
+        }
+      ],
+      actionPlan: null,
+      draftCard: null,
+      model: 'local-crm-engine'
+    };
+  }
+
+  // 4. Time-Based Inflow & Stage Distribution
   const isAskingToday = /\b(today|today's)\b/i.test(q);
   const isAskingYesterday = /\b(yesterday|yesterday's)\b/i.test(q);
   const isAskingThisWeek = /\b(this week|past week|past 7 days|last 7 days|weekly)\b/i.test(q);
-  const isAskingDistribution = /\b(distribution|breakdown|split|ratio|by stage|spread|funnel)\b/i.test(q);
-  const isAskingInbound = /\b(inbound|sales)\b/i.test(q);
-  const isAskingInflowCount =
-    (/\b(how many|count|total|number of|inflow|came|arrived|received|incoming|new|all)\b/i.test(q) && /\b(lead|leads)\b/i.test(q)) ||
-    q === 'all';
+  const isAskingDistribution = /\b(distribution|breakdown|split|ratio|by stage|spread|funnel|conversion|pipeline summary|overview|status)\b/i.test(q);
+  const isAskingInflowCount = /\b(how many|count|total|number of|inflow|came|arrived|received|incoming)\b/i.test(q) && /\b(lead|leads|prospect|prospects)\b/i.test(q);
 
-  if (
-    isAskingInflowCount ||
-    ((isAskingToday || isAskingYesterday || isAskingThisWeek || isAskingDistribution) &&
-      (isAskingDistribution || /\b(lead|leads|came|new)\b/i.test(q)))
-  ) {
-    const coldPipelineIds = new Set(
-      (pipelinesList || [])
-        .filter((p) => p.pipeline_type === 'cold')
-        .map((p) => p.id)
-    );
-    const basePool = isAskingInbound
-      ? scopedLeads.filter((l) => !l.pipeline_id || !coldPipelineIds.has(l.pipeline_id))
-      : scopedLeads;
-
-    let targetLeads = [];
-    let periodTitle = '';
-    let periodSubtitle = '';
+  if (isAskingInflowCount || isAskingDistribution || ((isAskingToday || isAskingYesterday || isAskingThisWeek) && /\blead|leads|prospect/i.test(q))) {
+    let targetLeads = scopedLeads;
+    let title = context.wantsDiscovery ? 'CRM & Discovery Breakdown' : 'Sales Pipeline Distribution';
 
     if (isAskingToday) {
-      targetLeads = (context.leadsToday || []).filter((l) => !isAskingInbound || !l.pipeline_id || !coldPipelineIds.has(l.pipeline_id));
-      periodTitle = isAskingInbound ? "Today's Inbound Lead Inflow" : "Today's Lead Inflow & Distribution";
-      periodSubtitle = new Date().toLocaleDateString('en-IN', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+      targetLeads = context.leadsToday;
+      title = "Today's Lead Inflow";
     } else if (isAskingYesterday) {
-      targetLeads = (context.leadsYesterday || []).filter((l) => !isAskingInbound || !l.pipeline_id || !coldPipelineIds.has(l.pipeline_id));
-      periodTitle = isAskingInbound ? "Yesterday's Inbound Lead Inflow" : "Yesterday's Lead Inflow & Distribution";
-      const yDate = new Date(Date.now() - 24 * 60 * 60 * 1000);
-      periodSubtitle = yDate.toLocaleDateString('en-IN', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+      targetLeads = context.leadsYesterday;
+      title = "Yesterday's Lead Inflow";
     } else if (isAskingThisWeek) {
-      targetLeads = (context.leadsPast7Days || []).filter((l) => !isAskingInbound || !l.pipeline_id || !coldPipelineIds.has(l.pipeline_id));
-      periodTitle = isAskingInbound ? "Past 7 Days Inbound Lead Inflow" : "Past 7 Days Lead Inflow & Distribution";
-      periodSubtitle = "Rolling 7-day window";
-    } else {
-      // General all-time distribution / total count
-      targetLeads = basePool;
-      periodTitle = isAskingInbound ? "Total Inbound Leads" : "CRM Lead & Stage Distribution";
-      periodSubtitle = isAskingInbound
-        ? `${basePool.length} inbound leads (across ${scopedLeads.length} total CRM leads)`
-        : `All ${scopedLeads.length} accessible leads`;
+      targetLeads = context.leadsPast7Days;
+      title = 'Past 7 Days Lead Inflow';
     }
 
-    const totalInPeriod = targetLeads.length;
-
-    // Stage Distribution (resolving raw stage IDs e.g. "stage 1792581059922")
-    const periodStageMap = {};
+    const stageMap = {};
     targetLeads.forEach((l) => {
       const st = resolveStageName(l.stage, pipelinesList);
-      periodStageMap[st] = (periodStageMap[st] || 0) + 1;
+      stageMap[st] = (stageMap[st] || 0) + 1;
     });
 
-    const stageLines = Object.entries(periodStageMap)
-      .sort((a, b) => b[1] - a[1])
-      .map(([st, cnt]) => {
-        const pct = totalInPeriod > 0 ? Math.round((cnt / totalInPeriod) * 100) : 0;
-        return `• **${st}**: ${cnt} ${cnt === 1 ? 'lead' : 'leads'} (${pct}%)`;
-      })
-      .join('\n');
+    const stageEntries = Object.entries(stageMap).sort((a, b) => b[1] - a[1]);
+    const totalCount = targetLeads.length;
 
-    // Rep Distribution
-    const periodRepMap = {};
-    targetLeads.forEach((l) => {
-      const rep = (l.assigned_to || l.assignedTo || 'Unassigned').trim();
-      periodRepMap[rep] = (periodRepMap[rep] || 0) + 1;
-    });
+    const chartItems = stageEntries.map(([st, cnt]) => ({
+      label: st,
+      value: cnt,
+      formattedValue: `${cnt} (${totalCount > 0 ? Math.round((cnt / totalCount) * 100) : 0}%)`,
+      pct: totalCount > 0 ? Math.round((cnt / totalCount) * 100) : 0
+    }));
 
-    const repLines = Object.entries(periodRepMap)
-      .sort((a, b) => b[1] - a[1])
-      .map(([r, cnt]) => `• **${r}**: ${cnt} ${cnt === 1 ? 'lead' : 'leads'}`)
-      .join('\n');
-
-    // Pipeline Distribution (if multiple pipelines)
-    const periodPipeMap = {};
-    targetLeads.forEach((l) => {
-      const pName = context.pipelineMap?.get(l.pipeline_id) || 'Default Pipeline';
-      periodPipeMap[pName] = (periodPipeMap[pName] || 0) + 1;
-    });
-    const pipeLines = Object.entries(periodPipeMap)
-      .sort((a, b) => b[1] - a[1])
-      .map(([p, cnt]) => `• **${p}**: ${cnt} ${cnt === 1 ? 'lead' : 'leads'}`)
-      .join('\n');
-
-    if (totalInPeriod === 0) {
-      const overallStageLines = Object.entries(context.stageCounts)
-        .sort((a, b) => b[1] - a[1])
-        .map(([st, cnt]) => `• **${st}**: ${cnt} leads`)
-        .join('\n');
-
-      return {
-        text: `### 📥 ${periodTitle} *(${periodSubtitle})*${scopeNotice}\n\n` +
-          `• **Leads Received**: **0 leads**\n` +
-          (isAskingToday ? `• **Yesterday's Inflow**: **${context.leadsYesterdayCount} leads**\n• **Past 7 Days**: **${context.leadsPast7DaysCount} leads**\n\n` : '\n') +
-          `#### 📊 Current Overall Pipeline Stages (${context.totalLeads} Total Leads):\n${overallStageLines || 'No leads in pipeline.'}\n\n` +
-          `💡 *Tip: New incoming leads via Meta Lead Forms or Webhooks will appear here in real time.*`,
-        action: null
-      };
+    const uiBlocks = [];
+    if (chartItems.length > 0) {
+      uiBlocks.push({
+        type: 'metrics_chart',
+        title: `${title} — By Stage`,
+        subtitle: `${totalCount} leads`,
+        items: chartItems
+      });
+    }
+    if (targetLeads.length > 0) {
+      uiBlocks.push({
+        type: 'leads_table',
+        title: 'Matching Leads',
+        subtitle: `Showing ${Math.min(targetLeads.length, 6)} of ${targetLeads.length}`,
+        leads: serializeLeadsForTable(targetLeads.slice(0, 6), pipelinesList)
+      });
     }
 
-    // Recent 5 leads table
-    const sampleRows = targetLeads.slice(0, 5).map((l) => {
-      const st = resolveStageName(l.stage, pipelinesList);
-      const rep = l.assigned_to || 'Unassigned';
-      const city = l.city || 'N/A';
-      const phone = l.phone || 'N/A';
-      return `| **${l.name || 'Unnamed'}** | ${st} | ${rep} | ${city} | ${phone} |`;
-    }).join('\n');
-
-    let responseText = `### 📥 ${periodTitle} *(${periodSubtitle})*${scopeNotice}\n\n` +
-      `• **Total Leads Received**: **${totalInPeriod} leads**\n` +
-      `• **Total CRM Leads**: ${context.totalLeads}\n\n` +
-      `#### 📊 Stage Distribution\n${stageLines || 'No stages recorded'}\n\n` +
-      `#### 👤 Sales Rep Allocation\n${repLines || 'No assignments'}\n\n`;
-
-    if (Object.keys(periodPipeMap).length > 1) {
-      responseText += `#### 📁 Pipeline Breakdown\n${pipeLines}\n\n`;
-    }
-
-    responseText += `#### 🕒 Recent Inflow Sample (${Math.min(totalInPeriod, 5)} of ${totalInPeriod}):\n` +
-      `| Lead Name | Stage | Rep | City | Phone |\n|---|---|---|---|---|\n${sampleRows}\n\n` +
-      `💡 *Tip: You can ask for full details on any lead or ask me to draft a follow-up anytime.*`;
-
     return {
-      text: responseText,
-      action: null
+      text: `### ${title}${scopeNotice}\n\n` +
+        `• **Total Leads**: ${totalCount} | **Pipeline Value**: ${formatCurrencyInr(context.totalPipelineValue)}\n` +
+        (!context.wantsDiscovery && context.coldLeadsExcludedCount > 0
+          ? `• *Excluded ${context.coldLeadsExcludedCount} Discovery/cold prospects from sales metrics.*\n`
+          : ''),
+      uiBlocks,
+      actionPlan: null,
+      draftCard: null,
+      model: 'local-crm-engine'
     };
   }
 
-  // 2. Pipeline Summary / Status
-  if (q.includes('pipeline') || q.includes('summary') || q.includes('overview') || q.includes('status')) {
-    const pipeList = Object.entries(context.pipelineCounts)
-      .map(([name, count]) => `• **${name}**: ${count} leads`)
-      .join('\n');
-
-    const stageList = Object.entries(context.stageCounts)
-      .sort((a, b) => b[1] - a[1])
-      .map(([stage, count]) => `• **${stage.charAt(0).toUpperCase() + stage.slice(1)}**: ${count} leads`)
-      .join('\n');
-
-    return {
-      text: `### 📊 Live CRM Pipeline Overview${scopeNotice}\n\n` +
-        `• **Total Leads**: ${context.totalLeads}\n` +
-        `• **Pipeline Value**: ₹${Number(context.totalPipelineValue).toLocaleString('en-IN')}\n` +
-        `• **Stale Leads (> 5 days)**: ${context.staleLeadsCount}\n\n` +
-        `#### Pipeline Breakdown\n${pipeList || 'No pipelines defined'}\n\n` +
-        `#### Stages Distribution\n${stageList || 'No stages'}\n\n` +
-        `💡 *Tip: Ask me to "draft follow-up for stale leads" or "create a task" anytime.*`,
-      action: null
-    };
-  }
-
-  // 3. Stale Leads / Attention Needed
-  if (q.includes('stale') || q.includes('inactive') || q.includes('attention') || q.includes('neglected')) {
-    if (context.staleLeads.length === 0) {
-      return {
-        text: `✅ **Great news!** No leads in your scope are currently stalled beyond 5 days in early stages. All leads are active and moving forward.`,
-        action: null
-      };
-    }
-
-    const now = Date.now();
-    const leadItems = context.staleLeads.map((l) => {
-      const days = Math.floor((now - (getLeadTimestamp(l) || now)) / (24 * 60 * 60 * 1000));
-      return `• **${l.name || 'Unnamed'}** (${l.phone || 'No phone'}) - ${days} days old in *${resolveStageName(l.stage, pipelinesList)}* [Rep: ${l.assigned_to || 'Unassigned'}]`;
-    }).join('\n');
-
-    return {
-      text: `⚠️ Found **${context.staleLeadsCount} leads** requiring attention (uncontacted > 5 days)${scopeNotice}:\n\n${leadItems}\n\nWould you like me to create follow-up tasks for these leads?`,
-      action: {
-        type: 'batch_task',
-        title: 'Create Follow-up Tasks for Stale Leads',
-        description: `Create reminder sticky notes for ${Math.min(context.staleLeads.length, 5)} stalled leads.`,
-        payload: context.staleLeads.slice(0, 5).map((l) => ({
-          title: `Follow up with ${l.name || 'Lead'}`,
-          description: `Lead stalled for >5 days in ${resolveStageName(l.stage, pipelinesList)}. Phone: ${l.phone || 'N/A'}`
-        }))
-      }
-    };
-  }
-
-  // 4. Top Deals / Revenue
-  if (q.includes('deal') || q.includes('revenue') || q.includes('value') || q.includes('top leads')) {
-    const list = context.topLeads.map((l) =>
-      `• **${l.name || 'Lead'}**: ₹${Number(l.value || 0).toLocaleString('en-IN')} (Stage: *${resolveStageName(l.stage, pipelinesList)}*, Rep: *${l.assigned_to || 'Unassigned'}*)`
-    ).join('\n');
-
-    return {
-      text: `### 💰 Revenue & Top Valued Leads${scopeNotice}\n\n` +
-        `• **Estimated Pipeline Value**: ₹${Number(context.totalPipelineValue).toLocaleString('en-IN')}\n` +
-        `• **Total Recorded Deals**: ${context.totalDeals}\n\n` +
-        `#### Top Leads by Value\n${list || 'No lead values recorded yet.'}`,
-      action: null
-    };
-  }
-
-  // 5. Team Workload / Reps
-  if (q.includes('team') || q.includes('rep') || q.includes('workload') || q.includes('assign')) {
+  // 5. Team Workload Chart
+  if (/\b(team|rep|workload|rep performance)\b/i.test(q)) {
     if (!context.isScopeAll) {
       return {
-        text: `🔒 **Permission Notice**: Detailed team-wide rep workload is only accessible to Administrators. Your account currently has access to your own **${context.totalLeads} assigned leads**.`,
-        action: null
+        text: `Detailed team workload is only visible to Administrators. You currently have **${context.totalLeads} assigned leads**.`,
+        uiBlocks: [],
+        actionPlan: null,
+        draftCard: null,
+        model: 'local-crm-engine'
       };
     }
 
+    const repEntries = Object.entries(context.repWorkload).sort((a, b) => b[1] - a[1]);
+    const maxRep = repEntries[0]?.[1] || 1;
     return {
-      text: `### 👥 Sales Team Workload & Pipeline Breakdown\n\n${context.repBreakdownSummary || 'No assignments found.'}\n\n` +
-        (context.repWorkedOnSummary ? `#### 🕒 Actions in the Past 48 Hours:\n${context.repWorkedOnSummary}\n\n` : '') +
-        `Total active team members: ${context.users.length}`,
-      action: null
+      text: `### Sales Team Workload${scopeNotice}\n\n` +
+        (context.repWorkedOnSummary ? `**Past 48 Hours Activity:**\n${context.repWorkedOnSummary}` : 'No stage changes recorded in the past 48 hours.'),
+      uiBlocks: [
+        {
+          type: 'metrics_chart',
+          title: 'Leads per Representative',
+          subtitle: `${context.totalLeads} total leads`,
+          items: repEntries.map(([rep, cnt]) => ({
+            label: rep,
+            value: cnt,
+            formattedValue: `${cnt} leads`,
+            pct: Math.round((cnt / maxRep) * 100)
+          }))
+        }
+      ],
+      actionPlan: null,
+      draftCard: null,
+      model: 'local-crm-engine'
     };
   }
 
-  // 6. Draft Follow-up Message
-  if (q.includes('draft') || q.includes('message') || q.includes('whatsapp') || q.includes('sms') || q.includes('email')) {
-    const foundLead = scopedLeads.find((l) => l.name && q.includes(l.name.toLowerCase())) || scopedLeads[0];
-    const leadName = foundLead?.name || 'Valued Client';
-    const repName = currentUser?.name || 'Sales Team';
-
-    const draftText = `Hi ${leadName},\n\nI hope you're having a productive week! I'm following up on our recent discussion regarding your inquiry.\n\nWe have prepared the detailed overview for you. Would you be available for a brief 10-minute catchup tomorrow to walk through any questions?\n\nBest regards,\n${repName}`;
-
-    return {
-      text: `### 📝 Personalized Follow-up Draft\n\nHere is a tailored follow-up message for **${leadName}**:\n\n\`\`\`\n${draftText}\n\`\`\``,
-      draftContent: draftText,
-      action: {
-        type: 'copy_draft',
-        title: `Copy Message for ${leadName}`,
-        draftText,
-        leadPhone: foundLead?.phone
-      }
-    };
-  }
-
-  // 6.5 Pipeline & Targeting Generation Intent (e.g. "I want to target customers in India who want HRMS software")
+  // 6. Discovery Pipeline Creation
   const isPipelineCreationIntent =
-    (q.includes('target') && (q.includes('customer') || q.includes('who') || q.includes('want') || q.includes('in') || q.includes('software') || q.includes('leads') || q.includes('buyers'))) ||
-    q.includes('create a pipeline') ||
-    q.includes('create pipeline') ||
-    q.includes('setup pipeline') ||
-    q.includes('set up pipeline') ||
-    q.includes('build pipeline') ||
-    q.includes('discovery pipeline') ||
-    (q.includes('pipeline') && q.includes('for '));
+    (q.includes('target') && (q.includes('customer') || q.includes('who') || q.includes('want') || q.includes('software') || q.includes('leads') || q.includes('buyers'))) ||
+    /\b(create|setup|set up|build)\s+(a\s+)?(custom\s+|b2b\s+|b2c\s+|discovery\s+)?pipeline\b/i.test(q);
 
   if (isPipelineCreationIntent) {
     const generated = generateHeuristicPipelineConfig(userQuery);
-    const modeBadge = generated.target_mode === 'b2c' ? '👤 B2C Consumer' : '🏢 B2B Enterprise';
-
-    let targetingDetails = `• **Geography**: ${generated.target_countries.join(', ')} (${generated.target_regions.join(', ')})\n`;
-    if (generated.target_mode === 'b2c') {
-      targetingDetails += `• **Customer Personas**: ${generated.target_personas.join(', ')}\n`;
-      targetingDetails += `• **Interests & Needs**: ${generated.target_interests.join(', ')}\n`;
-    } else {
-      targetingDetails += `• **Target Roles**: ${generated.target_roles.join(', ')}\n`;
-      targetingDetails += `• **Industries**: ${generated.target_industries.join(', ')}\n`;
-      targetingDetails += `• **Company Headcount**: ${generated.target_company_sizes.join(', ')} employees\n`;
-    }
-    targetingDetails += `• **Search Queries**: *${generated.search_queries.join(', ')}*`;
-
-    const stagesList = generated.stages
-      .map((s, idx) => `${idx + 1}. **${s.name}** ${s.is_won ? '🏆 *(Won)*' : s.is_lost ? '❌ *(Lost)*' : ''}`)
-      .join('\n');
-
     return {
-      text: `### ✨ AI Pipeline Blueprint: **${generated.name}**\n\n` +
-        `**Mode**: \`${modeBadge}\`\n\n` +
-        `*${generated.explanation}*\n\n` +
-        `#### 🎯 Target Audience Scopes:\n${targetingDetails}\n\n` +
-        `#### 📊 Custom Stages (${generated.stages.length}):\n${stagesList}\n\n` +
-        `Click **Confirm & Create Pipeline** below to automatically generate this pipeline in your CRM!`,
-      action: {
-        type: 'create_pipeline',
+      text: `Prepared a **${generated.target_mode === 'b2c' ? 'B2C' : 'B2B'} Discovery Pipeline** blueprint: **${generated.name}** (${generated.stages.length} stages). Review and confirm below to create it.`,
+      uiBlocks: [],
+      actionPlan: {
+        type: 'action_plan',
         title: `Create Pipeline: "${generated.name}"`,
-        payload: generated
-      }
+        steps: [
+          {
+            id: `step_pipe_${Date.now()}`,
+            enabled: true,
+            type: 'create_pipeline',
+            label: 'New Discovery Pipeline',
+            pipelineName: generated.name,
+            stageSummary: (generated.stages || []).map((s) => s.name).join(' → '),
+            payload: generated
+          }
+        ]
+      },
+      draftCard: null,
+      model: 'local-crm-engine'
     };
   }
 
-  // 7. Create Task / Follow-up Request
-  if (q.includes('task') || q.includes('remind') || q.includes('todo')) {
-    const titleMatch = userQuery.replace(/create task|add task|remind me to|create a task/gi, '').trim();
+  // 7. Create Sticky Task
+  if (/\b(create task|add task|sticky note|to-?do)\b/i.test(q)) {
+    const titleMatch = userQuery.replace(/create task|add task|create a task|add sticky note/gi, '').trim();
     const taskTitle = titleMatch ? titleMatch.charAt(0).toUpperCase() + titleMatch.slice(1) : 'Follow up with priority leads';
-
     return {
-      text: `I've prepared a follow-up task:\n\n📌 **Task**: ${taskTitle}\n👤 **Assigned To**: ${currentUser?.name || 'Me'}\n📅 **Scheduled**: Today\n\nClick **Confirm Action** below to save this directly to your CRM Sticky Notes board.`,
-      action: {
-        type: 'create_task',
-        title: taskTitle,
-        description: `Created via AI Assistant for ${currentUser?.name || 'CRM User'}.`,
-        assignedTo: currentUser?.name || 'Me'
-      }
+      text: `Prepared sticky note task **${taskTitle}**. Confirm below to add it to your To-Do's board.`,
+      uiBlocks: [],
+      actionPlan: {
+        type: 'action_plan',
+        title: 'Create Sticky Note Task',
+        steps: [
+          {
+            id: `step_task_${Date.now()}`,
+            enabled: true,
+            type: 'create_task',
+            label: 'Sticky Note Task',
+            title: taskTitle,
+            description: `Created via AI Co-Pilot (${currentUser?.name || 'CRM User'})`
+          }
+        ]
+      },
+      draftCard: null,
+      model: 'local-crm-engine'
     };
   }
 
-  // 8. Search for a specific lead in user's permitted scope
+  // 8. Individual Lead Search
   const searchMatchedLeads = findRelevantLeads(userQuery, scopedLeads);
   if (searchMatchedLeads.length > 0) {
-    // Check if one of them is an exact full name match
-    const exactMatch = searchMatchedLeads.find((l) => {
-      const name = (l.name || '').toLowerCase().trim();
-      return q === name || q.includes(name);
-    });
-
-    // If multiple leads match and user didn't specify a full name, ask to disambiguate
-    if (searchMatchedLeads.length > 1 && !exactMatch) {
-      const listRows = searchMatchedLeads.slice(0, 5).map((l) => {
-        return `| **${l.name}** | ${resolveStageName(l.stage, pipelinesList)} | ${l.assigned_to || 'Unassigned'} | ${l.city || 'N/A'} | ${l.phone || 'N/A'} |`;
-      }).join('\n');
-
-      const options = searchMatchedLeads.slice(0, 3).map((l) => `**${l.name}**`).join(' or ');
-
-      return {
-        text: `🔍 I found **${searchMatchedLeads.length} leads** matching "**${userQuery.trim()}**":\n\n` +
-          `| Lead Name | Stage | Rep | City | Phone |\n|---|---|---|---|---|\n${listRows}\n\n` +
-          `Which one would you like details for: ${options}?`,
-        action: null
-      };
+    if (searchMatchedLeads.length > 1) {
+      const exactMatch = searchMatchedLeads.find((l) => l.name && q.includes(l.name.toLowerCase().trim()));
+      if (!exactMatch) {
+        return {
+          text: `Found **${searchMatchedLeads.length} leads** matching "${userQuery.trim()}". Select or update any row below.`,
+          uiBlocks: [
+            {
+              type: 'leads_table',
+              title: 'Matching Leads',
+              subtitle: `${searchMatchedLeads.length} candidates`,
+              leads: serializeLeadsForTable(searchMatchedLeads.slice(0, 8), pipelinesList)
+            }
+          ],
+          actionPlan: null,
+          draftCard: null,
+          model: 'local-crm-engine'
+        };
+      }
     }
 
-    const lead = exactMatch || searchMatchedLeads[0];
-    const customFieldsText = lead.custom_fields && typeof lead.custom_fields === 'object'
+    const lead = searchMatchedLeads[0];
+    const customEntries = lead.custom_fields && typeof lead.custom_fields === 'object'
       ? Object.entries(lead.custom_fields)
-          .map(([k, v]) => `• **${k}**: ${String(v).replace(/_/g, ' ')}`)
+          .filter(([k, v]) => v && !/^(leadgen_id|form_id|scraped_at|is_live|submissions_history)/i.test(k))
+          .slice(0, 6)
+          .map(([k, v]) => `• **${k.replace(/_/g, ' ')}**: ${humanizeFieldVal(v)}`)
           .join('\n')
       : '';
 
     return {
-      text: `### 👤 Lead Information: ${lead.name}\n\n` +
-        `• **Phone**: ${lead.phone || 'N/A'}\n` +
-        `• **Email**: ${lead.email || 'N/A'}\n` +
-        `• **City**: ${lead.city || 'N/A'}\n` +
-        `• **Stage**: **${resolveStageName(lead.stage, pipelinesList).toUpperCase()}**\n` +
-        `• **Assigned Representative**: **${lead.assigned_to || 'Unassigned'}**\n` +
-        `• **Date Created**: ${new Date(lead.created_at || lead.date).toLocaleDateString()}\n\n` +
-        (customFieldsText ? `#### 📋 Franchise Inquiry Details:\n${customFieldsText}\n\n` : '') +
-        (lead.notes ? `📝 **Notes**: ${lead.notes}\n\n` : '') +
-        `Would you like me to draft a follow-up WhatsApp message or update their stage?`,
-      action: {
-        type: 'lead_actions',
-        lead
-      }
+      text: `### ${lead.name}\n\n` +
+        `• **Stage**: ${resolveStageName(lead.stage, pipelinesList)} | **Assigned**: ${lead.assigned_to || 'Unassigned'}\n` +
+        `• **Phone**: ${lead.phone || '—'} | **Email**: ${lead.email || '—'}\n` +
+        (lead.city ? `• **City**: ${lead.city}\n` : '') +
+        (customEntries ? `\n${customEntries}\n` : '') +
+        (lead.notes ? `\n**Notes**: ${lead.notes}` : ''),
+      uiBlocks: [
+        {
+          type: 'leads_table',
+          title: 'Lead Quick Controls',
+          subtitle: lead.form_name || 'CRM Lead',
+          leads: serializeLeadsForTable([lead], pipelinesList)
+        }
+      ],
+      actionPlan: null,
+      draftCard: null,
+      model: 'local-crm-engine'
     };
   }
 
-  // Default helpful overview
+  // Default overview
   return {
-    text: `I am your **CRM AI Assistant**. I have live access to your **${context.totalLeads} leads**, **${context.totalDeals} deals**, and sales pipeline metrics${scopeNotice}.\n\n` +
-      `Here are things you can ask me:\n` +
-      `• *"How many new leads does Dipak have?"*\n` +
-      `• *"What has Dipak worked on in the past 2 days?"*\n` +
-      `• *"Summarize pipeline performance"*\n` +
-      `• *"Show stale leads needing attention"*\n` +
-      (context.isScopeAll ? `• *"Who has the highest workload?"*\n` : '') +
-      `• *"Draft a follow-up WhatsApp message for [Lead Name]"*\n` +
-      `• *"Create a task to call franchise leads tomorrow"*`,
-    action: null
+    text: `I have live access to **${context.salesLeadsCount} sales leads** and **${context.totalDeals} deals**${scopeNotice}.\n\n` +
+      `Try asking me:\n` +
+      `• *"Show untouched leads waiting over 24 hours"*\n` +
+      `• *"Compare Meta lead forms and cost per lead"*\n` +
+      `• *"Just spoke to Prem, move him to Call Booked, add note, and remind me tomorrow 4pm"*\n` +
+      `• *"Reassign untouched leads evenly among the team"*`,
+    uiBlocks: [],
+    actionPlan: null,
+    draftCard: null,
+    model: 'local-crm-engine'
   };
 }
 
 /**
- * Execute Authorized CRM Action directly into Supabase and local cache
- * Enforces strict user permissions before executing changes
+ * Call Supabase Edge Function `ai-assistant`
  */
-export async function executeCrmAction(action, { currentUser = {} }) {
-  if (!action) return { success: false, message: 'No action provided' };
-
+async function invokeAiEdgeFunction({ systemPrompt, messages }) {
   try {
-    // 1. Create Sticky Note Task
-    if (action.type === 'create_task') {
-      createStickyNote({
-        title: action.title,
-        description: action.description || '',
-        color: 'yellow',
-        isPinned: false,
-        createdBy: currentUser?.name || 'AI Assistant'
-      });
-      return {
-        success: true,
-        message: `Task "${action.title}" created successfully on your Sticky Notes board!`
-      };
+    const { data, error } = await supabase.functions.invoke('ai-assistant', {
+      body: {
+        systemPrompt,
+        messages,
+        temperature: 0.25
+      }
+    });
+    if (error || !data || data.fallback || !data.text) {
+      return null;
     }
-
-    // 2. Batch Follow-up Tasks
-    if (action.type === 'batch_task' && Array.isArray(action.payload)) {
-      for (const item of action.payload) {
-        createStickyNote({
-          title: item.title,
-          description: item.description || '',
-          color: 'blue',
-          createdBy: currentUser?.name || 'AI Assistant'
-        });
-      }
-      return {
-        success: true,
-        message: `Created ${action.payload.length} follow-up tasks on your Sticky Notes board!`
-      };
-    }
-
-    // 3. Update Lead Stage (Strict Permission Check)
-    if (action.type === 'update_lead_stage' && action.leadId && action.newStage) {
-      if (!hasPermission(currentUser, 'leads', 'edit')) {
-        return {
-          success: false,
-          message: 'Permission denied: Your account does not have permission to edit leads.'
-        };
-      }
-
-      const activeCompanyId = getActiveCompanyId();
-      if (!activeCompanyId) {
-        return {
-          success: false,
-          message: 'Workspace error: No active company selected.'
-        };
-      }
-
-      // If scope is assigned, verify the lead is assigned to this user
-      const leadScope = getLeadScope(currentUser);
-      if (leadScope === 'assigned' && currentUser.role !== 'admin') {
-        const { data: leadRecord } = await supabase
-          .from('leads')
-          .select('assigned_to')
-          .eq('id', action.leadId)
-          .eq('company_id', activeCompanyId)
-          .single();
-
-        if (leadRecord && !isLeadAssignedToUser(leadRecord, currentUser)) {
-          return {
-            success: false,
-            message: 'Permission denied: You can only edit leads assigned to you.'
-          };
-        }
-      }
-
-      const { error } = await supabase
-        .from('leads')
-        .update({ stage: action.newStage })
-        .eq('id', action.leadId)
-        .eq('company_id', activeCompanyId);
-
-      if (error) throw error;
-
-      await recordActivity({
-        type: 'stage_change',
-        leadId: action.leadId,
-        leadName: action.leadName,
-        toStage: action.newStage,
-        userName: currentUser?.name || 'AI Assistant',
-        details: `Stage updated to ${action.newStage} by AI Assistant`
-      });
-
-      return {
-        success: true,
-        message: `Updated ${action.leadName || 'Lead'} to stage "${action.newStage}"!`
-      };
-    }
-
-    // 4. Create Discovery Pipeline from AI Blueprint
-    if (action.type === 'create_pipeline' && action.payload) {
-      const p = action.payload;
-      const formattedStages = (p.stages || []).map((st, idx) => ({
-        id: `stage_${Date.now()}_${idx}`,
-        name: st.name,
-        is_entry: idx === 0,
-        is_won: Boolean(st.is_won),
-        is_lost: Boolean(st.is_lost)
-      }));
-
-      const starterFields = p.target_mode === 'b2c'
-        ? [
-            { key: 'name', label: 'Full Name', show_on_card: false, is_core: true },
-            { key: 'phone', label: 'Phone Number', show_on_card: true, is_core: true },
-            { key: 'email', label: 'Email Address', show_on_card: false, is_core: true },
-            { key: 'city', label: 'City / Area', show_on_card: true, is_core: false }
-          ]
-        : [
-            { key: 'name', label: 'Full Name', show_on_card: false, is_core: true },
-            { key: 'company', label: 'Company', show_on_card: true, is_core: false },
-            { key: 'designation', label: 'Job Title / Designation', show_on_card: true, is_core: false },
-            { key: 'phone', label: 'Phone Number', show_on_card: false, is_core: true },
-            { key: 'email', label: 'Email Address', show_on_card: false, is_core: true },
-            { key: 'linkedin', label: 'LinkedIn Profile', show_on_card: false, is_core: false }
-          ];
-
-      const discoveryConfigPayload = {
-        enabled: true,
-        target_mode: p.target_mode || 'b2b',
-        autopilot_enabled: false,
-        schedule_cadence: 'weekdays',
-        schedule_time: '09:00',
-        source: 'web_discovery',
-        target_countries: p.target_countries || [],
-        target_regions: p.target_regions || [],
-        target_industries: p.target_industries || [],
-        target_company_sizes: p.target_company_sizes || [],
-        target_roles: p.target_roles || [],
-        target_personas: p.target_personas || [],
-        target_interests: p.target_interests || [],
-        search_queries: p.search_queries || [],
-        batch_size: 25,
-        dedupe: {
-          check_cold_leads: true,
-          check_sales_leads: true,
-          match_email: true,
-          match_phone: true,
-          match_domain: p.target_mode !== 'b2c',
-          match_linkedin: true,
-          on_duplicate: 'skip'
-        }
-      };
-
-      const activeCompanyId = getActiveCompanyId();
-      if (!activeCompanyId) {
-        return {
-          success: false,
-          message: 'Workspace error: No active company selected.'
-        };
-      }
-
-      const { data: newPipe, error: insertErr } = await supabase
-        .from('pipelines')
-        .insert([{
-          company_id: activeCompanyId,
-          name: p.name,
-          pipeline_type: 'cold',
-          is_default: false,
-          stages: formattedStages,
-          pipeline_fields: starterFields,
-          discovery_config: discoveryConfigPayload,
-          updated_at: new Date().toISOString()
-        }])
-        .select()
-        .single();
-
-      if (insertErr) throw insertErr;
-
-      // Broadcast event so active views immediately reload pipelines
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('crm:pipeline_created', { detail: { pipeline: newPipe, ...newPipe } }));
-      }
-
-      return {
-        success: true,
-        message: `Discovery Pipeline "${p.name}" has been created with ${formattedStages.length} custom stages and targeted discovery scopes!`,
-        pipeline: newPipe
-      };
-    }
-
-    return { success: false, message: 'Unsupported action type' };
+    return { text: data.text, model: data.model || 'edge-ai' };
   } catch (err) {
-    console.error('Error executing CRM action:', err);
-    return { success: false, message: `Failed to execute action: ${err.message}` };
+    console.warn('Edge function ai-assistant unavailable, using local engine:', err);
+    return null;
   }
 }
 
 /**
- * Call OpenRouter Chat Completions API with Model Fallbacks, Timeouts, and Streaming
+ * Optional client-side OpenRouter fallback if Edge Function has no server key and browser has a key
  */
-async function callOpenRouter(messages, apiKey, onChunk = null) {
-  let lastError = null;
+async function callClientOpenRouter({ systemPrompt, messages }) {
+  const apiKey = getOpenRouterApiKey();
+  if (!apiKey) return null;
 
   for (const model of OPENROUTER_MODELS) {
     const controller = new AbortController();
-    let receivedAnyData = false;
-
-    // 7.5s connection / queue timeout: if model is backlogged, fail over to next model immediately
-    const timeoutId = setTimeout(() => {
-      if (!receivedAnyData) {
-        controller.abort();
-      }
-    }, 7500);
-
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         signal: controller.signal,
         headers: {
-          'Authorization': `Bearer ${apiKey.trim()}`,
+          Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
-          'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'http://localhost',
-          'X-Title': 'simplecrm'
+          'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://crm.indiecode.in',
+          'X-Title': 'simplecrm AI Co-Pilot'
         },
         body: JSON.stringify({
           model,
-          messages,
-          temperature: 0.3,
-          max_tokens: 1000,
-          stream: Boolean(onChunk)
+          messages: [{ role: 'system', content: systemPrompt }, ...messages],
+          temperature: 0.25,
+          max_tokens: 1500
         })
       });
-
-      if (!response.ok) {
-        clearTimeout(timeoutId);
-        const errText = await response.text();
-        console.warn(`OpenRouter model ${model} returned ${response.status}: ${errText}`);
-        lastError = new Error(`OpenRouter ${model} error: ${response.status}`);
-        continue; // Try next model in fallback list
-      }
-
-      // Handle streaming SSE
-      if (onChunk && response.body && typeof response.body.getReader === 'function') {
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        let fullText = '';
-        let buffer = '';
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          receivedAnyData = true;
-          clearTimeout(timeoutId);
-
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed || trimmed.startsWith(':')) continue;
-            if (trimmed === 'data: [DONE]') continue;
-            if (trimmed.startsWith('data: ')) {
-              try {
-                const parsed = JSON.parse(trimmed.slice(6));
-                const content = parsed.choices?.[0]?.delta?.content || '';
-                if (content) {
-                  fullText += content;
-                  onChunk(fullText);
-                }
-              } catch {}
-            }
-          }
-        }
-
-        clearTimeout(timeoutId);
-        if (fullText.trim()) {
-          return { text: fullText, model };
-        }
-      } else {
-        // Non-streaming fallback
-        receivedAnyData = true;
-        clearTimeout(timeoutId);
-        const data = await response.json();
-        const text = data.choices?.[0]?.message?.content || '';
-        if (text) {
-          if (onChunk) onChunk(text);
-          return { text, model };
-        }
-      }
-    } catch (err) {
-      clearTimeout(timeoutId);
-      const isAbort = err.name === 'AbortError' || controller.signal.aborted;
-      console.warn(`Model ${model} ${isAbort ? 'timed out after 7.5s queue wait' : 'failed'}:`, err);
-      lastError = err;
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const data = await res.json();
+      const text = data?.choices?.[0]?.message?.content?.trim();
+      if (text) return { text, model };
+    } catch {
+      clearTimeout(timer);
     }
   }
-
-  throw lastError || new Error('All OpenRouter models failed to respond.');
+  return null;
 }
 
 /**
- * Main AI Assistant Entry Point
- * 1. Checks OpenRouter API Key
- * 2. Fetches complete activities & filters CRM context strictly by currentUser RBAC permissions
- * 3. Prompts OpenRouter models (primary & fallback) with rich rep breakdown and past-48h activity timeline
- * 4. Gracefully falls back to local engine with conversational memory
+ * Extract optional ```crm_json ... ``` structured payload from LLM text
  */
-export async function askAiAssistant(userMessage, { leads = [], deals = [], pipelinesList = [], usersList = [], currentUser = {}, chatHistory = [], activities = [], onChunk = null }) {
-  const apiKey = getOpenRouterApiKey();
-  const scopedLeads = getScopedLeads(leads, currentUser);
-  const scopedDeals = getScopedDeals(deals, scopedLeads, currentUser);
+function extractStructuredJsonFromText(rawText = '', { scopedLeads = [], pipelinesList = [], usersList = [] }) {
+  let cleanText = rawText;
+  let parsedJson = null;
 
-  // Fetch complete activities from DB + localStorage
+  const match = rawText.match(/```(?:crm_json|json)\s*([\s\S]*?)```/i);
+  if (match) {
+    try {
+      parsedJson = JSON.parse(match[1].trim());
+      cleanText = rawText.replace(match[0], '').trim();
+    } catch {
+      parsedJson = null;
+    }
+  }
+
+  if (!parsedJson || typeof parsedJson !== 'object') {
+    return { cleanText, uiBlocks: [], actionPlan: null, draftCard: null };
+  }
+
+  const uiBlocks = [];
+  if (Array.isArray(parsedJson.uiBlocks)) {
+    for (const blk of parsedJson.uiBlocks) {
+      if (!blk || !blk.type) continue;
+      if (blk.type === 'leads_table' && Array.isArray(blk.leadIds)) {
+        const matched = blk.leadIds
+          .map((id) => scopedLeads.find((l) => String(l.id) === String(id)))
+          .filter(Boolean);
+        if (matched.length > 0) {
+          uiBlocks.push({
+            type: 'leads_table',
+            title: blk.title || 'Matching Leads',
+            subtitle: blk.subtitle || `${matched.length} leads`,
+            leads: serializeLeadsForTable(matched, pipelinesList)
+          });
+        }
+      } else if (blk.type === 'metrics_chart' && Array.isArray(blk.items) && blk.items.length > 0) {
+        uiBlocks.push(blk);
+      }
+    }
+  }
+
+  let actionPlan = null;
+  if (parsedJson.actionPlan && Array.isArray(parsedJson.actionPlan.steps) && parsedJson.actionPlan.steps.length > 0) {
+    const validSteps = parsedJson.actionPlan.steps
+      .map((s, idx) => {
+        const target = s.leadId ? scopedLeads.find((l) => String(l.id) === String(s.leadId)) : null;
+        if (s.type === 'update_lead_stage' && target) {
+          const resolved = resolveStageForLead(target, s.newStage || s.newStageId || s.newStageLabel, pipelinesList);
+          return {
+            id: `llm_step_${Date.now()}_${idx}`,
+            enabled: true,
+            type: 'update_lead_stage',
+            label: 'Pipeline Stage',
+            leadId: target.id,
+            leadName: target.name || 'Lead',
+            newStageId: resolved.stageId,
+            newStageLabel: resolved.stageLabel,
+            stageOptions: getPipelineStageOptions(target, pipelinesList)
+          };
+        }
+        if (s.type === 'append_lead_note' && target && s.noteText) {
+          return {
+            id: `llm_step_${Date.now()}_${idx}`,
+            enabled: true,
+            type: 'append_lead_note',
+            label: 'Internal Note',
+            leadId: target.id,
+            leadName: target.name || 'Lead',
+            noteText: String(s.noteText)
+          };
+        }
+        if (s.type === 'schedule_followup' && target) {
+          return {
+            id: `llm_step_${Date.now()}_${idx}`,
+            enabled: true,
+            type: 'schedule_followup',
+            label: 'Schedule Follow-up',
+            leadId: target.id,
+            leadName: target.name || 'Lead',
+            leadPhone: target.phone || '',
+            leadEmail: target.email || '',
+            title: s.title || `Follow up with ${target.name}`,
+            dueDate: s.dueDate && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s.dueDate) ? s.dueDate.slice(0, 16) : parseNaturalDateTime(s.dueDate || 'tomorrow 11am'),
+            description: s.description || ''
+          };
+        }
+        if (s.type === 'assign_lead' && target && s.assignTo) {
+          return {
+            id: `llm_step_${Date.now()}_${idx}`,
+            enabled: true,
+            type: 'assign_lead',
+            label: 'Assigned Rep',
+            leadId: target.id,
+            leadName: target.name || 'Lead',
+            assignTo: s.assignTo,
+            repOptions: (usersList || []).filter((u) => u?.name).map((u) => ({ value: u.name, label: u.name }))
+          };
+        }
+        if (s.type === 'create_task' && s.title) {
+          return {
+            id: `llm_step_${Date.now()}_${idx}`,
+            enabled: true,
+            type: 'create_task',
+            label: 'Sticky Note Task',
+            title: s.title,
+            description: s.description || ''
+          };
+        }
+        return null;
+      })
+      .filter(Boolean);
+
+    if (validSteps.length > 0) {
+      actionPlan = {
+        type: 'action_plan',
+        title: parsedJson.actionPlan.title || 'Proposed CRM Updates',
+        steps: validSteps
+      };
+    }
+  }
+
+  let draftCard = null;
+  if (parsedJson.draftCard && parsedJson.draftCard.body) {
+    const target = parsedJson.draftCard.leadId
+      ? scopedLeads.find((l) => String(l.id) === String(parsedJson.draftCard.leadId))
+      : null;
+    draftCard = {
+      channel: parsedJson.draftCard.channel === 'email' ? 'email' : 'whatsapp',
+      leadId: target?.id || parsedJson.draftCard.leadId || null,
+      leadName: target?.name || parsedJson.draftCard.leadName || 'Lead',
+      leadPhone: target?.phone || parsedJson.draftCard.leadPhone || '',
+      leadEmail: target?.email || parsedJson.draftCard.leadEmail || '',
+      pipelineId: target?.pipeline_id || null,
+      stageId: target?.stage || null,
+      subject: parsedJson.draftCard.subject || 'Following up on your inquiry',
+      body: parsedJson.draftCard.body
+    };
+  }
+
+  return { cleanText, uiBlocks, actionPlan, draftCard };
+}
+
+/**
+ * Main AI Co-Pilot Entry Point
+ */
+export async function askAiAssistant(
+  userMessage,
+  {
+    leads = [],
+    deals = [],
+    pipelinesList = [],
+    usersList = [],
+    currentUser = {},
+    chatHistory = [],
+    activities = [],
+    activeTab = '',
+    adminSubTab = '',
+    adBudget = null,
+    focusLead = null,
+    onChunk = null
+  }
+) {
+  const partitioned = partitionCrmData({ leads, pipelinesList, activeTab, queryText: userMessage });
+  const scopedLeads = getScopedLeads(partitioned.activeLeads, currentUser);
   const completeActivities = await fetchFullActivities(activities);
 
-  // Check for AI Pipeline Creation Intent
-  const qLower = userMessage.toLowerCase();
+  // Check for AI Pipeline Creation Intent first (uses dedicated pipelineAiGenerator)
+  const qLower = String(userMessage || '').toLowerCase();
   const isPipelineCreationIntent =
-    (qLower.includes('target') && (qLower.includes('customer') || qLower.includes('who') || qLower.includes('want') || qLower.includes('in') || qLower.includes('software') || qLower.includes('leads') || qLower.includes('buyers'))) ||
-    qLower.includes('create a pipeline') ||
-    qLower.includes('create pipeline') ||
-    qLower.includes('setup pipeline') ||
-    qLower.includes('set up pipeline') ||
-    qLower.includes('build pipeline') ||
-    qLower.includes('discovery pipeline') ||
-    (qLower.includes('pipeline') && qLower.includes('for '));
+    (qLower.includes('target') && (qLower.includes('customer') || qLower.includes('who') || qLower.includes('want') || qLower.includes('software') || qLower.includes('leads') || qLower.includes('buyers'))) ||
+    /\b(create|setup|set up|build)\s+(a\s+)?(custom\s+|b2b\s+|b2c\s+|discovery\s+)?pipeline\b/i.test(qLower);
 
   if (isPipelineCreationIntent) {
     const generated = await generatePipelineConfigFromPrompt(userMessage);
-    const modeBadge = generated.target_mode === 'b2c' ? '👤 B2C Consumer' : '🏢 B2B Enterprise';
-
-    let targetingDetails = `• **Geography**: ${generated.target_countries.join(', ')} (${generated.target_regions.join(', ')})\n`;
-    if (generated.target_mode === 'b2c') {
-      targetingDetails += `• **Customer Personas**: ${generated.target_personas.join(', ')}\n`;
-      targetingDetails += `• **Interests & Needs**: ${generated.target_interests.join(', ')}\n`;
-    } else {
-      targetingDetails += `• **Target Roles**: ${generated.target_roles.join(', ')}\n`;
-      targetingDetails += `• **Industries**: ${generated.target_industries.join(', ')}\n`;
-      targetingDetails += `• **Company Headcount**: ${generated.target_company_sizes.join(', ')} employees\n`;
-    }
-    targetingDetails += `• **Search Queries**: *${generated.search_queries.join(', ')}*`;
-
-    const stagesList = (generated.stages || [])
-      .map((st, idx) => `${idx + 1}. **${st.name}**${st.is_won ? ' *(Won)*' : ''}${st.is_lost ? ' *(Lost)*' : ''}`)
-      .join('\n');
-
     const res = {
-      text: `### ✨ AI Pipeline Blueprint: **${generated.name}**\n\n` +
-        `**Mode**: \`${modeBadge}\`\n\n` +
-        `*${generated.explanation}*\n\n` +
-        `#### 🎯 Target Audience Scopes:\n${targetingDetails}\n\n` +
-        `#### 📊 Custom Stages (${generated.stages.length}):\n${stagesList}\n\n` +
-        `Click **Confirm & Create Pipeline** below to automatically generate this pipeline in your CRM!`,
-      action: {
-        type: 'create_pipeline',
+      text: `Prepared a **${generated.target_mode === 'b2c' ? 'B2C' : 'B2B'} Discovery Pipeline** blueprint for **${generated.name}** (${generated.stages.length} stages).\n\n${generated.explanation || ''}`,
+      uiBlocks: [],
+      actionPlan: {
+        type: 'action_plan',
         title: `Create Pipeline: "${generated.name}"`,
-        payload: generated
+        steps: [
+          {
+            id: `step_pipe_${Date.now()}`,
+            enabled: true,
+            type: 'create_pipeline',
+            label: 'New Discovery Pipeline',
+            pipelineName: generated.name,
+            stageSummary: (generated.stages || []).map((s) => s.name).join(' → '),
+            payload: generated
+          }
+        ]
       },
-      model: apiKey ? 'AI Pipeline Architect' : 'Local Heuristic Engine'
+      draftCard: null,
+      model: 'ai-pipeline-architect'
     };
     if (onChunk && res.text) onChunk(res.text);
     return res;
   }
 
-  // If no OpenRouter API key configured, use local analytical intelligence engine with conversational memory
-  if (!apiKey) {
-    await new Promise((r) => setTimeout(r, 200));
-    const localRes = queryLocalCrmEngine(userMessage, {
-      leads,
-      deals,
+  // Always compute structured local result so compound commands & UI blocks work reliably
+  const localRes = queryLocalCrmEngine(userMessage, {
+    leads,
+    deals,
+    pipelinesList,
+    usersList,
+    currentUser,
+    activities: completeActivities,
+    chatHistory,
+    activeTab,
+    adBudget,
+    focusLead
+  });
+
+  // For deterministic multi-step action plans (voice post-call updates, bulk reassign) or simple drafts,
+  // still enrich prose via Edge Function if available — otherwise return localRes cleanly.
+  const context = buildCrmContext({
+    leads,
+    deals,
+    pipelinesList,
+    usersList,
+    currentUser,
+    activities: completeActivities,
+    activeTab,
+    queryText: userMessage,
+    adBudget
+  });
+
+  const targetLead = resolveTargetLead(userMessage, scopedLeads, chatHistory, focusLead);
+  const compactRoster = scopedLeads
+    .slice(0, 80)
+    .map((l) => `${l.id} | ${l.name || 'Unnamed'} | ${resolveStageName(l.stage, pipelinesList)} | ${l.assigned_to || '-'} | ${l.city || '-'} | ${l.phone || '-'} | ${l.email || '-'}`)
+    .join('\n');
+
+  const compactActivities = (context.activitiesPast2Days || [])
+    .slice(0, 25)
+    .map((a) => `${a.created_at?.slice(0, 16) || ''} | ${a.user_name || '-'} | ${a.lead_name || '-'} | ${a.type || '-'} | ${a.details || ''}`)
+    .join('\n');
+
+  const adContextStr = context.adMetrics
+    ? `\nMETA AD BUDGET & SPEND (Sales Leads Only):\n- Balance: ${context.adMetrics.balance !== null ? formatCurrencyInr(context.adMetrics.balance) : 'N/A'}\n- Today Spend: ${formatCurrencyInr(context.adMetrics.todaySpend)} | 30d Spend: ${formatCurrencyInr(context.adMetrics.spend30d)} | Avg Daily Burn: ${formatCurrencyInr(context.adMetrics.avgDailyBurn)}/day${context.adMetrics.runwayDays !== null ? ` (~${context.adMetrics.runwayDays}d runway)` : ''}\n- Meta Inbound Leads: ${context.adMetrics.metaLeadsCount} | Est 30d CPL: ${context.adMetrics.cpl30d ? formatCurrencyInr(context.adMetrics.cpl30d) : 'N/A'}\n- Forms Breakdown: ${JSON.stringify(context.adMetrics.formCounts)}\n`
+    : '';
+
+  const systemPrompt = `You are the executive AI Co-Pilot inside simplecrm.
+Assisting: ${currentUser?.name || 'CRM User'} (Role: ${currentUser?.role || 'member'}, Active Screen: ${activeTab || 'Dashboard'}${adminSubTab ? '/' + adminSubTab : ''}, Scope: ${context.isScopeAll ? 'Full CRM' : 'Assigned Leads Only'}).
+
+IMPORTANT SCOPE RULE:
+- Discovery / cold prospects are EXCLUDED by default (${context.coldLeadsExcludedCount} cold prospects excluded). ${context.wantsDiscovery ? 'User explicitly requested Discovery/cold context.' : 'Do NOT mix Discovery prospects into sales numbers.'}
+- Never claim to have mutated CRM data directly; all CRM writes must be proposed in \`crm_json.actionPlan\` for confirmation.
+- Write concise, clear, executive prose without decorative emojis. Use interactive structured JSON blocks rather than huge markdown tables when returning leads or metrics.
+${targetLead ? `\nFOCUSED LEAD:\n${JSON.stringify({ id: targetLead.id, name: targetLead.name, phone: targetLead.phone, email: targetLead.email, city: targetLead.city, stage: resolveStageName(targetLead.stage, pipelinesList), assigned_to: targetLead.assigned_to, notes: targetLead.notes, custom_fields: targetLead.custom_fields })}` : ''}
+${adContextStr}
+REP BREAKDOWN:
+${context.repBreakdownSummary || 'None'}
+
+RECENT 48H ACTIVITIES:
+${compactActivities || 'None'}
+
+METRICS:
+- Total Accessible Leads: ${context.totalLeads} (Today: ${context.leadsTodayCount}, Yesterday: ${context.leadsYesterdayCount}, 7d: ${context.leadsPast7DaysCount})
+- Stage Counts: ${JSON.stringify(context.stageCounts)}
+- Pipelines: ${context.pipelines.map((p) => `${p.name} [${p.stages.join(' -> ')}]`).join('; ')}
+- Users: ${context.users.map((u) => u.name).join(', ')}
+
+LEADS ROSTER (ID | Name | Stage | Rep | City | Phone | Email):
+${compactRoster}
+
+OPTIONAL STRUCTURED RESPONSE:
+At the end of your reply, if returning a list of leads, bar chart metrics, outreach draft, or CRM actions, append a single \`\`\`crm_json block:
+{
+  "uiBlocks": [
+    { "type": "leads_table", "title": "...", "leadIds": ["id1"] },
+    { "type": "metrics_chart", "title": "...", "items": [{ "label": "Stage", "value": 10, "formattedValue": "10 (50%)", "pct": 50 }] }
+  ],
+  "draftCard": { "channel": "whatsapp", "leadId": "id1", "leadName": "Name", "subject": "...", "body": "..." },
+  "actionPlan": {
+    "title": "Proposed Updates",
+    "steps": [
+      { "type": "update_lead_stage", "leadId": "id1", "newStage": "Call Booked" },
+      { "type": "append_lead_note", "leadId": "id1", "noteText": "..." },
+      { "type": "schedule_followup", "leadId": "id1", "title": "...", "dueDate": "YYYY-MM-DDTHH:mm" },
+      { "type": "assign_lead", "leadId": "id1", "assignTo": "Rep Name" }
+    ]
+  }
+}`;
+
+  const historyMsgs = (chatHistory || [])
+    .slice(-5)
+    .filter((m) => m && typeof m.text === 'string' && m.text.trim())
+    .map((m) => ({
+      role: m.sender === 'user' ? 'user' : 'assistant',
+      content: m.text
+    }));
+  historyMsgs.push({ role: 'user', content: userMessage });
+
+  const aiResult =
+    (await invokeAiEdgeFunction({ systemPrompt, messages: historyMsgs })) ||
+    (await callClientOpenRouter({ systemPrompt, messages: historyMsgs }));
+
+  if (aiResult && aiResult.text) {
+    const parsed = extractStructuredJsonFromText(aiResult.text, {
+      scopedLeads,
       pipelinesList,
-      usersList,
-      currentUser,
-      activities: completeActivities,
-      chatHistory
+      usersList
     });
-    if (onChunk && localRes.text) onChunk(localRes.text);
-    return localRes;
+
+    const finalRes = {
+      text: parsed.cleanText || localRes.text,
+      uiBlocks: parsed.uiBlocks.length > 0 ? parsed.uiBlocks : (localRes.uiBlocks || []),
+      actionPlan: parsed.actionPlan || localRes.actionPlan || null,
+      draftCard: parsed.draftCard || localRes.draftCard || null,
+      model: aiResult.model || 'edge-ai'
+    };
+    if (onChunk && finalRes.text) onChunk(finalRes.text);
+    return finalRes;
   }
 
+  // Seamless fallback to deterministic structured engine
+  await new Promise((r) => setTimeout(r, 120));
+  if (onChunk && localRes.text) onChunk(localRes.text);
+  return localRes;
+}
+
+/**
+ * Generate structured Call Prep & Outreach Draft for inline Lead Details AI Co-Pilot
+ */
+export async function generateLeadCallPrep({
+  lead,
+  pipeline = null,
+  pipelinesList = [],
+  activities = [],
+  followUps = [],
+  currentUser = {}
+}) {
+  if (!lead) return null;
+
+  const ts = getLeadTimestamp(lead);
+  const ageText = formatAgeLabel(ts);
+  const stageName = resolveStageName(lead.stage, pipelinesList);
+  const leadFollowUp = (followUps || []).find((f) => f && f.lead_id === lead.id && f.status !== 'completed');
+  const leadActs = (activities || []).filter((a) => a && (a.lead_id === lead.id || a.lead_name === lead.name)).slice(0, 4);
+
+  const ignoredKeys = new Set([
+    'scraped_at', 'is_live_scraped', 'target_mode', 'requirement', 'location', 'source',
+    'domain', 'date', 'created_at', 'form_id', 'form_name', 'leadgen_id', 'assigned_to',
+    'assignedTo', 'stage', 'is_local_business', 'engine', 'is_valid_email', 'source_domain',
+    'form_key', 'tracking_id', 'pixel_id', 'site_domain', 'page_url', 'submission_count',
+    'last_submitted_at', 'submissions_history'
+  ]);
+
+  const signals = [];
+  if (lead.custom_fields && typeof lead.custom_fields === 'object') {
+    Object.entries(lead.custom_fields).forEach(([k, v]) => {
+      if (!v || ignoredKeys.has(k)) return;
+      signals.push(`${k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}: ${humanizeFieldVal(v)}`);
+    });
+  }
+  if (lead.city) signals.push(`Location: ${lead.city}`);
+
+  const signalSummary = signals.length > 0 ? signals.join(' · ') : 'No extra form responses recorded.';
+  const momentumParts = [`Currently in ${stageName} (created ${ageText})`];
+  if (lead.assigned_to) momentumParts.push(`Assigned to ${lead.assigned_to}`);
+  if (leadFollowUp) {
+    momentumParts.push(`Pending follow-up: "${leadFollowUp.title}" (${new Date(leadFollowUp.due_date).toLocaleDateString('en-IN')})`);
+  }
+  if (leadActs.length > 0) {
+    momentumParts.push(`${leadActs.length} logged activit${leadActs.length === 1 ? 'y' : 'ies'}`);
+  }
+
+  const firstSignal = signals[0] || lead.form_name || 'your inquiry';
+  const defaultWhatsapp = `Hi ${lead.name || 'there'},\n\nThanks for reaching out via ${lead.form_name || 'our form'}${signals[0] ? ` (${humanizeFieldVal(signals[0].split(': ')[1] || '')})` : ''}. Do you have 10 minutes today for a quick intro call?\n\nBest,\n${currentUser?.name || 'SimpleCRM Team'}`;
+
+  const fallbackResult = {
+    snapshotRows: [
+      { label: 'Lead Profile', value: `${lead.name || 'Prospect'} · ${lead.form_name || 'Direct Inquiry'}` },
+      { label: 'Form Signals', value: signalSummary },
+      { label: 'Stage & Momentum', value: momentumParts.join(' · ') },
+      {
+        label: 'Call Talking Points',
+        bullets: [
+          `Confirm requirements around ${humanizeFieldVal(firstSignal)} and clarify timeline to get started.`,
+          lead.notes ? `Reference existing notes: "${lead.notes.slice(0, 90)}${lead.notes.length > 90 ? '...' : ''}"` : 'Qualify decision-maker authority, budget range, and preferred start timeline.',
+          'Lock in a concrete next step (demo slot or proposal review) before ending the call.'
+        ]
+      }
+    ],
+    whatsappDraft: defaultWhatsapp,
+    emailSubject: `Next steps on ${lead.form_name || 'your inquiry'}`,
+    emailDraft: defaultWhatsapp,
+    model: 'local-call-prep'
+  };
+
+  // Try Edge Function for richer tailored prep if online & configured
   try {
-    const context = buildCrmContext({ leads, deals, pipelinesList, usersList, currentUser, activities: completeActivities });
+    const prompt = `Prepare a crisp sales Call Prep brief in JSON for this lead:\n${JSON.stringify({
+      name: lead.name,
+      city: lead.city,
+      stage: stageName,
+      pipeline: pipeline?.name,
+      form_name: lead.form_name,
+      notes: lead.notes,
+      signals,
+      momentum: momentumParts,
+      repName: currentUser?.name
+    })}\n\nReturn ONLY raw JSON matching:\n{"talkingPoints":["bullet 1","bullet 2","bullet 3"],"whatsappDraft":"...","emailSubject":"...","emailDraft":"..."}`;
 
-    const userRole = currentUser?.role || 'member';
-    const userName = currentUser?.name || 'CRM User';
-    const canEditLeads = hasPermission(currentUser, 'leads', 'edit');
-    const canDeleteLeads = hasPermission(currentUser, 'leads', 'delete');
-    const isScopeAll = context.isScopeAll;
+    const edgeRes = await invokeAiEdgeFunction({
+      systemPrompt: 'You are a concise sales call prep assistant. Return valid JSON only without markdown fences.',
+      messages: [{ role: 'user', content: prompt }]
+    });
 
-    // Search for specifically queried leads (e.g. "Kaushik", "Koushik Dutta", phone, email)
-    let searchMatchedLeads = findRelevantLeads(userMessage, scopedLeads);
-    if (searchMatchedLeads.length === 0 && chatHistory && chatHistory.length > 0) {
-      for (let i = chatHistory.length - 1; i >= 0; i--) {
-        const prevText = chatHistory[i].text || '';
-        const prevMatches = findRelevantLeads(prevText, scopedLeads);
-        if (prevMatches.length > 0) {
-          searchMatchedLeads = prevMatches;
-          break;
+    if (edgeRes?.text) {
+      const cleaned = edgeRes.text.replace(/```json|```/gi, '').trim();
+      const parsed = JSON.parse(cleaned);
+      return {
+        snapshotRows: [
+          ...fallbackResult.snapshotRows.slice(0, 3),
+          {
+            label: 'Call Talking Points',
+            bullets: Array.isArray(parsed.talkingPoints) && parsed.talkingPoints.length > 0
+              ? parsed.talkingPoints.slice(0, 4)
+              : fallbackResult.snapshotRows[3].bullets
+          }
+        ],
+        whatsappDraft: parsed.whatsappDraft || fallbackResult.whatsappDraft,
+        emailSubject: parsed.emailSubject || fallbackResult.emailSubject,
+        emailDraft: parsed.emailDraft || parsed.whatsappDraft || fallbackResult.emailDraft,
+        model: edgeRes.model
+      };
+    }
+  } catch {
+    // Use fallback cleanly
+  }
+
+  return fallbackResult;
+}
+
+/**
+ * Execute a single confirmed CRM step
+ */
+async function executeSingleStep(step, { currentUser = {}, pipelinesList = [] }) {
+  const activeCompanyId = getActiveCompanyId() || currentUser?.company_id;
+
+  // 1. Update Lead Stage
+  if (step.type === 'update_lead_stage' && step.leadId) {
+    if (!hasPermission(currentUser, 'leads', 'edit')) {
+      return { success: false, message: 'Permission denied: Leads edit permission required.' };
+    }
+    if (!activeCompanyId) return { success: false, message: 'No active workspace selected.' };
+
+    const targetStageId = step.newStageId || step.newStage;
+    const { data: leadRow, error: fetchErr } = await supabase
+      .from('leads')
+      .select('*')
+      .eq('id', step.leadId)
+      .eq('company_id', activeCompanyId)
+      .maybeSingle();
+
+    if (fetchErr) throw fetchErr;
+    if (!leadRow) return { success: false, message: `Lead "${step.leadName || step.leadId}" not found.` };
+
+    const leadScope = getLeadScope(currentUser);
+    if (leadScope === 'assigned' && currentUser.role !== 'admin' && !isLeadAssignedToUser(leadRow, currentUser)) {
+      return { success: false, message: 'Permission denied: You can only edit leads assigned to you.' };
+    }
+
+    const oldStageLabel = resolveStageName(leadRow.stage, pipelinesList);
+    const { error } = await supabase
+      .from('leads')
+      .update({ stage: targetStageId })
+      .eq('id', step.leadId)
+      .eq('company_id', activeCompanyId);
+    if (error) throw error;
+
+    const newLabel = step.newStageLabel || resolveStageName(targetStageId, pipelinesList);
+    await recordActivity({
+      type: 'stage_change',
+      leadId: step.leadId,
+      leadName: leadRow.name || step.leadName,
+      fromStage: oldStageLabel,
+      toStage: newLabel,
+      userName: currentUser?.name || 'AI Co-Pilot',
+      details: `Moved from ${oldStageLabel} to ${newLabel} via AI Co-Pilot`
+    });
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('crm-lead-updated', { detail: { leadId: step.leadId, patch: { stage: targetStageId } } }));
+    }
+
+    // Non-blocking Meta CAPI event if stage maps to won/qualified
+    const matchedPipe = (pipelinesList || []).find((p) => p.id === leadRow.pipeline_id);
+    const matchedStage = (matchedPipe?.stages || []).find((s) => String(s.id) === String(targetStageId) || String(s.label || s.name) === String(newLabel));
+    if (matchedStage?.capi_event) {
+      sendMetaCapiEvent({
+        lead: leadRow,
+        eventName: matchedStage.capi_event,
+        stageId: targetStageId,
+        stageName: newLabel,
+        pipelineId: leadRow.pipeline_id,
+        pipelineName: matchedPipe?.name,
+        createdBy: 'ai_copilot'
+      }).catch(() => {});
+    }
+
+    return { success: true, message: `Moved ${leadRow.name || 'Lead'} to "${newLabel}"` };
+  }
+
+  // 2. Append Internal Note
+  if (step.type === 'append_lead_note' && step.leadId && step.noteText) {
+    if (!hasPermission(currentUser, 'leads', 'edit')) {
+      return { success: false, message: 'Permission denied: Leads edit permission required.' };
+    }
+    if (!activeCompanyId) return { success: false, message: 'No active workspace selected.' };
+
+    const { data: leadRow, error: fetchErr } = await supabase
+      .from('leads')
+      .select('id, name, notes, assigned_to')
+      .eq('id', step.leadId)
+      .eq('company_id', activeCompanyId)
+      .maybeSingle();
+
+    if (fetchErr) throw fetchErr;
+    if (!leadRow) return { success: false, message: `Lead "${step.leadName || step.leadId}" not found.` };
+
+    const stamp = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+    const existing = String(leadRow.notes || '').trim();
+    const nextNotes = existing ? `${existing}\n[${stamp}] ${step.noteText.trim()}` : `[${stamp}] ${step.noteText.trim()}`;
+
+    const { error } = await supabase
+      .from('leads')
+      .update({ notes: nextNotes })
+      .eq('id', step.leadId)
+      .eq('company_id', activeCompanyId);
+    if (error) throw error;
+
+    await recordActivity({
+      type: 'note_added',
+      leadId: step.leadId,
+      leadName: leadRow.name || step.leadName,
+      userName: currentUser?.name || 'AI Co-Pilot',
+      details: `Added note: "${step.noteText.trim()}"`
+    });
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('crm-lead-updated', { detail: { leadId: step.leadId, patch: { notes: nextNotes } } }));
+    }
+
+    return { success: true, message: `Added note to ${leadRow.name || 'Lead'}` };
+  }
+
+  // 3. Schedule Follow-up
+  if (step.type === 'schedule_followup' && step.dueDate) {
+    const created = await createFollowUp({
+      leadId: step.leadId || null,
+      leadName: step.leadName || 'Prospect',
+      leadPhone: step.leadPhone || '',
+      leadEmail: step.leadEmail || '',
+      title: step.title || `Follow up with ${step.leadName || 'Lead'}`,
+      description: step.description || '',
+      dueDate: step.dueDate,
+      userName: currentUser?.name || 'Sales Rep'
+    });
+    return { success: true, message: `Scheduled follow-up "${created.title}"` };
+  }
+
+  // 4. Assign Single Lead
+  if (step.type === 'assign_lead' && step.leadId && step.assignTo) {
+    if (!hasPermission(currentUser, 'leads', 'edit')) {
+      return { success: false, message: 'Permission denied: Leads edit permission required.' };
+    }
+    if (!activeCompanyId) return { success: false, message: 'No active workspace selected.' };
+
+    const { error } = await supabase
+      .from('leads')
+      .update({ assigned_to: step.assignTo })
+      .eq('id', step.leadId)
+      .eq('company_id', activeCompanyId);
+    if (error) throw error;
+
+    await recordActivity({
+      type: 'assignment',
+      leadId: step.leadId,
+      leadName: step.leadName || 'Lead',
+      assignedTo: step.assignTo,
+      userName: currentUser?.name || 'AI Co-Pilot',
+      details: `Assigned to ${step.assignTo} via AI Co-Pilot`
+    });
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('crm-lead-updated', { detail: { leadId: step.leadId, patch: { assigned_to: step.assignTo } } }));
+    }
+    return { success: true, message: `Assigned ${step.leadName || 'Lead'} to ${step.assignTo}` };
+  }
+
+  // 5. Bulk Assign Leads
+  if (step.type === 'bulk_assign_leads' && Array.isArray(step.assignments)) {
+    if (!hasPermission(currentUser, 'leads', 'edit')) {
+      return { success: false, message: 'Permission denied: Leads edit permission required.' };
+    }
+    if (!activeCompanyId) return { success: false, message: 'No active workspace selected.' };
+
+    let updatedCount = 0;
+    for (const item of step.assignments) {
+      if (!item.leadId || !item.assignTo) continue;
+      const { error } = await supabase
+        .from('leads')
+        .update({ assigned_to: item.assignTo })
+        .eq('id', item.leadId)
+        .eq('company_id', activeCompanyId);
+      if (!error) {
+        updatedCount += 1;
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('crm-lead-updated', { detail: { leadId: item.leadId, patch: { assigned_to: item.assignTo } } }));
         }
       }
     }
+    await recordActivity({
+      type: 'bulk_assignment',
+      leadName: `${updatedCount} leads`,
+      userName: currentUser?.name || 'AI Co-Pilot',
+      details: `Bulk assigned ${updatedCount} leads via AI Co-Pilot`
+    });
+    return { success: true, message: `Reassigned ${updatedCount} leads across team` };
+  }
 
-    const targetLeadContext = searchMatchedLeads.length > 0
-      ? `\n🎯 SPECIFICALLY MATCHED LEADS FOR THIS INQUIRY:\n${JSON.stringify(searchMatchedLeads.map((l) => ({
-          id: l.id,
-          name: l.name,
-          phone: l.phone,
-          email: l.email,
-          city: l.city,
-          stage: resolveStageName(l.stage, pipelinesList),
-          assigned_to: l.assigned_to,
-          created_at: l.created_at || l.date,
-          custom_fields: l.custom_fields,
-          notes: l.notes,
-          form_name: l.form_name
-        })), null, 2)}\n`
-      : '';
+  // 6. Sticky Note Task
+  if (step.type === 'create_task') {
+    createStickyNote({
+      title: step.title,
+      description: step.description || '',
+      color: 'yellow',
+      isPinned: false,
+      createdBy: currentUser?.name || 'AI Co-Pilot'
+    });
+    return { success: true, message: `Created task "${step.title}" on To-Do's board` };
+  }
 
-    // Compact token compression: ~70% fewer tokens than heavy JSON
-    const compactActivities = (context.activitiesPast2Days || [])
-      .slice(0, 30)
-      .map((a) => `${a.created_at?.slice(0, 16) || ''} | ${a.user_name || a.assigned_to || '-'} | ${a.lead_name || '-'} | ${a.type || '-'} | ${a.from_stage || ''}->${a.to_stage || ''} | ${a.details || ''}`)
-      .join('\n');
-
-    const compactLeadsRoster = scopedLeads
-      .map((l) => `${l.id} | ${l.name || 'Unknown'} | ${resolveStageName(l.stage, pipelinesList)} | ${l.assigned_to || '-'} | ${l.city || '-'} | ${l.phone || '-'} | ${l.email || '-'}`)
-      .join('\n');
-
-    const systemPrompt = `You are the executive AI Sales & Operations Assistant for simplecrm.
-You are currently assisting: ${userName} (Role: ${userRole}, Data Scope: ${isScopeAll ? 'All CRM Data (Admin/Full)' : 'Assigned Leads Only'}).
-
-STRICT ROLE-BASED ACCESS CONTROL (RBAC) RULES:
-- You must STRICTLY respect the permissions and data scope of the current user (${userName}).
-- The metrics and leads provided below have ALREADY been strictly filtered by the CRM permissions engine.
-- If data scope is 'Assigned Leads Only', only discuss the leads and numbers provided. Do NOT fabricate or claim access to unassigned or other reps' leads.
-- The user ${canEditLeads ? 'HAS' : 'DOES NOT HAVE'} permission to edit or change lead stages. ${canEditLeads ? '' : 'If they ask to move or edit leads, politely inform them their account does not have lead editing permissions.'}
-- The user ${canDeleteLeads ? 'HAS' : 'DOES NOT HAVE'} permission to delete leads.
-${targetLeadContext}
-EXACT REPRESENTATIVE LEAD & ACTIVITY BREAKDOWN:
-${context.repBreakdownSummary || 'No representatives recorded.'}
-
-ACTIVITIES & ACTIONS IN PAST 48 HOURS (PAST 2 DAYS):
-${context.repWorkedOnSummary || 'No stage movements or direct call logs recorded in the past 48 hours.'}
-
-RECENT RAW ACTIVITIES (Time | Rep | Lead | Type | Stage Move | Details):
-${compactActivities || 'No recent events recorded.'}
-
-LIVE OVERALL CRM METRICS:
-- Total Accessible Leads: ${context.totalLeads}
-- Leads Received Today: ${context.leadsTodayCount} (${JSON.stringify(context.todayStageCounts)})
-- Leads Received Yesterday: ${context.leadsYesterdayCount} (${JSON.stringify(context.yesterdayStageCounts)})
-- Leads Received Past 7 Days: ${context.leadsPast7DaysCount}
-- Accessible Pipeline Value: ₹${context.totalPipelineValue.toLocaleString('en-IN')}
-- Stale Leads (>5 days in early stages): ${context.staleLeadsCount}
-- Overall Stage Breakdown: ${JSON.stringify(context.stageCounts)}
-- Pipelines: ${context.pipelines.map((p) => `${p.name} (stages: ${p.stages.join(' -> ')})`).join('; ')}
-- COMPLETE ACCESSIBLE LEADS ROSTER (${scopedLeads.length} Total Leads) (ID | Name | Stage | Rep | City | Phone | Email):
-${compactLeadsRoster}
-
-CRITICAL RESPONSE GUIDELINES:
-1. LEAD INFLOW & DISTRIBUTION QUERIES:
-   - When asked how many leads arrived or came today, yesterday, or this week, or asked about stage/pipeline distribution:
-     * State the EXACT count of leads received in that period using the live metrics above.
-     * Break down the stage distribution clearly with counts and percentages.
-     * Mention sales rep assignment and pipeline breakdown.
-     * NEVER confuse an analytical question (e.g. "how many leads came today ? and what was the distribution ?") with searching for an individual lead.
-2. DISAMBIGUATION RULE FOR MULTIPLE MATCHES (CRITICAL):
-   - When the user's inquiry matches MULTIPLE distinct leads (e.g., asking "Kaushik" matches both "Vinay Kaushik" and "Koushik Dutta") and the user did NOT specify the full name:
-     DO NOT pick or present full details for only one of them arbitrarily!
-     You MUST present both matching candidates in a clean summary table:
-     | Lead Name | Stage | Assigned Rep | City | Phone |
-     and ask the user to clarify: "Which one would you like details for: **Vinay Kaushik** or **Koushik Dutta**?"
-   - Only provide the full individual breakdown directly if:
-     a) Only ONE lead matches the query, OR
-     b) The user specifically asked for a full name (e.g. "Vinay Kaushik" or "Koushik Dutta").
-   - When providing a full breakdown for a single lead, present their details in clean Markdown tables (Name, Phone, Email, City, Stage, Assigned Rep, Date, and franchise custom fields).
-3. When asked about a specific representative (e.g. Dipak Rajhans, Nikita, etc.):
-   - Use the EXACT numbers from 'EXACT REPRESENTATIVE LEAD & ACTIVITY BREAKDOWN'. For instance, if asked "how many new leads does Dipak have?", state the exact number of leads in the 'new' stage from his breakdown.
-   - When asked what they worked on or contacted in the past 2 days (or follow-up questions referencing "he/she/they"), look at 'ACTIVITIES & ACTIONS IN PAST 48 HOURS' and 'RECENT RAW ACTIVITIES'. Name the specific leads they moved stages or logged activities for, along with newly arrived leads assigned to them.
-4. Answer questions concisely, executive, helpful, and formatted in clean GitHub Markdown with emojis, tables, and bold key numbers.
-5. When drafting messages, write them ready to send.
-6. If stage changes are requested and the user has edit permissions, suggest an action block:
-\`\`\`action:update_lead_stage
-{"leadId": "uuid", "leadName": "Name", "newStage": "Contacted"}
-\`\`\`
-7. If the user asks to create a task, include an action block at the bottom:
-\`\`\`action:create_task
-{"title": "Task title", "description": "Details"}
-\`\`\``;
-
-    const messages = [
-      { role: 'system', content: systemPrompt }
-    ];
-
-    // Append last 4 messages from chat history for multi-turn conversation context
-    chatHistory.slice(-4).forEach((m) => {
-      messages.push({
-        role: m.sender === 'user' ? 'user' : 'assistant',
-        content: m.text
+  // 7. Batch Sticky Notes
+  if (step.type === 'batch_task' && Array.isArray(step.payload)) {
+    for (const item of step.payload) {
+      createStickyNote({
+        title: item.title,
+        description: item.description || '',
+        color: 'blue',
+        createdBy: currentUser?.name || 'AI Co-Pilot'
       });
-    });
+    }
+    return { success: true, message: `Created ${step.payload.length} tasks on To-Do's board` };
+  }
 
-    messages.push({
-      role: 'user',
-      content: userMessage
-    });
+  // 8. Create Discovery Pipeline
+  if (step.type === 'create_pipeline' && step.payload) {
+    const p = step.payload;
+    if (!activeCompanyId) return { success: false, message: 'No active workspace selected.' };
 
-    const replyResult = await callOpenRouter(messages, apiKey, onChunk);
-    const replyText = typeof replyResult === 'object' ? replyResult.text : replyResult;
-    const usedModel = typeof replyResult === 'object' ? replyResult.model : 'openrouter';
+    const formattedStages = (p.stages || []).map((st, idx) => ({
+      id: `stage_${Date.now()}_${idx}`,
+      name: st.name,
+      is_entry: idx === 0,
+      is_won: Boolean(st.is_won),
+      is_lost: Boolean(st.is_lost)
+    }));
 
-    // Check if the reply includes an action block
-    let action = null;
-    let cleanText = replyText;
+    const starterFields = p.target_mode === 'b2c'
+      ? [
+          { key: 'name', label: 'Full Name', show_on_card: false, is_core: true },
+          { key: 'phone', label: 'Phone Number', show_on_card: true, is_core: true },
+          { key: 'email', label: 'Email Address', show_on_card: false, is_core: true },
+          { key: 'city', label: 'City / Area', show_on_card: true, is_core: false }
+        ]
+      : [
+          { key: 'name', label: 'Full Name', show_on_card: false, is_core: true },
+          { key: 'company', label: 'Company', show_on_card: true, is_core: false },
+          { key: 'designation', label: 'Job Title / Designation', show_on_card: true, is_core: false },
+          { key: 'phone', label: 'Phone Number', show_on_card: false, is_core: true },
+          { key: 'email', label: 'Email Address', show_on_card: false, is_core: true },
+          { key: 'linkedin', label: 'LinkedIn Profile', show_on_card: false, is_core: false }
+        ];
 
-    const taskMatch = replyText.match(/```action:create_task\s*([\s\S]*?)```/);
-    if (taskMatch) {
-      try {
-        const parsed = JSON.parse(taskMatch[1].trim());
-        action = {
-          type: 'create_task',
-          title: parsed.title || 'Follow up with lead',
-          description: parsed.description || ''
+    const discoveryConfigPayload = {
+      enabled: true,
+      target_mode: p.target_mode || 'b2b',
+      autopilot_enabled: false,
+      schedule_cadence: 'weekdays',
+      schedule_time: '09:00',
+      source: 'web_discovery',
+      target_countries: p.target_countries || [],
+      target_regions: p.target_regions || [],
+      target_industries: p.target_industries || [],
+      target_company_sizes: p.target_company_sizes || [],
+      target_roles: p.target_roles || [],
+      target_personas: p.target_personas || [],
+      target_interests: p.target_interests || [],
+      search_queries: p.search_queries || [],
+      batch_size: 25,
+      dedupe: {
+        check_cold_leads: true,
+        check_sales_leads: true,
+        match_email: true,
+        match_phone: true,
+        match_domain: p.target_mode !== 'b2c',
+        match_linkedin: true,
+        on_duplicate: 'skip'
+      }
+    };
+
+    const { data: newPipe, error: insertErr } = await supabase
+      .from('pipelines')
+      .insert([{
+        company_id: activeCompanyId,
+        name: p.name,
+        pipeline_type: 'cold',
+        is_default: false,
+        stages: formattedStages,
+        pipeline_fields: starterFields,
+        discovery_config: discoveryConfigPayload,
+        updated_at: new Date().toISOString()
+      }])
+      .select()
+      .single();
+
+    if (insertErr) throw insertErr;
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('crm:pipeline_created', { detail: { pipeline: newPipe, ...newPipe } }));
+    }
+
+    return { success: true, message: `Created Discovery Pipeline "${p.name}" (${formattedStages.length} stages)` };
+  }
+
+  return { success: false, message: 'Unsupported action type' };
+}
+
+/**
+ * Execute either a multi-step ActionPlan or a single action
+ */
+export async function executeCrmAction(actionOrPlan, { currentUser = {}, pipelinesList = [] } = {}) {
+  if (!actionOrPlan) return { success: false, message: 'No action provided' };
+
+  try {
+    if (actionOrPlan.type === 'action_plan' && Array.isArray(actionOrPlan.steps)) {
+      const enabledSteps = actionOrPlan.steps.filter((s) => s && s.enabled !== false);
+      if (enabledSteps.length === 0) {
+        return { success: false, message: 'Select at least one action to apply.' };
+      }
+
+      const stepResults = [];
+      for (const step of enabledSteps) {
+        const res = await executeSingleStep(step, { currentUser, pipelinesList });
+        stepResults.push(res);
+      }
+
+      const succeeded = stepResults.filter((r) => r.success);
+      const failed = stepResults.filter((r) => !r.success);
+
+      if (succeeded.length === 0) {
+        return {
+          success: false,
+          message: failed[0]?.message || 'Failed to apply updates.',
+          stepResults
         };
-        cleanText = cleanText.replace(/```action:create_task\s*[\s\S]*?```/, '').trim();
-      } catch (e) {
-        console.warn('Error parsing AI task block:', e);
       }
+
+      return {
+        success: true,
+        message: succeeded.map((r) => r.message).join(' · '),
+        stepResults
+      };
     }
 
-    const stageMatch = replyText.match(/```action:update_lead_stage\s*([\s\S]*?)```/);
-    if (stageMatch && !action) {
-      try {
-        const parsed = JSON.parse(stageMatch[1].trim());
-        if (canEditLeads && parsed.leadId && parsed.newStage) {
-          action = {
-            type: 'update_lead_stage',
-            leadId: parsed.leadId,
-            leadName: parsed.leadName || 'Lead',
-            newStage: parsed.newStage
-          };
-          cleanText = cleanText.replace(/```action:update_lead_stage\s*[\s\S]*?```/, '').trim();
-        }
-      } catch (e) {
-        console.warn('Error parsing AI stage block:', e);
-      }
-    }
-
-    return {
-      text: cleanText || replyText,
-      action,
-      model: usedModel
-    };
+    return await executeSingleStep(actionOrPlan, { currentUser, pipelinesList });
   } catch (err) {
-    console.warn('OpenRouter API error, falling back to local engine:', err);
-    const localRes = queryLocalCrmEngine(userMessage, {
-      leads,
-      deals,
-      pipelinesList,
-      usersList,
-      currentUser,
-      activities: completeActivities,
-      chatHistory
-    });
-    return {
-      ...localRes,
-      model: 'local-crm-engine'
-    };
+    console.error('Error executing CRM action:', err);
+    return { success: false, message: `Failed to execute action: ${err.message}` };
   }
 }

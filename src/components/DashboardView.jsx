@@ -716,6 +716,15 @@ export default function DashboardView({
     };
     window.addEventListener('crm-activity-logged', handleActivityLogged);
 
+    const handleLeadUpdated = (e) => {
+      const { leadId, patch } = e.detail || {};
+      if (!leadId || !patch) return;
+      setLeads((prev) =>
+        prev.map((l) => (String(l.id) === String(leadId) ? { ...l, ...patch } : l))
+      );
+    };
+    window.addEventListener('crm-lead-updated', handleLeadUpdated);
+
     const handleStorage = (e) => {
       const scopedActivitiesKey = tenantStorageKey('crm_lead_activities');
       if (scopedActivitiesKey && e.key === scopedActivitiesKey) {
@@ -755,6 +764,7 @@ export default function DashboardView({
     return () => {
       window.removeEventListener('crm:pipeline_created', handlePipelineCreated);
       window.removeEventListener('crm-activity-logged', handleActivityLogged);
+      window.removeEventListener('crm-lead-updated', handleLeadUpdated);
       window.removeEventListener('storage', handleStorage);
     };
   }, []);
@@ -2290,6 +2300,10 @@ export default function DashboardView({
         usersList={usersList}
         currentUser={user}
         activities={activities}
+        activeTab={activeTab}
+        adminSubTab={adminSubTab}
+        adBudget={adBudget}
+        canViewAdBudget={canViewAdBudget}
         onNavigate={navigateTo}
       />
 

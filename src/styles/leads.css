@@ -1969,6 +1969,10 @@
   max-width: 620px;
 }
 
+.lead-properties-modal.is-aiprep-mode {
+  max-width: 720px;
+}
+
 .lead-properties-modal.is-followup-mode .lead-admin-row {
   grid-template-columns: 150px 1fr;
 }

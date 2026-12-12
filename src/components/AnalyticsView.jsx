@@ -550,8 +550,13 @@ function RadialRunwayGauge({
   const cy = 112;
   const r = 82;
 
-  const runwayNum = typeof daysRemaining === 'number' && !isNaN(daysRemaining) ? daysRemaining : 10;
-  const targetFraction = Math.min(Math.max(runwayNum / 30, 0.05), 1);
+  const isZeroBalance = typeof availableBalance === 'number' && availableBalance <= 0;
+  const runwayNum = isZeroBalance
+    ? 0
+    : typeof daysRemaining === 'number' && !isNaN(daysRemaining)
+      ? daysRemaining
+      : 10;
+  const targetFraction = runwayNum <= 0 ? 0 : Math.min(Math.max(runwayNum / 30, 0.05), 1);
   const fraction = targetFraction * animProgress;
 
   const startAngle = -125;
@@ -576,7 +581,10 @@ function RadialRunwayGauge({
   const wholeDays = Math.round(daysRemaining * animProgress);
   let numDisplay = '';
   let unitDisplay = '';
-  if (daysRemaining !== null) {
+  if (isZeroBalance) {
+    numDisplay = '0';
+    unitDisplay = 'days';
+  } else if (daysRemaining !== null) {
     if (wholeDays <= 0 && daysRemaining > 0) {
       numDisplay = '< 1';
       unitDisplay = 'day';

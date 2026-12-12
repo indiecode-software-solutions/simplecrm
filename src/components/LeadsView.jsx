@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Sparkles } from 'lucide-react';
+import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Bot } from 'lucide-react';
+import LeadInlineAiPrep from './LeadInlineAiPrep';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
 import { hasPermission, getLeadScope, getFollowUpScope, canDeleteFollowUp, isLeadAssignedToUser, isUserAssignedToPipeline } from '../lib/permissions';
@@ -539,6 +540,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const [isScheduleFollowUpOpen, setIsScheduleFollowUpOpen] = useState(false);
   const [followUpTargetLead, setFollowUpTargetLead] = useState(null);
   const [isInlineFollowUpOpen, setIsInlineFollowUpOpen] = useState(false);
+  const [isInlineAiPrepOpen, setIsInlineAiPrepOpen] = useState(false);
   const [inlineFollowUpTitle, setInlineFollowUpTitle] = useState('');
   const [inlineFollowUpDesc, setInlineFollowUpDesc] = useState('');
   const [inlineFollowUpDue, setInlineFollowUpDue] = useState('');
@@ -749,11 +751,27 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     } else {
       prevModalHeightRef.current = null;
     }
+    if (nextOpen) {
+      setIsInlineAiPrepOpen(false);
+    }
     setIsInlineFollowUpOpen(nextOpen);
     setInlineFollowUpError('');
     if (nextOpen) {
       setLeadDetailTab('details');
     }
+  };
+
+  const switchDetailAiPrepMode = (nextOpen) => {
+    const modalEl = detailModalRef.current;
+    if (modalEl && !isMobileScreen) {
+      prevModalHeightRef.current = modalEl.getBoundingClientRect().height;
+    } else {
+      prevModalHeightRef.current = null;
+    }
+    if (nextOpen) {
+      setIsInlineFollowUpOpen(false);
+    }
+    setIsInlineAiPrepOpen(nextOpen);
   };
 
   useLayoutEffect(() => {
@@ -785,10 +803,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       clearTimeout(fallback);
       modalEl.removeEventListener('transitionend', cleanup);
     };
-  }, [isInlineFollowUpOpen, isMobileScreen]);
+  }, [isInlineFollowUpOpen, isInlineAiPrepOpen, isMobileScreen]);
 
   useEffect(() => {
     setIsInlineFollowUpOpen(false);
+    setIsInlineAiPrepOpen(false);
     setInlineFollowUpTitle('');
     setInlineFollowUpDesc('');
     setInlineFollowUpDue('');
@@ -853,6 +872,23 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     window.addEventListener('crm-open-lead-detail', handleOpenDetail);
     return () => window.removeEventListener('crm-open-lead-detail', handleOpenDetail);
   }, [leads]);
+
+  // Sync leads and active selectedLead immediately when AI Co-Pilot applies stage/note/assignee edits
+  useEffect(() => {
+    const handleAiLeadUpdated = (e) => {
+      const { leadId, patch } = e.detail || {};
+      if (!leadId || !patch) return;
+      setLeads((prev) =>
+        prev.map((l) => (String(l.id) === String(leadId) ? { ...l, ...patch } : l))
+      );
+      setSelectedLead((prev) =>
+        prev && String(prev.id) === String(leadId) ? { ...prev, ...patch } : prev
+      );
+    };
+
+    window.addEventListener('crm-lead-updated', handleAiLeadUpdated);
+    return () => window.removeEventListener('crm-lead-updated', handleAiLeadUpdated);
+  }, []);
 
   // Native back button integration: close sheets/modals when Android back is pressed
   useEffect(() => {
@@ -4845,7 +4881,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
           >
             <div
               ref={detailModalRef}
-              className={`lead-modal-container lead-properties-modal ${morphHasOrigin ? 'has-card-origin' : ''} ${isDetailClosing ? 'is-morph-closing' : ''} ${isInlineFollowUpOpen ? 'is-followup-mode' : ''}`}
+              className={`lead-modal-container lead-properties-modal ${morphHasOrigin ? 'has-card-origin' : ''} ${isDetailClosing ? 'is-morph-closing' : ''} ${isInlineFollowUpOpen ? 'is-followup-mode' : ''} ${isInlineAiPrepOpen ? 'is-aiprep-mode' : ''}`}
               onClick={(e) => e.stopPropagation()}
               role="dialog"
               aria-modal="true"
@@ -4857,12 +4893,12 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               <div className="lead-modal-header lead-properties-header">
                 <div className="lead-properties-header-content">
                   <div className="lead-properties-header-left">
-                    <h3 className="lead-properties-modal-title" title={isInlineFollowUpOpen ? 'Schedule Follow-up' : (selectedLead.name || 'Lead Details')}>
-                      {isInlineFollowUpOpen ? 'Schedule Follow-up' : (selectedLead.name || 'Lead Details')}
+                    <h3 className="lead-properties-modal-title" title={isInlineFollowUpOpen ? 'Schedule Follow-up' : isInlineAiPrepOpen ? 'AI Call Prep' : (selectedLead.name || 'Lead Details')}>
+                      {isInlineFollowUpOpen ? 'Schedule Follow-up' : isInlineAiPrepOpen ? 'AI Call Prep' : (selectedLead.name || 'Lead Details')}
                     </h3>
                   </div>
                   <div className="lead-properties-header-right">
-                    {!isInlineFollowUpOpen && (
+                    {!isInlineFollowUpOpen && !isInlineAiPrepOpen && (
                       <div className="lead-properties-header-actions">
                         {selectedLead.phone && (
                           <a
@@ -4902,6 +4938,15 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                             <CalendarClock size={18} strokeWidth={1.85} />
                           </button>
                         )}
+                        <button
+                          type="button"
+                          className="lead-prop-action-btn"
+                          onClick={() => switchDetailAiPrepMode(true)}
+                          title="AI Call Prep & Co-Pilot"
+                          aria-label="AI Call Prep & Co-Pilot"
+                        >
+                          <Bot size={18} strokeWidth={1.85} />
+                        </button>
                       </div>
                     )}
                     <button
@@ -4917,7 +4962,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 </div>
               </div>
 
-              {/* Morphing Modal Body: Schedule Follow-up vs Properties vs Activity Timeline */}
+              {/* Morphing Modal Body: Schedule Follow-up vs AI Call Prep vs Properties vs Activity Timeline */}
               {isInlineFollowUpOpen ? (
                 <form className="lead-properties-followup-form" onSubmit={handleInlineFollowUpSubmit}>
                   <div className="lead-properties-body lead-morph-view">
@@ -5004,6 +5049,21 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                     </button>
                   </div>
                 </form>
+              ) : isInlineAiPrepOpen ? (
+                <LeadInlineAiPrep
+                  lead={selectedLead}
+                  leads={leads}
+                  pipelinesList={pipelinesList}
+                  usersList={teamMembers}
+                  activities={leadActivities}
+                  followUps={followUps}
+                  currentUser={currentUser}
+                  onBack={() => switchDetailAiPrepMode(false)}
+                  onClose={() => closeDetailModal()}
+                  onRefreshFollowUps={() => {
+                    fetchFollowUps().then((data) => setFollowUps(data));
+                  }}
+                />
               ) : (
                 <>
                   {leadDetailTab === 'details' ? (
