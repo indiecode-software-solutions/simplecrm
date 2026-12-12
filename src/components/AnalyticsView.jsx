@@ -1664,18 +1664,13 @@ export default function AnalyticsView({
       });
     }
 
-    const baselineDailyBurn = metaAnalytics.dailyBurnRate || 606;
-
     buckets.forEach((b) => {
       if (b.date === todayKey && todaySpend > 0) {
         b.spend = todaySpend;
       } else if (dailySpendMap.has(b.date)) {
         b.spend = dailySpendMap.get(b.date);
       } else {
-        // Realistic campaign pacing fallback around daily burn rate (±15%) if API data is missing for that day
-        const seed = b.date.split('-').reduce((sum, part) => sum + parseInt(part, 10), 0);
-        const variation = 0.85 + (seed % 30) / 100; // 0.85 to 1.15
-        b.spend = Math.round(baselineDailyBurn * variation);
+        b.spend = 0;
       }
     });
 
