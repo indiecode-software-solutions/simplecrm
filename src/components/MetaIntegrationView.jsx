@@ -454,7 +454,7 @@ export default function MetaIntegrationView({ currentUser }) {
     if (!config.ad_account_id) return;
     setIsLoadingAdBudget(true);
     try {
-      const userTok = fbUserToken || readTenantString('crm_meta_user_token', null, activeCompanyId);
+      const userTok = fbUserToken || config.user_access_token || readTenantString('crm_meta_user_token', null, activeCompanyId);
       const waAccess = config.whatsapp_access_token;
       const b = await fetchAdAccountBudget(
         config.ad_account_id,
@@ -476,12 +476,12 @@ export default function MetaIntegrationView({ currentUser }) {
     if (config.is_connected && config.ad_account_id) {
       loadAdBudget();
     }
-  }, [config.is_connected, config.ad_account_id]);
+  }, [config.is_connected, config.ad_account_id, config.user_access_token]);
 
   // Auto-fetch accessible Ad Accounts when connected so switcher is always populated
   useEffect(() => {
     const fetchAccounts = async () => {
-      const userTok = fbUserToken || readTenantString('crm_meta_user_token', null, activeCompanyId);
+      const userTok = fbUserToken || config.user_access_token || readTenantString('crm_meta_user_token', null, activeCompanyId);
       const waAccess = config.whatsapp_access_token;
       const pageTok = config.access_token;
       try {
@@ -497,7 +497,7 @@ export default function MetaIntegrationView({ currentUser }) {
     if (config.is_connected) {
       fetchAccounts();
     }
-  }, [config.is_connected, config.whatsapp_access_token, config.access_token, fbUserToken]);
+  }, [config.is_connected, config.whatsapp_access_token, config.access_token, config.user_access_token, fbUserToken]);
 
   const handleSwitchAdAccount = async (newAccountId) => {
     if (!newAccountId) return;
@@ -540,7 +540,7 @@ export default function MetaIntegrationView({ currentUser }) {
     // Refresh budget for this newly selected ad account
     setIsLoadingAdBudget(true);
     try {
-      const userTok = fbUserToken || readTenantString('crm_meta_user_token', null, activeCompanyId);
+      const userTok = fbUserToken || config.user_access_token || readTenantString('crm_meta_user_token', null, activeCompanyId);
       const waAccess = config.whatsapp_access_token;
       const b = await fetchAdAccountBudget(
         cleanId,
@@ -666,7 +666,7 @@ export default function MetaIntegrationView({ currentUser }) {
   };
 
   const loadDatasets = async (actId, token, isUserAction = false) => {
-    const userTok = fbUserToken || readTenantString('crm_meta_user_token', null, activeCompanyId);
+    const userTok = fbUserToken || config.user_access_token || readTenantString('crm_meta_user_token', null, activeCompanyId);
     const primaryTok = userTok || token || config.whatsapp_access_token || config.access_token;
     if (!actId || !primaryTok) {
       if (isUserAction) {
@@ -893,10 +893,28 @@ export default function MetaIntegrationView({ currentUser }) {
             connected_page_name: data.connected_page_name || '',
             connected_account_name: data.connected_account_name || '',
             whatsapp_access_token: data.whatsapp_access_token || '',
+            user_access_token: data.user_access_token || '',
             dataset_id: data.dataset_id || '',
             capi_enabled: Boolean(data.capi_enabled),
             test_event_code: data.test_event_code || ''
           };
+
+          const localUserTok = readTenantString('crm_meta_user_token', null, companyId);
+          if (data.user_access_token) {
+            setFbUserToken(data.user_access_token);
+            writeTenantString('crm_meta_user_token', data.user_access_token, companyId);
+          } else if (localUserTok && data.id) {
+            // Backfill existing localStorage user token into Supabase so all users/origins sync
+            newConf.user_access_token = localUserTok;
+            supabase
+              .from('meta_config')
+              .update({ user_access_token: localUserTok, updated_at: new Date().toISOString() })
+              .eq('id', data.id)
+              .eq('company_id', companyId)
+              .then(() => {})
+              .catch(() => {});
+          }
+
           setConfig(newConf);
           writeTenantCache('crm_cached_meta_config', newConf, companyId);
 
@@ -907,8 +925,8 @@ export default function MetaIntegrationView({ currentUser }) {
           setCapiEnabled(Boolean(data.capi_enabled));
           setTestEventCode(data.test_event_code || '');
 
-          if (data.ad_account_id && data.access_token) {
-            loadDatasets(data.ad_account_id, data.access_token);
+          if (data.ad_account_id && (newConf.user_access_token || data.access_token)) {
+            loadDatasets(data.ad_account_id, newConf.user_access_token || data.access_token);
           }
           loadCapiLogs();
 
@@ -1115,6 +1133,7 @@ export default function MetaIntegrationView({ currentUser }) {
           connected_page_name: null,
           connected_account_name: null,
           access_token: '',
+          user_access_token: '',
           ad_account_id: '',
           lead_form_ids: []
         })
@@ -1130,9 +1149,12 @@ export default function MetaIntegrationView({ currentUser }) {
         connected_page_name: '',
         connected_account_name: '',
         access_token: '',
+        user_access_token: '',
         ad_account_id: '',
         lead_form_ids: ''
       }));
+      setFbUserToken('');
+      writeTenantString('crm_meta_user_token', '', companyId);
       setForms([]);
       setTokenHealth({ status: 'missing', message: 'No access token configured.', code: null, name: '' });
       setIsHealthBannerDismissed(false);
@@ -1201,6 +1223,15 @@ export default function MetaIntegrationView({ currentUser }) {
 
       setFbUserToken(effectiveUserToken);
       writeTenantString('crm_meta_user_token', effectiveUserToken, activeCompanyId);
+      if (rowId && activeCompanyId && effectiveUserToken) {
+        supabase
+          .from('meta_config')
+          .update({ user_access_token: effectiveUserToken, updated_at: new Date().toISOString() })
+          .eq('id', rowId)
+          .eq('company_id', activeCompanyId)
+          .then(() => {})
+          .catch(() => {});
+      }
 
       // Fetch managed Facebook Pages & Ad Accounts
       const [pages, adAccounts] = await Promise.all([
@@ -1407,11 +1438,13 @@ export default function MetaIntegrationView({ currentUser }) {
         a => String(a.account_id || a.id) === String(selectedAdAccountId)
       );
 
+      const resolvedUserToken = fbUserToken || readTenantString('crm_meta_user_token', null, companyId) || config.user_access_token || '';
       const formIds = chosenForms.map(f => f.id);
       const updatedConfig = {
         ...config,
         app_id: targetAppId,
         access_token: pageToken,
+        user_access_token: resolvedUserToken,
         is_connected: true,
         page_id: String(selectedPage.id),
         connected_page_name: selectedPage.name,
@@ -1425,6 +1458,7 @@ export default function MetaIntegrationView({ currentUser }) {
         company_id: companyId,
         app_id: targetAppId,
         access_token: pageToken,
+        user_access_token: resolvedUserToken,
         is_connected: true,
         page_id: String(selectedPage.id),
         connected_page_name: selectedPage.name,

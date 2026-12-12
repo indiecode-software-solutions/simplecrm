@@ -642,21 +642,23 @@ export const fetchAdAccountBudget = async (adAccountId, primaryToken, fallbackTo
     }
   }
 
-  // If candidate tokens were page tokens or failed, try fetching whatsapp_access_token from Supabase
+  // If candidate tokens were page tokens or failed, try fetching user_access_token / whatsapp_access_token from Supabase
   if (!accountData) {
     try {
       const companyId = getActiveCompanyId();
       const { data: dbConf } = companyId
         ? await supabase
             .from('meta_config')
-            .select('whatsapp_access_token')
+            .select('user_access_token, whatsapp_access_token')
             .eq('company_id', companyId)
             .limit(1)
             .maybeSingle()
         : { data: null };
 
-      const dbToken = dbConf?.whatsapp_access_token;
-      if (dbToken && !candidateTokens.includes(dbToken.trim())) {
+      const dbTokens = [dbConf?.user_access_token, dbConf?.whatsapp_access_token].filter(
+        (t) => t && typeof t === 'string' && t.trim().length > 15 && !candidateTokens.includes(t.trim())
+      );
+      for (const dbToken of dbTokens) {
         const res = await fetch(
           `https://graph.facebook.com/${API_VERSION}/${actId}?fields=name,account_id,account_status,disable_reason,currency,amount_spent,spend_cap,balance,funding_source_details&access_token=${dbToken.trim()}`
         );
@@ -664,6 +666,7 @@ export const fetchAdAccountBudget = async (adAccountId, primaryToken, fallbackTo
         if (data && !data.error && data.account_id) {
           accountData = data;
           activeToken = dbToken.trim();
+          break;
         } else if (data.error) {
           lastError = data.error;
         }

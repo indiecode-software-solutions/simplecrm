@@ -1131,14 +1131,19 @@ export default function DashboardView({
       }
       setHasConfiguredAdAccount(true);
 
+      const dbUserToken = metaConf?.user_access_token;
       const cachedUserToken = readTenantString('crm_meta_user_token', null, companyId);
       const waToken = metaConf?.whatsapp_access_token;
       const pageToken = metaConf?.access_token;
 
+      if (dbUserToken && dbUserToken !== cachedUserToken) {
+        writeTenantString('crm_meta_user_token', dbUserToken, companyId);
+      }
+
       const budget = await fetchAdAccountBudget(
         adAccountId,
-        cachedUserToken || waToken || pageToken,
-        [waToken, pageToken, cachedUserToken]
+        dbUserToken || cachedUserToken || waToken || pageToken,
+        [cachedUserToken, waToken, pageToken]
       );
 
       if (budget) {
