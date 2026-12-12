@@ -920,10 +920,6 @@ export default function AnalyticsView({
 
   const hasBudgetAccess = canViewAdBudget ?? (currentUser?.role === 'admin' || hasPermission(currentUser, 'admin', 'view_ad_budget') || hasPermission(currentUser, 'admin', 'manage_meta'));
 
-  if (isLoading) {
-    return <AnalyticsSkeleton isGlobal={isGlobal} />;
-  }
-
   const [timeRange, setTimeRange] = useState('14d');
   const [hoveredPoint, setHoveredPoint] = useState(null);
   const [hoveredDay, setHoveredDay] = useState(null);
@@ -2299,6 +2295,10 @@ export default function AnalyticsView({
       </div>
     </div>
   );
+
+  if (isLoading) {
+    return <AnalyticsSkeleton isGlobal={isGlobal} />;
+  }
 
   // User / Rep Scoped Layout (When isGlobal is false)
   if (!isGlobal) {
