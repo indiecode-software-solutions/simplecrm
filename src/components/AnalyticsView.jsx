@@ -23,12 +23,16 @@ const MONO_PALETTE = ['#0f172a', '#334155', '#64748b', '#94a3b8', '#cbd5e1'];
  * Once in view, it climbs smoothly from 0.0 to 1.0 using cubic ease-out deceleration.
  * Clamps at 1.0 so user interactions, hover tooltips, and scrolling never cause re-animations.
  */
-function useChartProgress(duration = 1600, triggerKey = '') {
+function useChartProgress(duration = 1600, triggerKey = '', isReady = true) {
   const containerRef = useRef(null);
   const [isInView, setIsInView] = useState(false);
   const [progress, setProgress] = useState(0);
 
   useEffect(() => {
+    if (!isReady) {
+      setIsInView(false);
+      return;
+    }
     const el = containerRef.current;
     if (!el) {
       setIsInView(true);
@@ -55,7 +59,7 @@ function useChartProgress(duration = 1600, triggerKey = '') {
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [isReady]);
 
   useEffect(() => {
     if (!isInView) return;
@@ -940,12 +944,16 @@ export default function AnalyticsView({
     const observer = new ResizeObserver(updateWidth);
     observer.observe(graphContainerRef.current);
     return () => observer.disconnect();
-  }, []);
+  }, [isLoading]);
 
   const repCardRef = useRef(null);
   const [isRepInView, setIsRepInView] = useState(false);
 
   useEffect(() => {
+    if (isLoading) {
+      setIsRepInView(false);
+      return;
+    }
     const el = repCardRef.current;
     if (!el) {
       setIsRepInView(true);
@@ -966,7 +974,7 @@ export default function AnalyticsView({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [isLoading]);
 
   // Set of names/emails of users explicitly marked as Sales Representatives in the permissions model
   const salesRepUserNames = useMemo(() => {
@@ -1524,7 +1532,7 @@ export default function AnalyticsView({
   }, [leads, salesRepUserNames]);
 
   // 5. Inflow by Day of Week filtered by selectedPipeline ('all' by default)
-  const [dayOfWeekCardRef, barProgress, isDayOfWeekRevealed] = useChartProgress(1600, selectedPipeline);
+  const [dayOfWeekCardRef, barProgress, isDayOfWeekRevealed] = useChartProgress(1600, selectedPipeline, !isLoading);
   const dayOfWeekData = useMemo(() => {
     const days = [
       { key: 'Mon', full: 'Monday' },
@@ -1684,7 +1692,7 @@ export default function AnalyticsView({
     return Math.ceil(max * 1.25);
   }, [timelineData]);
 
-  const [areaCardRef, timelineProgress, isAreaRevealed] = useChartProgress(1800, timeRange);
+  const [areaCardRef, timelineProgress, isAreaRevealed] = useChartProgress(1800, timeRange, !isLoading);
 
   const points = useMemo(() => {
     const n = timelineData.length;

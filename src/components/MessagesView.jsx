@@ -124,6 +124,20 @@ const isWithinDateRange = (dateStr, filter, startStr, endStr) => {
   return true;
 };
 
+const isSystemEmailLog = (log) => {
+  if (!log) return true;
+  if (log.lead_id) return false;
+  const tpl = String(log.template_name || '').trim().toLowerCase();
+  const subj = String(log.subject || '').trim().toLowerCase();
+  if (
+    /^(user invite|password reset otp|trial workspace welcome|workspace ready|otp|verification|welcome)/i.test(tpl) ||
+    /password reset code|welcome to the team|workspace ready|your account details/i.test(subj)
+  ) {
+    return true;
+  }
+  return false;
+};
+
 export default function MessagesView({ currentUser, onNavigateToLead }) {
   const [rawWhatsAppMessages, setRawWhatsAppMessages] = useState([]);
   const [rawEmailLogs, setRawEmailLogs] = useState([]);
@@ -249,7 +263,7 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
 
         if (isMounted) {
           if (Array.isArray(msgs)) setRawWhatsAppMessages(msgs);
-          if (Array.isArray(emails)) setRawEmailLogs(emails);
+          if (Array.isArray(emails)) setRawEmailLogs(emails.filter((e) => !isSystemEmailLog(e)));
           if (pipesRes.data) setPipelines(pipesRes.data);
           if (leadsRes.data) setLeadsList(leadsRes.data);
         }
@@ -318,7 +332,7 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'email_logs', filter: `company_id=eq.${companyId}` },
         (payload) => {
-          if (payload.new) {
+          if (payload.new && !isSystemEmailLog(payload.new)) {
             setRawEmailLogs((prev) => [payload.new, ...prev.filter((m) => m.id !== payload.new.id)]);
           }
         }
@@ -752,7 +766,7 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
           setSendEmailSuccess(false);
           // Refetch email logs so it appears instantly in the conversation thread
           const updatedLogs = await fetchEmailLogs();
-          setRawEmailLogs(updatedLogs);
+          setRawEmailLogs(Array.isArray(updatedLogs) ? updatedLogs.filter((e) => !isSystemEmailLog(e)) : []);
           window.dispatchEvent(
             new CustomEvent('crm-email-sent', {
               detail: { to: activeConversation.email, leadId: activeConversation.leadId }
