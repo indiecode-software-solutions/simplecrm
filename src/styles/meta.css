@@ -25,7 +25,7 @@
   flex-direction: column;
   width: 100%;
   height: 100%;
-  background-color: #ffffff;
+  background-color: var(--bg-main, ghostwhite);
   box-sizing: border-box;
   overflow: hidden;
 }
@@ -2384,7 +2384,7 @@
   min-width: 0;
   height: 100%;
   overflow-y: auto;
-  background-color: #ffffff;
+  background-color: var(--bg-main, ghostwhite);
 }
 
 .meta-content-pane .meta-inner {
@@ -3788,7 +3788,7 @@
    ========================================================================== */
 
 .meta-content-pane.fb-ads-pane {
-  background-color: #fbfcfd;
+  background-color: var(--bg-main, ghostwhite);
 }
 
 .meta-inner.fb-ads-inner {

@@ -10,7 +10,7 @@
   height: 100%;
   min-height: 0;
   box-sizing: border-box;
-  background-color: #f8fafc;
+  background-color: var(--bg-main, ghostwhite);
   overflow: hidden;
   animation: stickyFadeIn 0.15s ease-out;
 }
