@@ -63,8 +63,17 @@ export default function AiAssistantWidget({
   const morphOriginRectRef = useRef(null);
   const isClosingRef = useRef(false);
   const closeTimerRef = useRef(null);
-  const messagesEndRef = useRef(null);
+  const feedScrollRef = useRef(null);
   const textareaRef = useRef(null);
+
+  // Scroll only the chat feed. `scrollIntoView` also scrolls `overflow: hidden`
+  // ancestors (the modal body) programmatically, which pushed the whole feed out
+  // of view and made freshly sent messages look invisible/glitched.
+  const scrollFeedToBottom = useCallback((behavior = 'smooth') => {
+    const el = feedScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  }, []);
 
   const isMobileScreen = typeof window !== 'undefined' && window.innerWidth <= 768;
 
@@ -289,7 +298,7 @@ export default function AiAssistantWidget({
       setStreamingMsgId(assistantMsgId);
 
       setTimeout(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        scrollFeedToBottom('smooth');
       }, 30);
 
       try {
@@ -345,10 +354,7 @@ export default function AiAssistantWidget({
         });
 
         requestAnimationFrame(() => {
-          const rowEl = document.getElementById(`msg-${assistantMsgId}`);
-          if (rowEl) {
-            rowEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-          }
+          scrollFeedToBottom('smooth');
         });
 
         logAiInteraction({
@@ -378,7 +384,7 @@ export default function AiAssistantWidget({
         setStreamingMsgId(null);
       }
     },
-    [inputQuery, isTyping, leads, deals, pipelinesList, usersList, currentUser, messages, activities, activeTab, adminSubTab, adBudget]
+    [inputQuery, isTyping, leads, deals, pipelinesList, usersList, currentUser, messages, activities, activeTab, adminSubTab, adBudget, scrollFeedToBottom]
   );
 
   // Voice-to-CRM (streams live into input box, auto-submits as soon as speaking ends)
@@ -425,7 +431,7 @@ export default function AiAssistantWidget({
       }
     ]);
     setTimeout(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      scrollFeedToBottom('smooth');
     }, 40);
   };
 
@@ -526,6 +532,7 @@ export default function AiAssistantWidget({
             >
               {/* Scrollable Body */}
               <div className="crm-ai-modal-body">
+                <div className="crm-ai-modal-scroll" ref={feedScrollRef}>
                 {messages.length === 0 ? (
                   <div className="crm-ai-home-view">
                     {/* Live Briefing Pulse Strip */}
@@ -675,10 +682,9 @@ export default function AiAssistantWidget({
                         </div>
                       </div>
                     )}
-
-                    <div ref={messagesEndRef} />
                   </div>
                 )}
+                </div>
               </div>
 
               {/* Command & Voice Input Footer */}
@@ -689,40 +695,45 @@ export default function AiAssistantWidget({
                     <span>Listening... speak naturally, auto-submits when you pause ({voice.elapsedSec}s)</span>
                   </div>
                 )}
-                <div className="crm-ai-input-shell">
-                  <textarea
-                    ref={textareaRef}
-                    placeholder="Ask anything, search leads, or dictate a post-call update..."
-                    value={inputQuery}
-                    onChange={(e) => setInputQuery(e.target.value)}
-                    onKeyDown={handleKeyDown}
-                    rows={1}
-                  />
+                <div className="crm-ai-input-row">
+                  <div className="crm-ai-input-island">
+                    <div className="crm-ai-input-shell">
+                      <textarea
+                        ref={textareaRef}
+                        placeholder="Ask anything, search leads, or dictate a post-call update..."
+                        value={inputQuery}
+                        onChange={(e) => setInputQuery(e.target.value)}
+                        onKeyDown={handleKeyDown}
+                        rows={1}
+                      />
 
-                  <div className="crm-ai-input-controls">
-                    {voice.isSupported && (
-                      <button
-                        type="button"
-                        className={`crm-ai-mic-btn ${voice.isListening ? 'is-recording' : ''}`}
-                        onClick={voice.toggleListening}
-                        disabled={isTyping}
-                        title={voice.isListening ? 'Stop & send voice update' : 'Voice-to-CRM update'}
-                        aria-label={voice.isListening ? 'Stop recording' : 'Start voice input'}
-                      >
-                        {voice.isListening ? <Square size={13} fill="currentColor" /> : <Mic size={15} strokeWidth={2} />}
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      className="crm-ai-send-btn"
-                      onClick={() => handleSendMessage()}
-                      disabled={!inputQuery.trim() || isTyping}
-                      aria-label="Send message"
-                    >
-                      <Send size={14} strokeWidth={2} />
-                    </button>
+                      <div className="crm-ai-input-controls">
+                        {voice.isSupported && (
+                          <button
+                            type="button"
+                            className={`crm-ai-mic-btn ${voice.isListening ? 'is-recording' : ''}`}
+                            onClick={voice.toggleListening}
+                            disabled={isTyping}
+                            title={voice.isListening ? 'Stop & send voice update' : 'Voice-to-CRM update'}
+                            aria-label={voice.isListening ? 'Stop recording' : 'Start voice input'}
+                          >
+                            {voice.isListening ? <Square size={13} fill="currentColor" /> : <Mic size={15} strokeWidth={2} />}
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
+
+                  <button
+                    type="button"
+                    className="crm-ai-send-btn crm-ai-send-btn-labeled"
+                    onClick={() => handleSendMessage()}
+                    disabled={!inputQuery.trim() || isTyping}
+                    aria-label="Send message"
+                  >
+                    <Send size={15} strokeWidth={2} />
+                    <span>Send</span>
+                  </button>
                 </div>
               </div>
             </div>

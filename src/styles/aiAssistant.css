@@ -243,16 +243,12 @@
 .crm-ai-command-modal {
   width: 100%;
   max-width: 780px;
-  height: min(680px, calc(100dvh - 44px));
-  background: var(--bg-main, ghostwhite);
-  border: 1px solid #b0b0b0;
-  border-radius: 14px;
-  box-shadow: 0 24px 54px -16px rgba(15, 23, 42, 0.26);
+  height: min(740px, calc(100dvh - 44px));
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  gap: 14px;
+  overflow: visible;
   animation: crmAiModalScaleIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: transform, opacity;
   font-family: var(--font-family, 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif);
 }
 
@@ -260,7 +256,7 @@
   animation: none;
 }
 
-.crm-ai-command-modal.is-morph-content-hidden .crm-ai-modal-body,
+.crm-ai-command-modal.is-morph-content-hidden .crm-ai-modal-body > *,
 .crm-ai-command-modal.is-morph-content-hidden .crm-ai-modal-footer {
   opacity: 0;
 }
@@ -280,16 +276,32 @@
   }
 }
 
-/* Modal Body */
+/* Modal Body — the detached white "model" card */
 .crm-ai-modal-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background-color: #ffffff;
+  border: 1px solid #b0b0b0;
+  border-radius: 14px;
+  box-shadow: 0 24px 54px -16px rgba(15, 23, 42, 0.26);
+  transition: opacity 0.16s ease 0.05s;
+}
+
+.crm-ai-modal-scroll {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  transition: opacity 0.16s ease 0.05s;
 }
 
 .crm-ai-home-view {
@@ -1068,11 +1080,11 @@
   40% { transform: scale(1); opacity: 1; }
 }
 
-/* Command Modal Footer Input Bar */
+/* Command Modal Footer Input Bar — sits outside the model card */
 .crm-ai-modal-footer {
-  padding: 12px 20px 14px;
-  background: #ffffff;
-  border-top: 1px solid #e5e7eb;
+  padding: 0px 12px;
+  background: transparent;
+  border-top: none;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -1100,6 +1112,137 @@
 @keyframes crmAiVoicePulse {
   0%, 100% { transform: scale(1); opacity: 1; }
   50% { transform: scale(1.35); opacity: 0.55; }
+}
+
+/* ========================================================
+   Floating "Island" Command Input — Google-style glow ring
+   ======================================================== */
+@property --crm-ai-glow-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.crm-ai-input-island {
+  position: relative;
+  isolation: isolate;
+  border-radius: 26px;
+  box-shadow: 0 12px 34px -14px rgba(15, 23, 42, 0.3);
+}
+
+/* Rotating multi-color halo that bleeds out from behind the island */
+.crm-ai-input-island::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--crm-ai-glow-angle),
+    #4285f4 0deg,
+    #9b72cb 72deg,
+    #d96570 144deg,
+    #fbbc05 216deg,
+    #34a853 288deg,
+    #4285f4 360deg
+  );
+  filter: blur(8px);
+  opacity: 0.55;
+  z-index: -1;
+  pointer-events: none;
+  animation: crmAiGlowSpin 7s linear infinite;
+  transition: opacity 0.35s ease, filter 0.35s ease;
+}
+
+.crm-ai-input-island:focus-within::before {
+  opacity: 0.92;
+  filter: blur(10px);
+  animation-duration: 4.5s;
+}
+
+.crm-ai-input-island .crm-ai-input-shell {
+  position: relative;
+  align-items: center;
+  border-radius: 26px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  padding: 8px 9px 8px 20px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.crm-ai-input-island .crm-ai-input-shell:focus-within {
+  border-color: rgba(66, 133, 244, 0.45);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 0 0 4px rgba(66, 133, 244, 0.1);
+}
+
+.crm-ai-input-island .crm-ai-input-shell textarea {
+  font-size: 15px;
+  line-height: 1.55;
+  padding: 6px 0;
+}
+
+.crm-ai-input-island .crm-ai-mic-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+
+/* Input row: glowing field + detached Send button */
+.crm-ai-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.crm-ai-input-row .crm-ai-input-island {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.crm-ai-input-row .crm-ai-send-btn-labeled {
+  flex-shrink: 0;
+  width: auto;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 22px;
+  background: #0f172a;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background-color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
+}
+
+.crm-ai-input-row .crm-ai-send-btn-labeled:hover:not(:disabled) {
+  background: #1e293b;
+}
+
+.crm-ai-input-row .crm-ai-send-btn-labeled:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.crm-ai-input-row .crm-ai-send-btn-labeled:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+@keyframes crmAiGlowSpin {
+  from { --crm-ai-glow-angle: 0deg; }
+  to { --crm-ai-glow-angle: 360deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crm-ai-input-island::before {
+    animation: none;
+  }
 }
 
 .crm-ai-input-shell {
@@ -1241,15 +1384,34 @@
   }
 
   .crm-ai-modal-backdrop {
-    padding: 0;
-    align-items: flex-end;
+    padding: 12px;
+    align-items: center;
   }
 
   .crm-ai-command-modal {
     max-width: 100%;
-    height: 92dvh;
-    border-radius: 16px 16px 0 0;
-    border-bottom: none;
+    height: calc(100dvh - 24px);
+    gap: 10px;
+  }
+
+  .crm-ai-modal-footer {
+    padding: 0;
+  }
+
+  .crm-ai-input-island,
+  .crm-ai-input-island .crm-ai-input-shell {
+    border-radius: 22px;
+  }
+
+  .crm-ai-input-row {
+    gap: 8px;
+  }
+
+  .crm-ai-input-row .crm-ai-send-btn-labeled {
+    padding: 0 14px;
+    gap: 6px;
+    font-size: 13px;
+    border-radius: 22px;
   }
 
   .crm-ai-pulse-grid {
