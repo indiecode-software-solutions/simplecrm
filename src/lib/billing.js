@@ -71,6 +71,17 @@ export function isWithinRenewalGrace(company) {
 }
 
 /**
+ * Returns whole days remaining in the 3-day renewal grace window (0 if not in grace).
+ */
+export function getRenewalGraceDaysLeft(company) {
+  if (!isWithinRenewalGrace(company)) return 0;
+  const endMs = new Date(company.current_period_end).getTime();
+  const diffMs = endMs + PAST_DUE_GRACE_MS - Date.now();
+  if (diffMs <= 0) return 0;
+  return Math.max(1, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
+}
+
+/**
  * Returns whole days remaining in the current paid billing cycle.
  */
 export function getBillingCycleDaysLeft(company) {

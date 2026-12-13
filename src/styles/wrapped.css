@@ -1583,32 +1583,168 @@
   flex-shrink: 0;
 }
 
-/* Header Launch Chip in Dashboard */
-.header-wrapped-btn {
-  height: 30px;
-  padding: 0 14px 0 10px;
-  border-radius: 6px;
-  border: var(--border-main-section);
-  background: transparent;
-  color: #334155;
-  font-size: 12px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease;
+/* Sidebar Bottom Simply Rewind Card */
+.sidebar-rewind-wrap {
+  width: 100%;
+  margin-top: 8px;
+  margin-bottom: 4px;
 }
 
-.header-wrapped-btn svg {
-  width: 1.15em;
-  height: 1.15em;
+.sidebar-rewind-card {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #0b1120 0%, #172554 58%, #1e1b4b 100%);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.sidebar-rewind-glow {
+  position: absolute;
+  top: -22px;
+  right: -18px;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(96, 165, 250, 0.45) 0%, rgba(129, 140, 248, 0.18) 48%, transparent 72%);
+  pointer-events: none;
+  transition: transform 0.35s ease, opacity 0.35s ease;
+}
+
+.sidebar-rewind-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 20%, rgba(255, 255, 255, 0.16) 50%, transparent 80%);
+  pointer-events: none;
+  transform: translateX(-120%);
+  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sidebar-rewind-card:hover {
+  transform: translateY(-1px);
+  border-color: rgba(147, 197, 253, 0.45);
+  box-shadow: 0 8px 20px -6px rgba(15, 23, 42, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.sidebar-rewind-card:hover::after {
+  transform: translateX(120%);
+}
+
+.sidebar-rewind-card:hover .sidebar-rewind-glow {
+  transform: scale(1.18);
+}
+
+.sidebar-rewind-card:hover .sidebar-rewind-arrow {
+  transform: translate(2px, -2px);
+}
+
+.sidebar-rewind-card:active {
+  transform: scale(0.98);
+}
+
+.sidebar-rewind-card:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
+.sidebar-rewind-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.sidebar-rewind-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.sidebar-rewind-collapsed-icon {
+  display: none;
+  position: relative;
+  z-index: 1;
+  color: #ffffff;
   flex-shrink: 0;
 }
 
-.header-wrapped-btn:hover {
-  color: #0f172a;
-  border-color: rgb(0 0 0 / 0.24);
+.sidebar-rewind-arrow {
+  margin-left: auto;
+  color: rgba(255, 255, 255, 0.72);
+  flex-shrink: 0;
+  transition: transform 0.2s ease, color 0.2s ease;
+}
+
+.sidebar-rewind-text {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar-rewind-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  line-height: 1.25;
+}
+
+.sidebar-rewind-sub {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: rgba(203, 213, 225, 0.78);
+  line-height: 1.25;
+}
+
+/* Collapsed sidebar support (Admin / Operations tabs) */
+.dashboard-sidebar-left.collapsed .sidebar-rewind-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 6px;
+  margin-bottom: 2px;
+}
+
+.dashboard-sidebar-left.collapsed .sidebar-rewind-card {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 8px;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+}
+
+.dashboard-sidebar-left.collapsed .sidebar-rewind-row {
+  display: none;
+}
+
+.dashboard-sidebar-left.collapsed .sidebar-rewind-collapsed-icon {
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-rewind-card,
+  .sidebar-rewind-card::after,
+  .sidebar-rewind-glow,
+  .sidebar-rewind-arrow {
+    transition: none;
+  }
 }
 
 /* ========================================================

@@ -194,11 +194,9 @@
 /* Three-Column Workspace Area (Fixed Screen Height) */
 .dashboard-workspace {
   display: flex;
-  flex: 1;
+  flex: 1 1 0%;
   min-height: 0; /* Ensures flex children can scroll */
   width: 100%;
-  height: calc(100dvh - 64px);
-  max-height: calc(100dvh - 64px);
   overflow: hidden;
   background-color: var(--bg-chrome);
 }
@@ -1368,9 +1366,12 @@
     padding-bottom: 0;
   }
 
+  .dashboard-root.has-top-banner .dashboard-header {
+    height: 56px;
+    padding-top: 0;
+  }
+
   .dashboard-workspace {
-    height: calc(100dvh - 56px - env(safe-area-inset-top, 0px));
-    max-height: calc(100dvh - 56px - env(safe-area-inset-top, 0px));
     overflow-x: hidden;
     max-width: 100vw;
   }

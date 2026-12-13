@@ -1778,6 +1778,37 @@
   border: 1px solid #fecaca;
 }
 
+/* Renewal Grace Full-Width Top Banner */
+.renewal-grace-banner {
+  width: 100%;
+  flex-shrink: 0;
+  min-height: 38px;
+  padding: 6px 20px;
+  background-color: #fef08a;
+  border-bottom: 1px solid #eab308;
+  color: #422006;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  box-sizing: border-box;
+  z-index: 20;
+}
+
+.renewal-grace-banner-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  line-height: 1.35;
+}
+
+.renewal-grace-banner-content svg {
+  flex-shrink: 0;
+  color: #854d0e;
+}
+
 /* Header Controls */
 .header-trial-chip {
   display: inline-flex;
@@ -1839,7 +1870,83 @@
   font-weight: 600;
 }
 
+.header-billing-btn.grace-highlight {
+  position: relative;
+  background: #ffffff;
+  border-color: #f59e0b;
+  color: #0f172a;
+  font-weight: 600;
+  animation: billingGracePulse 2.4s ease-out infinite;
+}
+
+.header-billing-btn.grace-highlight svg {
+  color: #0f172a;
+}
+
+.header-billing-btn.grace-highlight:hover {
+  background: #fffbeb;
+  border-color: #d97706;
+  color: #0f172a;
+}
+
+.header-billing-pulse-dot {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  flex-shrink: 0;
+}
+
+.header-billing-pulse-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: #f59e0b;
+  animation: billingDotPing 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+@keyframes billingGracePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.32);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(245, 158, 11, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+  }
+}
+
+@keyframes billingDotPing {
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  75%,
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .header-billing-btn.grace-highlight,
+  .header-billing-pulse-dot::after {
+    animation: none;
+  }
+
+  .header-billing-pulse-dot::after {
+    opacity: 0;
+  }
+}
+
 @media (max-width: 768px) {
+  .renewal-grace-banner {
+    padding-top: calc(6px + env(safe-area-inset-top, 0px));
+  }
+
   .billing-search-region,
   .billing-search-wrapper,
   .billing-search-wrapper .admin-search-input {
@@ -1859,6 +1966,15 @@
 }
 
 @media (max-width: 640px) {
+  .renewal-grace-banner {
+    flex-wrap: wrap;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
+    gap: 8px;
+    justify-content: center;
+    text-align: center;
+    font-size: 0.75rem;
+  }
+
   .billing-overview-card {
     padding: 18px;
   }

@@ -56,7 +56,7 @@ import ProspectingView from './ProspectingView';
 import { checkAndRunDiscoveryAutopilot } from '../lib/coldDiscoveryScraper';
 import { supabase } from '../lib/supabase';
 import { getActiveCompany, getActiveCompanyId, tenantStorageKey, readTenantCache, writeTenantCache, readTenantString } from '../lib/tenant';
-import { getTrialDaysRemaining, isWithinRenewalGrace } from '../lib/billing';
+import { getTrialDaysRemaining, isWithinRenewalGrace, getRenewalGraceDaysLeft } from '../lib/billing';
 import BillingSeatsView from './billing/BillingSeatsView';
 import '../styles/billing.css';
 import { hasPermission, getDashboardScope, getAnalyticsScope, canUserManageBilling } from '../lib/permissions';
@@ -243,10 +243,10 @@ export default function DashboardView({
     isConversionMode
       ? 'users'
       : (initialLoc.adminSub === 'routing' || initialLoc.adminSub === 'automations' || initialLoc.adminSub === 'meta')
-      ? 'integrations'
-      : (initialLoc.adminSub && initialLoc.adminSub !== 'billing'
-        ? initialLoc.adminSub
-        : (canManageUsers ? 'users' : 'integrations'))
+        ? 'integrations'
+        : (initialLoc.adminSub && initialLoc.adminSub !== 'billing'
+          ? initialLoc.adminSub
+          : (canManageUsers ? 'users' : 'integrations'))
   );
   const [operationsSubTab, setOperationsSubTab] = useState(
     initialLoc.operationsSub || 'overview'
@@ -285,7 +285,7 @@ export default function DashboardView({
 
     try {
       sessionStorage.setItem('lateron_prefill', JSON.stringify(prefill));
-    } catch (e) {}
+    } catch (e) { }
 
     setLaterOnPrefill(prefill);
     navigateTo('LaterOn');
@@ -308,8 +308,8 @@ export default function DashboardView({
         activeTab === 'Admin' && (canManageUsers || user.role === 'admin')
           ? 'Admin'
           : canManageBilling
-          ? 'Billing'
-          : conversionFallbackTab;
+            ? 'Billing'
+            : conversionFallbackTab;
       if (activeTab !== targetTab || (targetTab === 'Admin' && adminSubTab !== 'users')) {
         navigateTo(targetTab, 'users');
       }
@@ -949,9 +949,9 @@ export default function DashboardView({
     const scopedActivities = isDashboardGlobal
       ? activities
       : activities.filter((act) => {
-          const assigned = (act.assigned_to || '').toLowerCase().trim();
-          return !assigned || assigned === userName || assigned === userEmail || (userId && assigned === userId);
-        });
+        const assigned = (act.assigned_to || '').toLowerCase().trim();
+        return !assigned || assigned === userName || assigned === userEmail || (userId && assigned === userId);
+      });
 
     scopedActivities.forEach((act) => {
       items.push({
@@ -1200,1144 +1200,958 @@ export default function DashboardView({
   const calendarDays = Array.from({ length: 31 }, (_, i) => i + 1);
   const leadingBlanks = [null, null, null, null]; // Sun, Mon, Tue, Wed are blank before Oct 1 (Thu)
 
+  const renewalGraceCompany = activeCompanyProp || getActiveCompany();
+  const showRenewalGraceBanner =
+    (user?.role === 'admin' || canManageBilling) &&
+    activeTab !== 'Billing' &&
+    !isConversionMode &&
+    isWithinRenewalGrace(renewalGraceCompany);
+  const renewalGraceDaysLeft = showRenewalGraceBanner ? getRenewalGraceDaysLeft(renewalGraceCompany) : 0;
+
   return (
-    <div className="dashboard-root">
-      {/* Top Header */}
-      <header className="dashboard-header">
-        <div className="header-left-cluster">
-          <div
-            className="header-brand-wrap"
-            onClick={() => navigateTo('Dashboard')}
-            title="Go to Dashboard"
-          >
-            <img src="/logo_cropped.png" alt="simplecrm Logo" className="header-brand-logo" />
-            <span className="header-brand">simplecrm</span>
-          </div>
-          <nav className="header-breadcrumb" aria-label="Breadcrumb">
-            <span style={{ cursor: 'pointer' }} onClick={() => navigateTo('Dashboard')}>CRM</span>
-            <span className="breadcrumb-separator">/</span>
-            {activeTab === 'Admin' ? (
-              <>
-                <span
-                  className="breadcrumb-parent"
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => navigateTo('Admin', 'users')}
-                >
-                  Admin
-                </span>
-                <span className="breadcrumb-separator">/</span>
-                <span className="breadcrumb-current">
-                  {adminSubTab === 'integrations'
-                    ? 'Integrations'
-                    : adminSubTab === 'users'
-                    ? 'Users'
-                    : adminSubTab === 'discovery' || adminSubTab === 'cold_engine'
-                    ? 'Discovery'
-                    : adminSubTab.charAt(0).toUpperCase() + adminSubTab.slice(1)}
-                </span>
-              </>
-            ) : activeTab === 'Operations' ? (
-              <>
-                <span
-                  className="breadcrumb-parent"
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => navigateTo('Operations', 'overview')}
-                >
-                  Operations
-                </span>
-                <span className="breadcrumb-separator">/</span>
-                <span className="breadcrumb-current">
-                  {OPERATIONS_SUBTABS.find((s) => s.id === operationsSubTab)?.label || 'Overview'}
-                </span>
-              </>
-            ) : (
-              <span className="breadcrumb-current">
-                {activeTab === 'Todos' ? "To-Do's" : activeTab === 'LaterOn' ? 'LaterOn' : activeTab === 'Prospecting' ? 'Discovery' : activeTab}
+      <div className={`dashboard-root ${showRenewalGraceBanner ? 'has-top-banner' : ''}`}>
+        {/* Full-width Renewal Grace Top Banner */}
+        {showRenewalGraceBanner && (
+          <div className="renewal-grace-banner" role="alert">
+            <div className="renewal-grace-banner-content">
+              <AlertTriangle size={14} strokeWidth={2.2} />
+              <span>
+                Renewal grace period: <strong>{renewalGraceDaysLeft} {renewalGraceDaysLeft === 1 ? 'day' : 'days'} left</strong> before workspace access is paused.
+                {canManageBilling ? ' Open Billing below to renew.' : ' Contact a billing manager to renew.'}
               </span>
-            )}
-          </nav>
-        </div>
+            </div>
+          </div>
+        )}
 
-        <div className="header-right-cluster">
-          {rewindLive && (
-            <button
-              type="button"
-              className="header-wrapped-btn"
-              onClick={() => setIsWrappedOpen(true)}
-              title="Open Simply Rewind"
+        {/* Top Header */}
+        <header className="dashboard-header">
+          <div className="header-left-cluster">
+            <div
+              className="header-brand-wrap"
+              onClick={() => navigateTo('Dashboard')}
+              title="Go to Dashboard"
             >
-              <TrendingUp size={13} strokeWidth={2.2} />
-              <span>Simply Rewind</span>
-            </button>
-          )}
-          {(() => {
-            const canSeeTrialChip = user?.role === 'admin' || canManageBilling;
-            if (!canSeeTrialChip || activeTab === 'Billing') return null;
-            const comp = activeCompanyProp || getActiveCompany();
-            if (!comp || comp.is_billing_exempt) return null;
-            const status = String(comp.subscription_status || '').toLowerCase();
-            const inGrace = isWithinRenewalGrace(comp);
-            let chipLabel = null;
-            let isUrgent = false;
+              <img src="/logo_cropped.png" alt="simplecrm Logo" className="header-brand-logo" />
+              <span className="header-brand">simplecrm</span>
+            </div>
+            <nav className="header-breadcrumb" aria-label="Breadcrumb">
+              <span style={{ cursor: 'pointer' }} onClick={() => navigateTo('Dashboard')}>CRM</span>
+              <span className="breadcrumb-separator">/</span>
+              {activeTab === 'Admin' ? (
+                <>
+                  <span
+                    className="breadcrumb-parent"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => navigateTo('Admin', 'users')}
+                  >
+                    Admin
+                  </span>
+                  <span className="breadcrumb-separator">/</span>
+                  <span className="breadcrumb-current">
+                    {adminSubTab === 'integrations'
+                      ? 'Integrations'
+                      : adminSubTab === 'users'
+                        ? 'Users'
+                        : adminSubTab === 'discovery' || adminSubTab === 'cold_engine'
+                          ? 'Discovery'
+                          : adminSubTab.charAt(0).toUpperCase() + adminSubTab.slice(1)}
+                  </span>
+                </>
+              ) : activeTab === 'Operations' ? (
+                <>
+                  <span
+                    className="breadcrumb-parent"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => navigateTo('Operations', 'overview')}
+                  >
+                    Operations
+                  </span>
+                  <span className="breadcrumb-separator">/</span>
+                  <span className="breadcrumb-current">
+                    {OPERATIONS_SUBTABS.find((s) => s.id === operationsSubTab)?.label || 'Overview'}
+                  </span>
+                </>
+              ) : (
+                <span className="breadcrumb-current">
+                  {activeTab === 'Todos' ? "To-Do's" : activeTab === 'LaterOn' ? 'LaterOn' : activeTab === 'Prospecting' ? 'Discovery' : activeTab}
+                </span>
+              )}
+            </nav>
+          </div>
 
-            if (isConversionMode) {
-              chipLabel = comp.current_period_end ? 'Renewal Required' : 'Trial Ended';
-              isUrgent = true;
-            } else if (inGrace) {
-              chipLabel = 'Renewal Grace';
-              isUrgent = true;
-            } else if (status === 'trialing' || status === 'pilot_extended') {
-              const daysLeft = getTrialDaysRemaining(comp);
-              if (daysLeft <= 0) return null;
-              chipLabel = `${status === 'pilot_extended' ? 'Pilot' : 'Trial'}: ${daysLeft}d left`;
-              isUrgent = daysLeft <= 3;
-            } else {
-              return null;
-            }
+          <div className="header-right-cluster">
+            {(() => {
+              const canSeeTrialChip = user?.role === 'admin' || canManageBilling;
+              if (!canSeeTrialChip || activeTab === 'Billing') return null;
+              const comp = activeCompanyProp || getActiveCompany();
+              if (!comp || comp.is_billing_exempt) return null;
+              const status = String(comp.subscription_status || '').toLowerCase();
+              let chipLabel = null;
+              let isUrgent = false;
 
-            if (canManageBilling) {
+              if (isConversionMode) {
+                chipLabel = comp.current_period_end ? 'Renewal Required' : 'Trial Ended';
+                isUrgent = true;
+              } else if (status === 'trialing' || status === 'pilot_extended') {
+                const daysLeft = getTrialDaysRemaining(comp);
+                if (daysLeft <= 0) return null;
+                chipLabel = `${status === 'pilot_extended' ? 'Pilot' : 'Trial'}: ${daysLeft}d left`;
+                isUrgent = daysLeft <= 3;
+              } else {
+                return null;
+              }
+
+              if (canManageBilling) {
+                return (
+                  <button
+                    type="button"
+                    className={`header-trial-chip ${isUrgent ? 'urgent' : ''}`}
+                    onClick={() => navigateTo('Billing')}
+                    title="Manage billing & active users"
+                  >
+                    <span>{chipLabel}</span>
+                  </button>
+                );
+              }
+
               return (
-                <button
-                  type="button"
-                  className={`header-trial-chip ${isUrgent ? 'urgent' : ''}`}
-                  onClick={() => navigateTo('Billing')}
-                  title="Manage billing & active users"
+                <span
+                  className={`header-trial-chip readonly ${isUrgent ? 'urgent' : ''}`}
+                  title="Contact a workspace billing manager to activate or renew billing"
                 >
                   <span>{chipLabel}</span>
-                </button>
+                </span>
               );
-            }
-
-            return (
-              <span
-                className={`header-trial-chip readonly ${isUrgent ? 'urgent' : ''}`}
-                title="Contact a workspace billing manager to activate or renew billing"
-              >
-                <span>{chipLabel}</span>
-              </span>
-            );
-          })()}
-          {canManageBilling && (
-            <button
-              type="button"
-              className={`header-billing-btn ${activeTab === 'Billing' ? 'active' : ''}`}
-              onClick={() => navigateTo('Billing')}
-              title="Billing & Seats"
-            >
-              <CreditCard size={15} strokeWidth={1.75} />
-              <span>Billing</span>
-            </button>
-          )}
-          {canViewAdBudget && (
-            adBudget ? (
-              <div
-                className={`header-meta-budget-chip ${adBudget.statusBadge}`}
-                onClick={() => {
-                  if (adBudget.isExhausted) {
-                    window.open(
-                      `https://adsmanager.facebook.com/billing_hub/payment_settings?act=${adBudget.accountId.replace(/^act_/, '')}`,
-                      '_blank'
-                    );
-                  } else if (hasAdminAccess) {
-                    navigateTo('Admin', 'integrations');
-                  }
-                }}
+            })()}
+            {canManageBilling && (
+              <button
+                type="button"
+                className={`header-billing-btn ${activeTab === 'Billing' ? 'active' : ''} ${showRenewalGraceBanner ? 'grace-highlight' : ''}`}
+                onClick={() => navigateTo('Billing')}
                 title={
-                  adBudget.isExhausted
-                    ? 'Meta Ad Budget Exhausted! Click to top up in Ads Manager'
-                    : `Meta Ad Budget: ${formatCurrency(adBudget.prepaidBalance ?? adBudget.remainingSpendCap ?? adBudget.amountSpent, adBudget.currency)}`
+                  showRenewalGraceBanner
+                    ? `Renewal grace period: ${renewalGraceDaysLeft} ${renewalGraceDaysLeft === 1 ? 'day' : 'days'} left — click to renew`
+                    : 'Billing & Seats'
                 }
               >
-                <span className="chip-dot" />
-                <span className="chip-label-prefix">Ad Budget:</span>
-                <strong>
-                  {formatCurrency(adBudget.prepaidBalance ?? adBudget.remainingSpendCap ?? 0, adBudget.currency)}
-                </strong>
-              </div>
-            ) : (isBudgetLoading && hasConfiguredAdAccount) ? (
-              <Skeleton width="130px" height="28px" borderRadius="14px" />
-            ) : null
-          )}
-          <button
-            type="button"
-            className="header-icon-btn"
-            aria-label="Help & Support"
-            onClick={() => setIsSupportDrawerOpen(true)}
-            title="Help, Suggestions & Support"
-          >
-            <Headset size={18} strokeWidth={1.5} />
-          </button>
-
-          <button
-            type="button"
-            className="header-icon-btn"
-            aria-label="Notifications"
-            onClick={() => {
-              setIsNotifDrawerOpen((prev) => !prev);
-              if (!isNotifDrawerOpen) {
-                markAllNotificationsRead();
-              }
-            }}
-            title="Notifications & Alerts"
-          >
-            <Bell size={18} strokeWidth={1.5} />
-            {notifications.filter((n) => !n.read).length > 0 && (
-              <span className="header-icon-badge">
-                {notifications.filter((n) => !n.read).length}
-              </span>
+                {showRenewalGraceBanner && <span className="header-billing-pulse-dot" aria-hidden="true" />}
+                <CreditCard size={15} strokeWidth={1.75} />
+                <span>Billing</span>
+              </button>
             )}
-          </button>
-          
-          <div className="header-user-menu-wrapper" ref={userMenuRef}>
+            {canViewAdBudget && (
+              adBudget ? (
+                <div
+                  className={`header-meta-budget-chip ${adBudget.statusBadge}`}
+                  onClick={() => {
+                    if (adBudget.isExhausted) {
+                      window.open(
+                        `https://adsmanager.facebook.com/billing_hub/payment_settings?act=${adBudget.accountId.replace(/^act_/, '')}`,
+                        '_blank'
+                      );
+                    } else if (hasAdminAccess) {
+                      navigateTo('Admin', 'integrations');
+                    }
+                  }}
+                  title={
+                    adBudget.isExhausted
+                      ? 'Meta Ad Budget Exhausted! Click to top up in Ads Manager'
+                      : `Meta Ad Budget: ${formatCurrency(adBudget.prepaidBalance ?? adBudget.remainingSpendCap ?? adBudget.amountSpent, adBudget.currency)}`
+                  }
+                >
+                  <span className="chip-dot" />
+                  <span className="chip-label-prefix">Ad Budget:</span>
+                  <strong>
+                    {formatCurrency(adBudget.prepaidBalance ?? adBudget.remainingSpendCap ?? 0, adBudget.currency)}
+                  </strong>
+                </div>
+              ) : (isBudgetLoading && hasConfiguredAdAccount) ? (
+                <Skeleton width="130px" height="28px" borderRadius="14px" />
+              ) : null
+            )}
             <button
               type="button"
-              className="header-user-name-btn"
-              onClick={() => setShowUserMenu(!showUserMenu)}
-              aria-expanded={showUserMenu}
-              aria-haspopup="true"
+              className="header-icon-btn"
+              aria-label="Help & Support"
+              onClick={() => setIsSupportDrawerOpen(true)}
+              title="Help, Suggestions & Support"
             >
-              <span className="user-display-name">{user.name}</span>
-              <ChevronDown size={14} strokeWidth={1.75} className={`user-chevron ${showUserMenu ? 'open' : ''}`} />
+              <Headset size={18} strokeWidth={1.5} />
             </button>
 
-            {showUserMenu && (
-              <div className="header-user-dropdown" role="menu">
-                <div className="dropdown-user-email">{user.email}</div>
-                <div className="dropdown-divider" />
-                <button
-                  type="button"
-                  className="dropdown-signout-btn"
-                  onClick={() => {
-                    setShowUserMenu(false);
-                    onLogout();
-                  }}
-                  role="menuitem"
-                >
-                  <LogOut size={14} strokeWidth={1.75} />
-                  <span>Sign Out</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
+            <button
+              type="button"
+              className="header-icon-btn"
+              aria-label="Notifications"
+              onClick={() => {
+                setIsNotifDrawerOpen((prev) => !prev);
+                if (!isNotifDrawerOpen) {
+                  markAllNotificationsRead();
+                }
+              }}
+              title="Notifications & Alerts"
+            >
+              <Bell size={18} strokeWidth={1.5} />
+              {notifications.filter((n) => !n.read).length > 0 && (
+                <span className="header-icon-badge">
+                  {notifications.filter((n) => !n.read).length}
+                </span>
+              )}
+            </button>
 
-      {/* Main 3-Column Workspace */}
-      <div className="dashboard-workspace">
-        {/* Left Sidebar */}
-        <aside
-          className={`dashboard-sidebar-left ${activeTab === 'Admin' || activeTab === 'Operations' ? 'collapsed' : ''}`}
-          aria-label="Main Navigation"
-        >
-          <div>
-            <div className="nav-section">
-              <ul className="nav-list">
-                {[
-                  canViewDashboard && { name: 'Dashboard', label: 'Dashboard', icon: LayoutDashboard },
-                  canViewAnalytics && { name: 'Analytics', label: 'Analytics', icon: BarChart3 },
-                  canViewLeads && { name: 'Leads', label: 'Leads', icon: UserCheck },
-                  { name: 'Prospecting', label: 'Discovery', icon: Compass },
-                  canViewMessages && { name: 'Messages', label: 'Messages', icon: MessageSquare },
-                  { name: 'Todos', label: "To-Do's", icon: StickyNote }
-                ]
-                  .filter(Boolean)
-                  .map((item) => {
-                    const Icon = item.icon;
-                    const isActive = activeTab === item.name;
-                    return (
-                      <li key={item.name}>
-                        <button
-                          type="button"
-                          className={`nav-item-btn ${isActive ? 'active' : ''}`}
-                          onClick={() => navigateTo(item.name, item.name === 'Operations' ? (operationsSubTab || 'overview') : 'users')}
-                          disabled={isConversionMode}
-                          style={isConversionMode ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
-                        >
-                          <Icon size={20} strokeWidth={1.75} />
-                          <span>{item.label || item.name}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-              </ul>
+            <div className="header-user-menu-wrapper" ref={userMenuRef}>
+              <button
+                type="button"
+                className="header-user-name-btn"
+                onClick={() => setShowUserMenu(!showUserMenu)}
+                aria-expanded={showUserMenu}
+                aria-haspopup="true"
+              >
+                <span className="user-display-name">{user.name}</span>
+                <ChevronDown size={14} strokeWidth={1.75} className={`user-chevron ${showUserMenu ? 'open' : ''}`} />
+              </button>
+
+              {showUserMenu && (
+                <div className="header-user-dropdown" role="menu">
+                  <div className="dropdown-user-email">{user.email}</div>
+                  <div className="dropdown-divider" />
+                  <button
+                    type="button"
+                    className="dropdown-signout-btn"
+                    onClick={() => {
+                      setShowUserMenu(false);
+                      onLogout();
+                    }}
+                    role="menuitem"
+                  >
+                    <LogOut size={14} strokeWidth={1.75} />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
+        </header>
 
-          <div className="sidebar-bottom-group">
-            {/* Tools / Ecosystem Section */}
-            {toolsList.length > 0 && (
-              <div className="nav-section" style={{ marginBottom: 8 }}>
-                <div className="nav-section-title">Tools</div>
+        {/* Main 3-Column Workspace */}
+        <div className="dashboard-workspace">
+          {/* Left Sidebar */}
+          <aside
+            className={`dashboard-sidebar-left ${activeTab === 'Admin' || activeTab === 'Operations' ? 'collapsed' : ''}`}
+            aria-label="Main Navigation"
+          >
+            <div>
+              <div className="nav-section">
                 <ul className="nav-list">
-                  {toolsList.map((tool) => {
-                    const ToolIcon = tool.icon;
-                    return (
-                      <li key={tool.name}>
-                        <button
-                          type="button"
-                          className={`nav-item-btn ${activeTab === tool.name ? 'active' : ''}`}
-                          onClick={() => navigateTo(tool.name)}
-                          disabled={isConversionMode}
-                          style={isConversionMode ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
-                        >
-                          <ToolIcon size={20} strokeWidth={1.75} />
-                          <span>{tool.label}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            )}
-
-            {hasAdminAccess && (
-              <div className="sidebar-bottom-item">
-                <button
-                  type="button"
-                  className={`nav-item-btn ${activeTab === 'Admin' ? 'active' : ''}`}
-                  onClick={() => navigateTo('Admin', adminSubTab || 'users')}
-                >
-                  <Settings size={20} strokeWidth={1.75} />
-                  <span>Admin</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </aside>
-
-        {/* Center Main Section */}
-        <main
-          className={`dashboard-main-section ${activeTab === 'Dashboard' || activeTab === 'Analytics' ? 'is-dashboard' : 'is-other-section'} ${activeTab !== 'Dashboard' && activeTab !== 'Analytics' ? 'full-width' : ''}`}
-          aria-label="Dashboard Content Area"
-        >
-          {/* Mobile Section Tabs (Dashboard, Analytics, Activity) */}
-          {(canViewDashboard || canViewAnalytics || canViewDashboardActivity) && (activeTab === 'Dashboard' || activeTab === 'Analytics') && (
-            <div className="mobile-section-tabs-bar" role="tablist" aria-label="Dashboard Section Tabs">
-              {canViewDashboard && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'Dashboard' && !isMobileActivityOpen}
-                  className={`mobile-section-tab-btn ${activeTab === 'Dashboard' && !isMobileActivityOpen ? 'active' : ''}`}
-                  onClick={() => {
-                    setIsMobileActivityOpen(false);
-                    navigateTo('Dashboard');
-                  }}
-                >
-                  <LayoutDashboard size={16} strokeWidth={1.75} />
-                  <span>Dashboard</span>
-                </button>
-              )}
-              {canViewAnalytics && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'Analytics' && !isMobileActivityOpen}
-                  className={`mobile-section-tab-btn ${activeTab === 'Analytics' && !isMobileActivityOpen ? 'active' : ''}`}
-                  onClick={() => {
-                    setIsMobileActivityOpen(false);
-                    navigateTo('Analytics');
-                  }}
-                >
-                  <BarChart3 size={16} strokeWidth={1.75} />
-                  <span>Analytics</span>
-                </button>
-              )}
-              {canViewDashboardActivity && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={isMobileActivityOpen}
-                  className={`mobile-section-tab-btn ${isMobileActivityOpen ? 'active' : ''}`}
-                  onClick={() => {
-                    haptic.selection();
-                    setIsMobileActivityOpen((prev) => !prev);
-                  }}
-                >
-                  <Activity size={16} strokeWidth={1.75} />
-                  <span>Activity</span>
-                </button>
-              )}
-            </div>
-          )}
-
-          {activeTab !== 'LaterOn' && (
-            <div key={activeTab} className="tab-pane-animated">
-            {activeTab === 'Dashboard' && (
-              <div className="dashboard-columns-container">
-              {/* Left Column (Pipeline Overview, Recent Deals, Tasks Overview) */}
-              <div className="dashboard-column">
-                {/* Card 1: Pipeline Overview (Dynamic) */}
-                <section className="dashboard-card" aria-label="Pipeline Overview">
-                  <div className="card-header-row">
-                    <div className="card-title-group">
-                      <IndianRupee size={18} strokeWidth={1.5} />
-                      <h2 className="card-title">Pipeline Overview</h2>
-                    </div>
-                    <button type="button" className="card-action-link">Quarter Q4</button>
-                  </div>
-
-                  <div className="metric-tiles-row">
-                    <div className="metric-tile">
-                      <div className="metric-tile-val">
-                        {isLoadingData ? (
-                          <Skeleton width="75px" height="22px" />
-                        ) : (
-                          <span className="fade-in-value">{pipelineMetrics.totalValFormatted}</span>
-                        )}
-                      </div>
-                      <div className="metric-tile-lbl">Total Value</div>
-                    </div>
-                    <div className="metric-tile">
-                      <div className="metric-tile-val">
-                        {isLoadingData ? (
-                          <Skeleton width="38px" height="22px" />
-                        ) : (
-                          <span className="fade-in-value">{pipelineMetrics.activeDealsCount}</span>
-                        )}
-                      </div>
-                      <div className="metric-tile-lbl">Active Deals</div>
-                    </div>
-                    <div className="metric-tile">
-                      <div className="metric-tile-val">
-                        {isLoadingData ? (
-                          <Skeleton width="48px" height="22px" />
-                        ) : (
-                          <span className="fade-in-value">{pipelineMetrics.winRateFormatted}</span>
-                        )}
-                      </div>
-                      <div className="metric-tile-lbl">Win Rate</div>
-                    </div>
-                  </div>
-
-                  <div className="card-buttons-row">
-                    <button
-                      type="button"
-                      className="card-btn-primary"
-                      onClick={() => setIsDealModalOpen(true)}
-                    >
-                      <Plus size={15} strokeWidth={1.5} />
-                      <span>New Deal</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="card-btn-secondary"
-                      onClick={() => navigateTo('Leads')}
-                    >
-                      <span>View Pipeline</span>
-                    </button>
-                  </div>
-                </section>
-
-                {/* Card 2: Meta Ad Account Budget & Health */}
-                {canViewAdBudget && (
-                  <section className="dashboard-card" aria-label="Meta Ad Budget & Status">
-                    <div className="card-header-row">
-                      <div className="card-title-group" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="#1877F2">
-                          <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-                        </svg>
-                        <h2 className="card-title">Meta Ad Budget</h2>
-                      </div>
-
-                      {(hasConfiguredAdAccount || isBudgetLoading) && (
-                        <button
-                          type="button"
-                          className="card-action-link"
-                          onClick={() => loadAdAccountBudget(true)}
-                          disabled={isLoadingAdBudget}
-                        >
-                          {isLoadingAdBudget ? 'Syncing...' : 'Refresh'}
-                        </button>
-                      )}
-                    </div>
-
-                    {isBudgetLoading ? (
-                      <>
-                        <div className="metric-tiles-row">
-                          <div className="metric-tile">
-                            <div className="metric-tile-val">
-                              <Skeleton width="65px" height="22px" />
-                            </div>
-                            <div className="metric-tile-lbl">Available Balance</div>
-                          </div>
-
-                          <div className="metric-tile">
-                            <div className="metric-tile-val">
-                              <Skeleton width="55px" height="22px" />
-                            </div>
-                            <div className="metric-tile-lbl">Today's Spend</div>
-                          </div>
-
-                          <div className="metric-tile">
-                            <div className="metric-tile-val">
-                              <Skeleton width="65px" height="22px" />
-                            </div>
-                            <div className="metric-tile-lbl">Lifetime Spent</div>
-                          </div>
-                        </div>
-
-                        <div className="card-buttons-row">
-                          <Skeleton width="86px" height="34px" borderRadius="8px" />
-                          {hasAdminAccess && <Skeleton width="115px" height="34px" borderRadius="8px" />}
-                        </div>
-                      </>
-                    ) : !adBudget ? (
-                      <>
-                        <div
-                          className="deals-empty-state"
-                          style={{ marginBottom: hasAdminAccess || hasConfiguredAdAccount ? 'var(--spacing-md)' : 0 }}
-                        >
-                          {hasConfiguredAdAccount
-                            ? (adBudgetError || 'Unable to sync Meta Ad Budget right now')
-                            : 'No Meta Ad Account connected yet'}
-                        </div>
-                        {(hasAdminAccess || hasConfiguredAdAccount) && (
-                          <div className="card-buttons-row">
-                            {hasConfiguredAdAccount ? (
-                              <button
-                                type="button"
-                                className="card-btn-primary"
-                                onClick={() => loadAdAccountBudget(true)}
-                                disabled={isLoadingAdBudget}
-                              >
-                                <span>Retry Sync</span>
-                              </button>
-                            ) : (
-                              hasAdminAccess && (
-                                <button
-                                  type="button"
-                                  className="card-btn-primary"
-                                  onClick={() => navigateTo('Admin', 'integrations')}
-                                >
-                                  <span>Connect Meta Ads</span>
-                                </button>
-                              )
-                            )}
-                            {hasConfiguredAdAccount && hasAdminAccess && (
-                              <button
-                                type="button"
-                                className="card-btn-secondary"
-                                onClick={() => navigateTo('Admin', 'integrations')}
-                              >
-                                <span>Meta Settings</span>
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <div className="metric-tiles-row">
-                          <div className="metric-tile">
-                            <div className="metric-tile-val">
-                              <span className="fade-in-value">
-                                {formatCurrency(adBudget?.prepaidBalance ?? adBudget?.remainingSpendCap ?? 0, adBudget?.currency || 'INR')}
-                              </span>
-                            </div>
-                            <div className="metric-tile-lbl">Available Balance</div>
-                          </div>
-
-                          <div className="metric-tile">
-                            <div className="metric-tile-val">
-                              <span className="fade-in-value">
-                                {formatCurrency(adBudget?.todayInsights?.spend || 0, adBudget?.currency || 'INR')}
-                              </span>
-                            </div>
-                            <div className="metric-tile-lbl">Today's Spend</div>
-                          </div>
-
-                          <div
-                            className="metric-tile"
-                            data-tooltip={adBudget?.amountSpent ? `Lifetime: ₹${Math.round(adBudget.amountSpent).toLocaleString('en-IN')}` : undefined}
-                          >
-                            <div className="metric-tile-val">
-                              <span className="fade-in-value">
-                                {formatCompactCurrency(adBudget?.amountSpent || 0, adBudget?.currency || 'INR')}
-                              </span>
-                            </div>
-                            <div className="metric-tile-lbl">Lifetime Spent</div>
-                          </div>
-                        </div>
-
-                        <div className="card-buttons-row">
-                          <a
-                            href={
-                              adBudget?.accountId
-                                ? `https://adsmanager.facebook.com/billing_hub/payment_settings?act=${adBudget.accountId.replace(/^act_/, '')}`
-                                : 'https://adsmanager.facebook.com/'
-                            }
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="card-btn-primary"
-                            style={{ textDecoration: 'none' }}
-                          >
-                            <span>Top Up</span>
-                            <ArrowUpRight size={14} />
-                          </a>
-                          {hasAdminAccess && (
-                            <button
-                              type="button"
-                              className="card-btn-secondary"
-                              onClick={() => navigateTo('Admin', 'integrations')}
-                            >
-                              <span>Meta Settings</span>
-                            </button>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </section>
-                )}
-
-                {/* Card 3: Recent Deals (Dynamic) */}
-                {canViewDashboardDeals && (
-                  <section className="dashboard-card" aria-label="Recent Deals">
-                    <div className="card-header-row">
-                      <div className="card-title-group">
-                        <Briefcase size={18} strokeWidth={1.5} />
-                        <h2 className="card-title">Recent Deals</h2>
-                      </div>
-                      <span className="card-action-link" style={{ cursor: 'default' }}>
-                        {isDashboardGlobal ? 'Company wide' : 'Assigned to me'}
-                      </span>
-                    </div>
-
-                    <div className="filter-tabs-row" role="tablist">
-                      {['Today', 'This Week', 'This Month'].map((tab) => (
-                        <button
-                          key={tab}
-                          type="button"
-                          role="tab"
-                          className={`filter-tab-btn ${dealFilter === tab ? 'active' : ''}`}
-                          onClick={() => setDealFilter(tab)}
-                        >
-                          {tab}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="deals-list">
-                      {isLoadingData ? (
-                        [1, 2, 3].map((i) => (
-                          <div key={i} className="deal-row-skeleton">
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                              <Skeleton width="130px" height="15px" />
-                              <Skeleton width="75px" height="11px" />
-                            </div>
-                            <Skeleton width="68px" height="20px" borderRadius="10px" />
-                          </div>
-                        ))
-                      ) : filteredDeals.length > 0 ? (
-                        filteredDeals.map((deal) => (
-                          <div key={deal.id || deal.company} className="deal-row fade-in-row">
-                            <div>
-                              <div className="deal-company">{deal.company}</div>
-                              <div className="deal-stage">{deal.stage}</div>
-                            </div>
-                            <div className="deal-value">{formatINR(deal.value)}</div>
-                          </div>
-                        ))
-                      ) : (
-                        <div className="deals-empty-state">
-                          No deals recorded for {dealFilter.toLowerCase()}
-                        </div>
-                      )}
-                    </div>
-                  </section>
-                )}
-              </div>
-
-              {/* Right Column (Lead Conversion, Calendar) */}
-              <div className="dashboard-column">
-                {/* Card 1: Lead Conversion (Dynamic from Supabase leads) */}
-                <section className="dashboard-card" aria-label="Lead Conversion">
-                  <div className="card-header-row">
-                    <div className="card-title-group">
-                      <UserCheck size={18} strokeWidth={1.5} />
-                      <h2 className="card-title">Lead Conversion</h2>
-                    </div>
-                    <button type="button" className="card-action-link">
-                      {isDashboardGlobal ? 'Company wide' : 'Assigned to me'}
-                    </button>
-                  </div>
-
-                  <div className="conversion-tiles-grid">
-                    {conversionMetrics.map((item) => (
-                      <div key={item.label} className="conversion-tile">
-                        <span className="conversion-tile-lbl">{item.label}</span>
-                        <span className="conversion-tile-val">
-                          {isLoadingData ? (
-                            <Skeleton width="32px" height="20px" />
-                          ) : (
-                            <span className="fade-in-value">{item.count}</span>
-                          )}
-                        </span>
-                        <span className="conversion-tile-sub">{item.sub}</span>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-
-                {/* Card 2: Calendar */}
-                <section className="dashboard-card calendar-card" aria-label="Calendar">
-                  <div className="calendar-header-nav">
-                    <div className="card-title-group">
-                      <Calendar size={18} strokeWidth={1.5} />
-                      <h2 className="card-title">Calendar</h2>
-                    </div>
-                    <div className="calendar-navigator">
-                      <button type="button" className="cal-nav-btn" aria-label="Previous Month">
-                        <ChevronLeft size={14} strokeWidth={1.75} />
-                      </button>
-                      <span className="cal-nav-month">October 2026</span>
-                      <button type="button" className="cal-nav-btn" aria-label="Next Month">
-                        <ChevronRight size={14} strokeWidth={1.75} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="calendar-grid">
-                    {['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map((day) => (
-                      <div key={day} className="calendar-weekday">{day}</div>
-                    ))}
-                    {leadingBlanks.map((_, i) => (
-                      <div key={`blank-${i}`} className="calendar-day-cell empty" />
-                    ))}
-                    {calendarDays.map((day) => {
-                      const dayOfWeek = (3 + day) % 7;
-                      const isWeeklyOff = dayOfWeek === 0 || dayOfWeek === 6;
-                      const isToday = day === 13;
+                  {[
+                    canViewDashboard && { name: 'Dashboard', label: 'Dashboard', icon: LayoutDashboard },
+                    canViewAnalytics && { name: 'Analytics', label: 'Analytics', icon: BarChart3 },
+                    canViewLeads && { name: 'Leads', label: 'Leads', icon: UserCheck },
+                    { name: 'Prospecting', label: 'Discovery', icon: Compass },
+                    canViewMessages && { name: 'Messages', label: 'Messages', icon: MessageSquare },
+                    { name: 'Todos', label: "To-Do's", icon: StickyNote }
+                  ]
+                    .filter(Boolean)
+                    .map((item) => {
+                      const Icon = item.icon;
+                      const isActive = activeTab === item.name;
                       return (
-                        <div
-                          key={day}
-                          className={`calendar-day-cell ${isToday ? 'today' : ''} ${isWeeklyOff ? 'weekly-off' : ''}`}
-                        >
-                          {day}
-                        </div>
+                        <li key={item.name}>
+                          <button
+                            type="button"
+                            className={`nav-item-btn ${isActive ? 'active' : ''}`}
+                            onClick={() => navigateTo(item.name, item.name === 'Operations' ? (operationsSubTab || 'overview') : 'users')}
+                            disabled={isConversionMode}
+                            style={isConversionMode ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                          >
+                            <Icon size={20} strokeWidth={1.75} />
+                            <span>{item.label || item.name}</span>
+                          </button>
+                        </li>
                       );
                     })}
-                  </div>
-
-                  <div className="calendar-divider" />
-
-                  <div className="calendar-legend-row">
-                    <div className="legend-item">
-                      <span className="legend-indicator-holiday" />
-                      <span>Holiday</span>
-                    </div>
-                    <div className="legend-item">
-                      <span className="legend-indicator-weekly-off" />
-                      <span>Weekly Off</span>
-                    </div>
-                    <div className="legend-item">
-                      <span className="legend-indicator-today" />
-                      <span>Today</span>
-                    </div>
-                  </div>
-                </section>
+                </ul>
               </div>
             </div>
-            )}
 
-            {activeTab === 'Analytics' && (
-              <AnalyticsView
-                leads={analyticsLeads}
-                deals={analyticsDeals}
-                users={usersList}
-                pipelines={pipelinesList}
-                activities={activities}
-                isLoading={isLoadingData}
-                isGlobal={isAnalyticsGlobal}
-                currentUser={user}
-                canViewAdBudget={canViewAdBudget}
-                adBudget={adBudget}
-                isLoadingAdBudget={isLoadingAdBudget}
-                onNavigate={navigateTo}
-              />
-            )}
+            <div className="sidebar-bottom-group">
+              {/* Tools / Ecosystem Section */}
+              {toolsList.length > 0 && (
+                <div className="nav-section" style={{ marginBottom: 8 }}>
+                  <div className="nav-section-title">Tools</div>
+                  <ul className="nav-list">
+                    {toolsList.map((tool) => {
+                      const ToolIcon = tool.icon;
+                      return (
+                        <li key={tool.name}>
+                          <button
+                            type="button"
+                            className={`nav-item-btn ${activeTab === tool.name ? 'active' : ''}`}
+                            onClick={() => navigateTo(tool.name)}
+                            disabled={isConversionMode}
+                            style={isConversionMode ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                          >
+                            <ToolIcon size={20} strokeWidth={1.75} />
+                            <span>{tool.label}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
 
-          {activeTab === 'Leads' && (
-            <LeadsView
-              currentUser={user}
-              onNavigate={navigateTo}
-              onScheduleLaterOn={handleScheduleWithLaterOn}
-            />
-          )}
-          {activeTab === 'Messages' && (
-            <MessagesView
-              currentUser={user}
-              onNavigateToLead={(leadId) => {
-                navigateTo('Leads');
-                setTimeout(() => {
-                  window.dispatchEvent(
-                    new CustomEvent('crm-open-lead-detail', {
-                      detail: { leadId }
-                    })
-                  );
-                }, 80);
-              }}
-            />
-          )}
-          {activeTab === 'Todos' && <TodosView currentUser={user} />}
-          {activeTab === 'Prospecting' && (
-            <ProspectingView
-              currentUser={user}
-              onNavigate={navigateTo}
-              onScheduleLaterOn={handleScheduleWithLaterOn}
-            />
-          )}
-          {activeTab === 'Admin' && (
-            <div className="settings-workspace-layout">
-              {/* Secondary Settings Sub-navigation inside Settings Main Section */}
-              {(() => {
-                const isSettingsSubnavCollapsed = ((adminSubTab === 'stages' || adminSubTab === 'discovery' || adminSubTab === 'cold_engine') && isPipelineConfiguring) || adminSubTab === 'integrations' || adminSubTab === 'meta';
-                return (
-                  <div
-                    className={`settings-subnav-pane ${isSettingsSubnavCollapsed ? 'settings-subnav-collapsed' : ''}`}
+              {rewindLive && (
+                <div className="sidebar-rewind-wrap">
+                  <button
+                    type="button"
+                    className="sidebar-rewind-card"
+                    onClick={() => setIsWrappedOpen(true)}
+                    title="Open Simply Rewind"
+                    disabled={isConversionMode}
                   >
-                    <ul className="settings-subnav-list">
-                      {[
-                        ...(canManageUsers || user.role === 'admin' ? [{ id: 'users', label: 'Users', icon: Users }] : []),
-                        ...(user.role === 'admin' ? [{ id: 'import', label: 'Import Leads', icon: UploadCloud }] : []),
-                        ...(canManageMeta || user.role === 'admin' ? [{ id: 'integrations', label: 'Integrations', icon: Plug }] : []),
-                        ...(canViewPipelines ? [{ id: 'stages', label: 'Pipeline', icon: GitFork }] : []),
-                        ...(canViewPipelines || user.role === 'admin' ? [{ id: 'discovery', label: 'Discovery', icon: Compass }] : []),
-                        ...(user.role === 'admin' ? [{ id: 'backups', label: 'Backups', icon: Database }] : [])
-                      ].map((sub) => {
-                        const SubIcon = sub.icon;
-                        const subDisabled = isConversionMode && sub.id !== 'users';
-                        const showTooltip = !isSettingsSubnavCollapsed && !subDisabled;
-                        return (
-                          <li key={sub.id}>
-                            <button
-                              type="button"
-                              className={`settings-subnav-btn ${(adminSubTab === sub.id || (sub.id === 'discovery' && adminSubTab === 'cold_engine')) ? 'active' : ''}`}
-                              onClick={() => navigateTo('Admin', sub.id)}
-                              disabled={subDisabled}
-                              style={subDisabled ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
-                              title={showTooltip ? sub.label : undefined}
-                              data-tooltip={showTooltip ? sub.label : undefined}
-                            >
-                              <SubIcon size={20} strokeWidth={1.75} />
-                              <span>{sub.label}</span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                );
-              })()}
-
-              {/* Settings Content Pane */}
-              <div key={adminSubTab} className="settings-content-pane tab-pane-animated">
-                {adminSubTab === 'users' && (canManageUsers || user.role === 'admin') && (
-                  <AdminUsersView
-                    currentUser={user}
-                    onLogout={onLogout}
-                    onNavigateToBilling={canManageBilling ? () => navigateTo('Billing') : undefined}
-                    onCurrentUserUpdated={handleCurrentUserUpdated}
-                  />
-                )}
-                {adminSubTab === 'import' && user.role === 'admin' && (
-                  <CsvImportView currentUser={user} onNavigate={navigateTo} />
-                )}
-                {(adminSubTab === 'integrations' || adminSubTab === 'meta') && (canManageMeta || user.role === 'admin') && (
-                  <MetaIntegrationView currentUser={user} />
-                )}
-                {adminSubTab === 'stages' && (
-                  <PipelineSettingsView
-                    currentUser={user}
-                    pipelineType="sales"
-                    onConfigureStateChange={setIsPipelineConfiguring}
-                  />
-                )}
-                {(adminSubTab === 'discovery' || adminSubTab === 'cold_engine') && (
-                  <PipelineSettingsView
-                    currentUser={user}
-                    pipelineType="cold"
-                    onConfigureStateChange={setIsPipelineConfiguring}
-                  />
-                )}
-                {adminSubTab === 'backups' && user.role === 'admin' && <BackupsView currentUser={user} />}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'Billing' && canManageBilling && (
-            <BillingSeatsView
-              currentUser={user}
-              isConversionMode={isConversionMode}
-              onNavigateToUsers={(canManageUsers || user.role === 'admin') ? () => navigateTo('Admin', 'users') : undefined}
-              onCompanyUpdated={onCompanyUpdated}
-              onCurrentUserUpdated={handleCurrentUserUpdated}
-            />
-          )}
-
-          {/* Operations Module - Two-Pane Workspace */}
-          {activeTab === 'Operations' && (
-            <OperationsRootView
-              subTab={operationsSubTab}
-              onNavigate={(targetSub) => navigateTo('Operations', targetSub)}
-            />
-          )}
-
-          {activeTab !== 'Dashboard' && activeTab !== 'Analytics' && activeTab !== 'Leads' && activeTab !== 'Messages' && activeTab !== 'Todos' && activeTab !== 'LaterOn' && activeTab !== 'Admin' && activeTab !== 'Billing' && activeTab !== 'Prospecting' && activeTab !== 'Operations' && (
-            <div className="tab-placeholder-view">
-              <h2 className="placeholder-title">{activeTab}</h2>
-              <p className="placeholder-desc">This section is currently under development.</p>
-            </div>
-          )}
-          </div>
-          )}
-
-          {/* Persistent LaterOn Tab: Keeps iframe alive in DOM, never reloads on tab switches */}
-          {hasVisitedLaterOn && (
-            <div
-              className="tab-pane-animated"
-              style={{
-                display: activeTab === 'LaterOn' ? 'flex' : 'none',
-                width: '100%',
-                height: '100%',
-                flexDirection: 'column'
-              }}
-            >
-              <LaterOnView prefillData={laterOnPrefill} />
-            </div>
-          )}
-        </main>
-
-        {/* Right Sidebar - Activity Feed (Dynamic) */}
-        {activeTab === 'Dashboard' && canViewDashboardActivity && (
-          <aside className="dashboard-sidebar-right" aria-label="Recent CRM Activity Feed">
-            <div className="right-sidebar-title-row">
-              <Activity size={18} strokeWidth={1.5} />
-              <h2 className="right-sidebar-title">Recent Activity</h2>
-            </div>
-
-            <div className="activity-feed-list">
-              {isLoadingData ? (
-                [1, 2, 3].map((i) => (
-                  <div key={i} className="activity-item-skeleton">
-                    <Skeleton width="28px" height="28px" circle />
-                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                      <Skeleton width="85%" height="13px" />
-                      <Skeleton width="45%" height="10px" />
-                    </div>
-                  </div>
-                ))
-              ) : dynamicActivities.length > 0 ? (
-                dynamicActivities.map((act) => {
-                  const Icon = act.icon;
-                  return (
-                    <div key={act.id} className="activity-item fade-in-item">
-                      <div className="activity-icon-wrap">
-                        <Icon size={14} strokeWidth={1.5} />
+                    <span className="sidebar-rewind-glow" aria-hidden="true" />
+                    <div className="sidebar-rewind-row">
+                      <div className="sidebar-rewind-text">
+                        <span className="sidebar-rewind-title">Simply Rewind</span>
+                        <span className="sidebar-rewind-sub">Your year in review</span>
                       </div>
-                      <div className="activity-content">
-                        <p className="activity-text">{act.text}</p>
-                        <span className="activity-timestamp">{act.time}</span>
-                      </div>
+                      <ArrowUpRight size={15} strokeWidth={2.1} className="sidebar-rewind-arrow" aria-hidden="true" />
                     </div>
-                  );
-                })
-              ) : (
-                <div className="activity-empty-state">
-                  No recent activity recorded
+                    <TrendingUp size={18} strokeWidth={2.1} className="sidebar-rewind-collapsed-icon" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
+              {hasAdminAccess && (
+                <div className="sidebar-bottom-item">
+                  <button
+                    type="button"
+                    className={`nav-item-btn ${activeTab === 'Admin' ? 'active' : ''}`}
+                    onClick={() => navigateTo('Admin', adminSubTab || 'users')}
+                  >
+                    <Settings size={20} strokeWidth={1.75} />
+                    <span>Admin</span>
+                  </button>
                 </div>
               )}
             </div>
           </aside>
-        )}
-      </div>
 
-      {/* Quick Add Deal Modal */}
-      {isDealModalOpen && (
-        <div className="lead-modal-backdrop" onClick={() => setIsDealModalOpen(false)}>
-          <div
-            className="lead-modal-container"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
+          {/* Center Main Section */}
+          <main
+            className={`dashboard-main-section ${activeTab === 'Dashboard' || activeTab === 'Analytics' ? 'is-dashboard' : 'is-other-section'} ${activeTab !== 'Dashboard' && activeTab !== 'Analytics' ? 'full-width' : ''}`}
+            aria-label="Dashboard Content Area"
           >
-            <div className="lead-modal-header">
-              <h2 className="lead-modal-title">Create New Deal</h2>
-              <button
-                type="button"
-                className="lead-modal-close-btn"
-                onClick={() => setIsDealModalOpen(false)}
-                aria-label="Close"
-              >
-                <X size={18} strokeWidth={1.5} />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateDeal}>
-              <div className="lead-modal-body">
-                <div className="lead-field-group">
-                  <label className="lead-field-label">Company Name</label>
-                  <input
-                    type="text"
-                    className="lead-field-input"
-                    placeholder="e.g. Tata Motors"
-                    value={dealCompany}
-                    onChange={(e) => setDealCompany(e.target.value)}
-                    autoFocus
-                    required
-                  />
-                </div>
-
-                <div className="lead-field-group">
-                  <label className="lead-field-label">Deal Value (₹ in INR)</label>
-                  <input
-                    type="number"
-                    className="lead-field-input"
-                    placeholder="e.g. 4500000"
-                    value={dealValue}
-                    onChange={(e) => setDealValue(e.target.value)}
-                    required
-                  />
-                </div>
-
-                <div className="lead-field-group">
-                  <label className="lead-field-label">Stage</label>
-                  <select
-                    className="lead-field-input"
-                    value={dealStage}
-                    onChange={(e) => setDealStage(e.target.value)}
+            {/* Mobile Section Tabs (Dashboard, Analytics, Activity) */}
+            {(canViewDashboard || canViewAnalytics || canViewDashboardActivity) && (activeTab === 'Dashboard' || activeTab === 'Analytics') && (
+              <div className="mobile-section-tabs-bar" role="tablist" aria-label="Dashboard Section Tabs">
+                {canViewDashboard && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'Dashboard' && !isMobileActivityOpen}
+                    className={`mobile-section-tab-btn ${activeTab === 'Dashboard' && !isMobileActivityOpen ? 'active' : ''}`}
+                    onClick={() => {
+                      setIsMobileActivityOpen(false);
+                      navigateTo('Dashboard');
+                    }}
                   >
-                    <option value="Discovery">Discovery</option>
-                    <option value="Contacted">Contacted</option>
-                    <option value="Qualified">Qualified</option>
-                    <option value="Proposal Sent">Proposal Sent</option>
-                    <option value="Negotiation">Negotiation</option>
-                    <option value="Closed Won">Closed Won</option>
-                    <option value="Closed Lost">Closed Lost</option>
-                  </select>
-                </div>
-
-                <div className="lead-field-group">
-                  <label className="lead-field-label">Period</label>
-                  <select
-                    className="lead-field-input"
-                    value={dealPeriod}
-                    onChange={(e) => setDealPeriod(e.target.value)}
+                    <LayoutDashboard size={16} strokeWidth={1.75} />
+                    <span>Dashboard</span>
+                  </button>
+                )}
+                {canViewAnalytics && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'Analytics' && !isMobileActivityOpen}
+                    className={`mobile-section-tab-btn ${activeTab === 'Analytics' && !isMobileActivityOpen ? 'active' : ''}`}
+                    onClick={() => {
+                      setIsMobileActivityOpen(false);
+                      navigateTo('Analytics');
+                    }}
                   >
-                    <option value="Today">Today</option>
-                    <option value="This Week">This Week</option>
-                    <option value="This Month">This Month</option>
-                  </select>
-                </div>
+                    <BarChart3 size={16} strokeWidth={1.75} />
+                    <span>Analytics</span>
+                  </button>
+                )}
+                {canViewDashboardActivity && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isMobileActivityOpen}
+                    className={`mobile-section-tab-btn ${isMobileActivityOpen ? 'active' : ''}`}
+                    onClick={() => {
+                      haptic.selection();
+                      setIsMobileActivityOpen((prev) => !prev);
+                    }}
+                  >
+                    <Activity size={16} strokeWidth={1.75} />
+                    <span>Activity</span>
+                  </button>
+                )}
               </div>
+            )}
 
-              <div className="lead-modal-footer">
-                <button
-                  type="button"
-                  className="lead-modal-cancel-btn"
-                  onClick={() => setIsDealModalOpen(false)}
-                  disabled={isSubmittingDeal}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="lead-modal-submit-btn"
-                  disabled={isSubmittingDeal}
-                >
-                  {isSubmittingDeal ? 'Creating...' : 'Create Deal'}
-                </button>
+            {activeTab !== 'LaterOn' && (
+              <div key={activeTab} className="tab-pane-animated">
+                {activeTab === 'Dashboard' && (
+                  <div className="dashboard-columns-container">
+                    {/* Left Column (Pipeline Overview, Recent Deals, Tasks Overview) */}
+                    <div className="dashboard-column">
+                      {/* Card 1: Pipeline Overview (Dynamic) */}
+                      <section className="dashboard-card" aria-label="Pipeline Overview">
+                        <div className="card-header-row">
+                          <div className="card-title-group">
+                            <IndianRupee size={18} strokeWidth={1.5} />
+                            <h2 className="card-title">Pipeline Overview</h2>
+                          </div>
+                          <button type="button" className="card-action-link">Quarter Q4</button>
+                        </div>
+
+                        <div className="metric-tiles-row">
+                          <div className="metric-tile">
+                            <div className="metric-tile-val">
+                              {isLoadingData ? (
+                                <Skeleton width="75px" height="22px" />
+                              ) : (
+                                <span className="fade-in-value">{pipelineMetrics.totalValFormatted}</span>
+                              )}
+                            </div>
+                            <div className="metric-tile-lbl">Total Value</div>
+                          </div>
+                          <div className="metric-tile">
+                            <div className="metric-tile-val">
+                              {isLoadingData ? (
+                                <Skeleton width="38px" height="22px" />
+                              ) : (
+                                <span className="fade-in-value">{pipelineMetrics.activeDealsCount}</span>
+                              )}
+                            </div>
+                            <div className="metric-tile-lbl">Active Deals</div>
+                          </div>
+                          <div className="metric-tile">
+                            <div className="metric-tile-val">
+                              {isLoadingData ? (
+                                <Skeleton width="48px" height="22px" />
+                              ) : (
+                                <span className="fade-in-value">{pipelineMetrics.winRateFormatted}</span>
+                              )}
+                            </div>
+                            <div className="metric-tile-lbl">Win Rate</div>
+                          </div>
+                        </div>
+
+                        <div className="card-buttons-row">
+                          <button
+                            type="button"
+                            className="card-btn-primary"
+                            onClick={() => setIsDealModalOpen(true)}
+                          >
+                            <Plus size={15} strokeWidth={1.5} />
+                            <span>New Deal</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="card-btn-secondary"
+                            onClick={() => navigateTo('Leads')}
+                          >
+                            <span>View Pipeline</span>
+                          </button>
+                        </div>
+                      </section>
+
+                      {/* Card 2: Meta Ad Account Budget & Health */}
+                      {canViewAdBudget && (
+                        <section className="dashboard-card" aria-label="Meta Ad Budget & Status">
+                          <div className="card-header-row">
+                            <div className="card-title-group" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="#1877F2">
+                                <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
+                              </svg>
+                              <h2 className="card-title">Meta Ad Budget</h2>
+                            </div>
+
+                            {(hasConfiguredAdAccount || isBudgetLoading) && (
+                              <button
+                                type="button"
+                                className="card-action-link"
+                                onClick={() => loadAdAccountBudget(true)}
+                                disabled={isLoadingAdBudget}
+                              >
+                                {isLoadingAdBudget ? 'Syncing...' : 'Refresh'}
+                              </button>
+                            )}
+                          </div>
+
+                          {isBudgetLoading ? (
+                            <>
+                              <div className="metric-tiles-row">
+                                <div className="metric-tile">
+                                  <div className="metric-tile-val">
+                                    <Skeleton width="65px" height="22px" />
+                                  </div>
+                                  <div className="metric-tile-lbl">Available Balance</div>
+                                </div>
+
+                                <div className="metric-tile">
+                                  <div className="metric-tile-val">
+                                    <Skeleton width="55px" height="22px" />
+                                  </div>
+                                  <div className="metric-tile-lbl">Today's Spend</div>
+                                </div>
+
+                                <div className="metric-tile">
+                                  <div className="metric-tile-val">
+                                    <Skeleton width="65px" height="22px" />
+                                  </div>
+                                  <div className="metric-tile-lbl">Lifetime Spent</div>
+                                </div>
+                              </div>
+
+                              <div className="card-buttons-row">
+                                <Skeleton width="86px" height="34px" borderRadius="8px" />
+                                {hasAdminAccess && <Skeleton width="115px" height="34px" borderRadius="8px" />}
+                              </div>
+                            </>
+                          ) : !adBudget ? (
+                            <>
+                              <div
+                                className="deals-empty-state"
+                                style={{ marginBottom: hasAdminAccess || hasConfiguredAdAccount ? 'var(--spacing-md)' : 0 }}
+                              >
+                                {hasConfiguredAdAccount
+                                  ? (adBudgetError || 'Unable to sync Meta Ad Budget right now')
+                                  : 'No Meta Ad Account connected yet'}
+                              </div>
+                              {(hasAdminAccess || hasConfiguredAdAccount) && (
+                                <div className="card-buttons-row">
+                                  {hasConfiguredAdAccount ? (
+                                    <button
+                                      type="button"
+                                      className="card-btn-primary"
+                                      onClick={() => loadAdAccountBudget(true)}
+                                      disabled={isLoadingAdBudget}
+                                    >
+                                      <span>Retry Sync</span>
+                                    </button>
+                                  ) : (
+                                    hasAdminAccess && (
+                                      <button
+                                        type="button"
+                                        className="card-btn-primary"
+                                        onClick={() => navigateTo('Admin', 'integrations')}
+                                      >
+                                        <span>Connect Meta Ads</span>
+                                      </button>
+                                    )
+                                  )}
+                                  {hasConfiguredAdAccount && hasAdminAccess && (
+                                    <button
+                                      type="button"
+                                      className="card-btn-secondary"
+                                      onClick={() => navigateTo('Admin', 'integrations')}
+                                    >
+                                      <span>Meta Settings</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <div className="metric-tiles-row">
+                                <div className="metric-tile">
+                                  <div className="metric-tile-val">
+                                    <span className="fade-in-value">
+                                      {formatCurrency(adBudget?.prepaidBalance ?? adBudget?.remainingSpendCap ?? 0, adBudget?.currency || 'INR')}
+                                    </span>
+                                  </div>
+                                  <div className="metric-tile-lbl">Available Balance</div>
+                                </div>
+
+                                <div className="metric-tile">
+                                  <div className="metric-tile-val">
+                                    <span className="fade-in-value">
+                                      {formatCurrency(adBudget?.todayInsights?.spend || 0, adBudget?.currency || 'INR')}
+                                    </span>
+                                  </div>
+                                  <div className="metric-tile-lbl">Today's Spend</div>
+                                </div>
+
+                                <div
+                                  className="metric-tile"
+                                  data-tooltip={adBudget?.amountSpent ? `Lifetime: ₹${Math.round(adBudget.amountSpent).toLocaleString('en-IN')}` : undefined}
+                                >
+                                  <div className="metric-tile-val">
+                                    <span className="fade-in-value">
+                                      {formatCompactCurrency(adBudget?.amountSpent || 0, adBudget?.currency || 'INR')}
+                                    </span>
+                                  </div>
+                                  <div className="metric-tile-lbl">Lifetime Spent</div>
+                                </div>
+                              </div>
+
+                              <div className="card-buttons-row">
+                                <a
+                                  href={
+                                    adBudget?.accountId
+                                      ? `https://adsmanager.facebook.com/billing_hub/payment_settings?act=${adBudget.accountId.replace(/^act_/, '')}`
+                                      : 'https://adsmanager.facebook.com/'
+                                  }
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="card-btn-primary"
+                                  style={{ textDecoration: 'none' }}
+                                >
+                                  <span>Top Up</span>
+                                  <ArrowUpRight size={14} />
+                                </a>
+                                {hasAdminAccess && (
+                                  <button
+                                    type="button"
+                                    className="card-btn-secondary"
+                                    onClick={() => navigateTo('Admin', 'integrations')}
+                                  >
+                                    <span>Meta Settings</span>
+                                  </button>
+                                )}
+                              </div>
+                            </>
+                          )}
+                        </section>
+                      )}
+
+                      {/* Card 3: Recent Deals (Dynamic) */}
+                      {canViewDashboardDeals && (
+                        <section className="dashboard-card" aria-label="Recent Deals">
+                          <div className="card-header-row">
+                            <div className="card-title-group">
+                              <Briefcase size={18} strokeWidth={1.5} />
+                              <h2 className="card-title">Recent Deals</h2>
+                            </div>
+                            <span className="card-action-link" style={{ cursor: 'default' }}>
+                              {isDashboardGlobal ? 'Company wide' : 'Assigned to me'}
+                            </span>
+                          </div>
+
+                          <div className="filter-tabs-row" role="tablist">
+                            {['Today', 'This Week', 'This Month'].map((tab) => (
+                              <button
+                                key={tab}
+                                type="button"
+                                role="tab"
+                                className={`filter-tab-btn ${dealFilter === tab ? 'active' : ''}`}
+                                onClick={() => setDealFilter(tab)}
+                              >
+                                {tab}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="deals-list">
+                            {isLoadingData ? (
+                              [1, 2, 3].map((i) => (
+                                <div key={i} className="deal-row-skeleton">
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                    <Skeleton width="130px" height="15px" />
+                                    <Skeleton width="75px" height="11px" />
+                                  </div>
+                                  <Skeleton width="68px" height="20px" borderRadius="10px" />
+                                </div>
+                              ))
+                            ) : filteredDeals.length > 0 ? (
+                              filteredDeals.map((deal) => (
+                                <div key={deal.id || deal.company} className="deal-row fade-in-row">
+                                  <div>
+                                    <div className="deal-company">{deal.company}</div>
+                                    <div className="deal-stage">{deal.stage}</div>
+                                  </div>
+                                  <div className="deal-value">{formatINR(deal.value)}</div>
+                                </div>
+                              ))
+                            ) : (
+                              <div className="deals-empty-state">
+                                No deals recorded for {dealFilter.toLowerCase()}
+                              </div>
+                            )}
+                          </div>
+                        </section>
+                      )}
+                    </div>
+
+                    {/* Right Column (Lead Conversion, Calendar) */}
+                    <div className="dashboard-column">
+                      {/* Card 1: Lead Conversion (Dynamic from Supabase leads) */}
+                      <section className="dashboard-card" aria-label="Lead Conversion">
+                        <div className="card-header-row">
+                          <div className="card-title-group">
+                            <UserCheck size={18} strokeWidth={1.5} />
+                            <h2 className="card-title">Lead Conversion</h2>
+                          </div>
+                          <button type="button" className="card-action-link">
+                            {isDashboardGlobal ? 'Company wide' : 'Assigned to me'}
+                          </button>
+                        </div>
+
+                        <div className="conversion-tiles-grid">
+                          {conversionMetrics.map((item) => (
+                            <div key={item.label} className="conversion-tile">
+                              <span className="conversion-tile-lbl">{item.label}</span>
+                              <span className="conversion-tile-val">
+                                {isLoadingData ? (
+                                  <Skeleton width="32px" height="20px" />
+                                ) : (
+                                  <span className="fade-in-value">{item.count}</span>
+                                )}
+                              </span>
+                              <span className="conversion-tile-sub">{item.sub}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+
+                      {/* Card 2: Calendar */}
+                      <section className="dashboard-card calendar-card" aria-label="Calendar">
+                        <div className="calendar-header-nav">
+                          <div className="card-title-group">
+                            <Calendar size={18} strokeWidth={1.5} />
+                            <h2 className="card-title">Calendar</h2>
+                          </div>
+                          <div className="calendar-navigator">
+                            <button type="button" className="cal-nav-btn" aria-label="Previous Month">
+                              <ChevronLeft size={14} strokeWidth={1.75} />
+                            </button>
+                            <span className="cal-nav-month">October 2026</span>
+                            <button type="button" className="cal-nav-btn" aria-label="Next Month">
+                              <ChevronRight size={14} strokeWidth={1.75} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="calendar-grid">
+                          {['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map((day) => (
+                            <div key={day} className="calendar-weekday">{day}</div>
+                          ))}
+                          {leadingBlanks.map((_, i) => (
+                            <div key={`blank-${i}`} className="calendar-day-cell empty" />
+                          ))}
+                          {calendarDays.map((day) => {
+                            const dayOfWeek = (3 + day) % 7;
+                            const isWeeklyOff = dayOfWeek === 0 || dayOfWeek === 6;
+                            const isToday = day === 13;
+                            return (
+                              <div
+                                key={day}
+                                className={`calendar-day-cell ${isToday ? 'today' : ''} ${isWeeklyOff ? 'weekly-off' : ''}`}
+                              >
+                                {day}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="calendar-divider" />
+
+                        <div className="calendar-legend-row">
+                          <div className="legend-item">
+                            <span className="legend-indicator-holiday" />
+                            <span>Holiday</span>
+                          </div>
+                          <div className="legend-item">
+                            <span className="legend-indicator-weekly-off" />
+                            <span>Weekly Off</span>
+                          </div>
+                          <div className="legend-item">
+                            <span className="legend-indicator-today" />
+                            <span>Today</span>
+                          </div>
+                        </div>
+                      </section>
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === 'Analytics' && (
+                  <AnalyticsView
+                    leads={analyticsLeads}
+                    deals={analyticsDeals}
+                    users={usersList}
+                    pipelines={pipelinesList}
+                    activities={activities}
+                    isLoading={isLoadingData}
+                    isGlobal={isAnalyticsGlobal}
+                    currentUser={user}
+                    canViewAdBudget={canViewAdBudget}
+                    adBudget={adBudget}
+                    isLoadingAdBudget={isLoadingAdBudget}
+                    onNavigate={navigateTo}
+                  />
+                )}
+
+                {activeTab === 'Leads' && (
+                  <LeadsView
+                    currentUser={user}
+                    onNavigate={navigateTo}
+                    onScheduleLaterOn={handleScheduleWithLaterOn}
+                  />
+                )}
+                {activeTab === 'Messages' && (
+                  <MessagesView
+                    currentUser={user}
+                    onNavigateToLead={(leadId) => {
+                      navigateTo('Leads');
+                      setTimeout(() => {
+                        window.dispatchEvent(
+                          new CustomEvent('crm-open-lead-detail', {
+                            detail: { leadId }
+                          })
+                        );
+                      }, 80);
+                    }}
+                  />
+                )}
+                {activeTab === 'Todos' && <TodosView currentUser={user} />}
+                {activeTab === 'Prospecting' && (
+                  <ProspectingView
+                    currentUser={user}
+                    onNavigate={navigateTo}
+                    onScheduleLaterOn={handleScheduleWithLaterOn}
+                  />
+                )}
+                {activeTab === 'Admin' && (
+                  <div className="settings-workspace-layout">
+                    {/* Secondary Settings Sub-navigation inside Settings Main Section */}
+                    {(() => {
+                      const isSettingsSubnavCollapsed = ((adminSubTab === 'stages' || adminSubTab === 'discovery' || adminSubTab === 'cold_engine') && isPipelineConfiguring) || adminSubTab === 'integrations' || adminSubTab === 'meta';
+                      return (
+                        <div
+                          className={`settings-subnav-pane ${isSettingsSubnavCollapsed ? 'settings-subnav-collapsed' : ''}`}
+                        >
+                          <ul className="settings-subnav-list">
+                            {[
+                              ...(canManageUsers || user.role === 'admin' ? [{ id: 'users', label: 'Users', icon: Users }] : []),
+                              ...(user.role === 'admin' ? [{ id: 'import', label: 'Import Leads', icon: UploadCloud }] : []),
+                              ...(canManageMeta || user.role === 'admin' ? [{ id: 'integrations', label: 'Integrations', icon: Plug }] : []),
+                              ...(canViewPipelines ? [{ id: 'stages', label: 'Pipeline', icon: GitFork }] : []),
+                              ...(canViewPipelines || user.role === 'admin' ? [{ id: 'discovery', label: 'Discovery', icon: Compass }] : []),
+                              ...(user.role === 'admin' ? [{ id: 'backups', label: 'Backups', icon: Database }] : [])
+                            ].map((sub) => {
+                              const SubIcon = sub.icon;
+                              const subDisabled = isConversionMode && sub.id !== 'users';
+                              const showTooltip = !isSettingsSubnavCollapsed && !subDisabled;
+                              return (
+                                <li key={sub.id}>
+                                  <button
+                                    type="button"
+                                    className={`settings-subnav-btn ${(adminSubTab === sub.id || (sub.id === 'discovery' && adminSubTab === 'cold_engine')) ? 'active' : ''}`}
+                                    onClick={() => navigateTo('Admin', sub.id)}
+                                    disabled={subDisabled}
+                                    style={subDisabled ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                                    title={showTooltip ? sub.label : undefined}
+                                    data-tooltip={showTooltip ? sub.label : undefined}
+                                  >
+                                    <SubIcon size={20} strokeWidth={1.75} />
+                                    <span>{sub.label}</span>
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Settings Content Pane */}
+                    <div key={adminSubTab} className="settings-content-pane tab-pane-animated">
+                      {adminSubTab === 'users' && (canManageUsers || user.role === 'admin') && (
+                        <AdminUsersView
+                          currentUser={user}
+                          onLogout={onLogout}
+                          onNavigateToBilling={canManageBilling ? () => navigateTo('Billing') : undefined}
+                          onCurrentUserUpdated={handleCurrentUserUpdated}
+                        />
+                      )}
+                      {adminSubTab === 'import' && user.role === 'admin' && (
+                        <CsvImportView currentUser={user} onNavigate={navigateTo} />
+                      )}
+                      {(adminSubTab === 'integrations' || adminSubTab === 'meta') && (canManageMeta || user.role === 'admin') && (
+                        <MetaIntegrationView currentUser={user} />
+                      )}
+                      {adminSubTab === 'stages' && (
+                        <PipelineSettingsView
+                          currentUser={user}
+                          pipelineType="sales"
+                          onConfigureStateChange={setIsPipelineConfiguring}
+                        />
+                      )}
+                      {(adminSubTab === 'discovery' || adminSubTab === 'cold_engine') && (
+                        <PipelineSettingsView
+                          currentUser={user}
+                          pipelineType="cold"
+                          onConfigureStateChange={setIsPipelineConfiguring}
+                        />
+                      )}
+                      {adminSubTab === 'backups' && user.role === 'admin' && <BackupsView currentUser={user} />}
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === 'Billing' && canManageBilling && (
+                  <BillingSeatsView
+                    currentUser={user}
+                    isConversionMode={isConversionMode}
+                    onNavigateToUsers={(canManageUsers || user.role === 'admin') ? () => navigateTo('Admin', 'users') : undefined}
+                    onCompanyUpdated={onCompanyUpdated}
+                    onCurrentUserUpdated={handleCurrentUserUpdated}
+                  />
+                )}
+
+                {/* Operations Module - Two-Pane Workspace */}
+                {activeTab === 'Operations' && (
+                  <OperationsRootView
+                    subTab={operationsSubTab}
+                    onNavigate={(targetSub) => navigateTo('Operations', targetSub)}
+                  />
+                )}
+
+                {activeTab !== 'Dashboard' && activeTab !== 'Analytics' && activeTab !== 'Leads' && activeTab !== 'Messages' && activeTab !== 'Todos' && activeTab !== 'LaterOn' && activeTab !== 'Admin' && activeTab !== 'Billing' && activeTab !== 'Prospecting' && activeTab !== 'Operations' && (
+                  <div className="tab-placeholder-view">
+                    <h2 className="placeholder-title">{activeTab}</h2>
+                    <p className="placeholder-desc">This section is currently under development.</p>
+                  </div>
+                )}
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            )}
 
-      {/* CRM Wrapped Interactive Story Modal */}
-      <WrappedModal
-        isOpen={isWrappedOpen}
-        onClose={handleCloseWrapped}
-        leads={leads}
-        deals={deals}
-        activities={activities}
-        users={usersList}
-        pipelines={pipelinesList}
-        adBudget={canViewAdBudget ? adBudget : null}
-        companyName={activeCompanyMeta?.name || 'Your Workspace'}
-        currentUser={user}
-      />
-
-      {/* Slide-in Notifications Drawer */}
-      <NotificationDrawer
-        isOpen={isNotifDrawerOpen}
-        onClose={() => setIsNotifDrawerOpen(false)}
-        notifications={notifications}
-        onClearAll={() => {
-          clearAllNotifications();
-          setNotifications([]);
-        }}
-        onViewLead={(leadId, lead) => {
-          navigateTo('Leads');
-          setTimeout(() => {
-            window.dispatchEvent(
-              new CustomEvent('crm-open-lead-detail', {
-                detail: { leadId, lead }
-              })
-            );
-          }, 80);
-        }}
-      />
-
-      {/* Slide-in Support & Help Hub */}
-      <SupportDrawer
-        isOpen={isSupportDrawerOpen}
-        onClose={() => setIsSupportDrawerOpen(false)}
-        currentUser={user}
-      />
-
-      {/* 3D Floating AI Assistant Widget */}
-      <AiAssistantWidget
-        leads={leads}
-        deals={deals}
-        pipelinesList={pipelinesList}
-        usersList={usersList}
-        currentUser={user}
-        activities={activities}
-        activeTab={activeTab}
-        adminSubTab={adminSubTab}
-        adBudget={adBudget}
-        canViewAdBudget={canViewAdBudget}
-        onNavigate={navigateTo}
-      />
-
-      {/* Mobile Activity Bottom Sheet (Up to 70% of screen) */}
-      {isMobileActivityOpen && (
-        <>
-          <div
-            className="mobile-activity-backdrop"
-            onClick={() => setIsMobileActivityOpen(false)}
-          />
-          <div className="mobile-activity-sheet" role="dialog" aria-modal="true" aria-label="Recent CRM Activity">
-            <div className="mobile-activity-sheet-handle" />
-            <div className="mobile-activity-sheet-header">
-              <div className="mobile-activity-sheet-title">
-                <Activity size={18} strokeWidth={1.75} />
-                <span>Recent Activity</span>
-              </div>
-              <button
-                type="button"
-                className="mobile-activity-sheet-close"
-                onClick={() => setIsMobileActivityOpen(false)}
-                aria-label="Close activity panel"
+            {/* Persistent LaterOn Tab: Keeps iframe alive in DOM, never reloads on tab switches */}
+            {hasVisitedLaterOn && (
+              <div
+                className="tab-pane-animated"
+                style={{
+                  display: activeTab === 'LaterOn' ? 'flex' : 'none',
+                  width: '100%',
+                  height: '100%',
+                  flexDirection: 'column'
+                }}
               >
-                <X size={18} strokeWidth={1.75} />
-              </button>
-            </div>
+                <LaterOnView prefillData={laterOnPrefill} />
+              </div>
+            )}
+          </main>
 
-            <div className="mobile-activity-sheet-body">
-              <div className="activity-feed-list" style={{ maxHeight: 'none' }}>
+          {/* Right Sidebar - Activity Feed (Dynamic) */}
+          {activeTab === 'Dashboard' && canViewDashboardActivity && (
+            <aside className="dashboard-sidebar-right" aria-label="Recent CRM Activity Feed">
+              <div className="right-sidebar-title-row">
+                <Activity size={18} strokeWidth={1.5} />
+                <h2 className="right-sidebar-title">Recent Activity</h2>
+              </div>
+
+              <div className="activity-feed-list">
                 {isLoadingData ? (
-                  [1, 2, 3, 4].map((i) => (
+                  [1, 2, 3].map((i) => (
                     <div key={i} className="activity-item-skeleton">
                       <Skeleton width="28px" height="28px" circle />
                       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
@@ -2367,268 +2181,487 @@ export default function DashboardView({
                   </div>
                 )}
               </div>
+            </aside>
+          )}
+        </div>
+
+        {/* Quick Add Deal Modal */}
+        {isDealModalOpen && (
+          <div className="lead-modal-backdrop" onClick={() => setIsDealModalOpen(false)}>
+            <div
+              className="lead-modal-container"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="lead-modal-header">
+                <h2 className="lead-modal-title">Create New Deal</h2>
+                <button
+                  type="button"
+                  className="lead-modal-close-btn"
+                  onClick={() => setIsDealModalOpen(false)}
+                  aria-label="Close"
+                >
+                  <X size={18} strokeWidth={1.5} />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateDeal}>
+                <div className="lead-modal-body">
+                  <div className="lead-field-group">
+                    <label className="lead-field-label">Company Name</label>
+                    <input
+                      type="text"
+                      className="lead-field-input"
+                      placeholder="e.g. Tata Motors"
+                      value={dealCompany}
+                      onChange={(e) => setDealCompany(e.target.value)}
+                      autoFocus
+                      required
+                    />
+                  </div>
+
+                  <div className="lead-field-group">
+                    <label className="lead-field-label">Deal Value (₹ in INR)</label>
+                    <input
+                      type="number"
+                      className="lead-field-input"
+                      placeholder="e.g. 4500000"
+                      value={dealValue}
+                      onChange={(e) => setDealValue(e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  <div className="lead-field-group">
+                    <label className="lead-field-label">Stage</label>
+                    <select
+                      className="lead-field-input"
+                      value={dealStage}
+                      onChange={(e) => setDealStage(e.target.value)}
+                    >
+                      <option value="Discovery">Discovery</option>
+                      <option value="Contacted">Contacted</option>
+                      <option value="Qualified">Qualified</option>
+                      <option value="Proposal Sent">Proposal Sent</option>
+                      <option value="Negotiation">Negotiation</option>
+                      <option value="Closed Won">Closed Won</option>
+                      <option value="Closed Lost">Closed Lost</option>
+                    </select>
+                  </div>
+
+                  <div className="lead-field-group">
+                    <label className="lead-field-label">Period</label>
+                    <select
+                      className="lead-field-input"
+                      value={dealPeriod}
+                      onChange={(e) => setDealPeriod(e.target.value)}
+                    >
+                      <option value="Today">Today</option>
+                      <option value="This Week">This Week</option>
+                      <option value="This Month">This Month</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="lead-modal-footer">
+                  <button
+                    type="button"
+                    className="lead-modal-cancel-btn"
+                    onClick={() => setIsDealModalOpen(false)}
+                    disabled={isSubmittingDeal}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="lead-modal-submit-btn"
+                    disabled={isSubmittingDeal}
+                  >
+                    {isSubmittingDeal ? 'Creating...' : 'Create Deal'}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
-        </>
-      )}
+        )}
 
-      {/* Mobile 3-Dots Popover Menu */}
-      {isMobileMoreOpen && (
-        <>
-          <div
-            className="mobile-more-backdrop"
-            onClick={() => setIsMobileMoreOpen(false)}
-          />
-          <div className="mobile-more-popover" role="menu">
-            <div className="mobile-more-header">Tools & More</div>
-            {/* Discovery */}
-            <button
-              type="button"
-              className={`mobile-more-item ${activeTab === 'Prospecting' ? 'active' : ''}`}
-              onClick={() => {
-                setIsMobileMoreOpen(false);
-                navigateTo('Prospecting');
-              }}
-              role="menuitem"
-            >
-              <div className="mobile-more-icon-wrap">
-                <Compass size={18} strokeWidth={1.75} />
-              </div>
-              <span>Discovery</span>
-            </button>
-            {toolsList.map((tool) => {
-              const ToolIcon = tool.icon;
-              return (
+        {/* CRM Wrapped Interactive Story Modal */}
+        <WrappedModal
+          isOpen={isWrappedOpen}
+          onClose={handleCloseWrapped}
+          leads={leads}
+          deals={deals}
+          activities={activities}
+          users={usersList}
+          pipelines={pipelinesList}
+          adBudget={canViewAdBudget ? adBudget : null}
+          companyName={activeCompanyMeta?.name || 'Your Workspace'}
+          currentUser={user}
+        />
+
+        {/* Slide-in Notifications Drawer */}
+        <NotificationDrawer
+          isOpen={isNotifDrawerOpen}
+          onClose={() => setIsNotifDrawerOpen(false)}
+          notifications={notifications}
+          onClearAll={() => {
+            clearAllNotifications();
+            setNotifications([]);
+          }}
+          onViewLead={(leadId, lead) => {
+            navigateTo('Leads');
+            setTimeout(() => {
+              window.dispatchEvent(
+                new CustomEvent('crm-open-lead-detail', {
+                  detail: { leadId, lead }
+                })
+              );
+            }, 80);
+          }}
+        />
+
+        {/* Slide-in Support & Help Hub */}
+        <SupportDrawer
+          isOpen={isSupportDrawerOpen}
+          onClose={() => setIsSupportDrawerOpen(false)}
+          currentUser={user}
+        />
+
+        {/* 3D Floating AI Assistant Widget */}
+        <AiAssistantWidget
+          leads={leads}
+          deals={deals}
+          pipelinesList={pipelinesList}
+          usersList={usersList}
+          currentUser={user}
+          activities={activities}
+          activeTab={activeTab}
+          adminSubTab={adminSubTab}
+          adBudget={adBudget}
+          canViewAdBudget={canViewAdBudget}
+          onNavigate={navigateTo}
+        />
+
+        {/* Mobile Activity Bottom Sheet (Up to 70% of screen) */}
+        {isMobileActivityOpen && (
+          <>
+            <div
+              className="mobile-activity-backdrop"
+              onClick={() => setIsMobileActivityOpen(false)}
+            />
+            <div className="mobile-activity-sheet" role="dialog" aria-modal="true" aria-label="Recent CRM Activity">
+              <div className="mobile-activity-sheet-handle" />
+              <div className="mobile-activity-sheet-header">
+                <div className="mobile-activity-sheet-title">
+                  <Activity size={18} strokeWidth={1.75} />
+                  <span>Recent Activity</span>
+                </div>
                 <button
-                  key={tool.name}
                   type="button"
-                  className={`mobile-more-item ${activeTab === tool.name ? 'active' : ''}`}
+                  className="mobile-activity-sheet-close"
+                  onClick={() => setIsMobileActivityOpen(false)}
+                  aria-label="Close activity panel"
+                >
+                  <X size={18} strokeWidth={1.75} />
+                </button>
+              </div>
+
+              <div className="mobile-activity-sheet-body">
+                <div className="activity-feed-list" style={{ maxHeight: 'none' }}>
+                  {isLoadingData ? (
+                    [1, 2, 3, 4].map((i) => (
+                      <div key={i} className="activity-item-skeleton">
+                        <Skeleton width="28px" height="28px" circle />
+                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          <Skeleton width="85%" height="13px" />
+                          <Skeleton width="45%" height="10px" />
+                        </div>
+                      </div>
+                    ))
+                  ) : dynamicActivities.length > 0 ? (
+                    dynamicActivities.map((act) => {
+                      const Icon = act.icon;
+                      return (
+                        <div key={act.id} className="activity-item fade-in-item">
+                          <div className="activity-icon-wrap">
+                            <Icon size={14} strokeWidth={1.5} />
+                          </div>
+                          <div className="activity-content">
+                            <p className="activity-text">{act.text}</p>
+                            <span className="activity-timestamp">{act.time}</span>
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="activity-empty-state">
+                      No recent activity recorded
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Mobile 3-Dots Popover Menu */}
+        {isMobileMoreOpen && (
+          <>
+            <div
+              className="mobile-more-backdrop"
+              onClick={() => setIsMobileMoreOpen(false)}
+            />
+            <div className="mobile-more-popover" role="menu">
+              <div className="mobile-more-header">Tools & More</div>
+              {/* Discovery */}
+              <button
+                type="button"
+                className={`mobile-more-item ${activeTab === 'Prospecting' ? 'active' : ''}`}
+                onClick={() => {
+                  setIsMobileMoreOpen(false);
+                  navigateTo('Prospecting');
+                }}
+                role="menuitem"
+              >
+                <div className="mobile-more-icon-wrap">
+                  <Compass size={18} strokeWidth={1.75} />
+                </div>
+                <span>Discovery</span>
+              </button>
+              {toolsList.map((tool) => {
+                const ToolIcon = tool.icon;
+                return (
+                  <button
+                    key={tool.name}
+                    type="button"
+                    className={`mobile-more-item ${activeTab === tool.name ? 'active' : ''}`}
+                    onClick={() => {
+                      setIsMobileMoreOpen(false);
+                      navigateTo(tool.name);
+                    }}
+                    role="menuitem"
+                  >
+                    <div className="mobile-more-icon-wrap">
+                      <ToolIcon size={18} strokeWidth={1.75} />
+                    </div>
+                    <span>{tool.label}</span>
+                  </button>
+                );
+              })}
+
+              {/* AI Assistant */}
+              <button
+                type="button"
+                className="mobile-more-item"
+                onClick={() => {
+                  setIsMobileMoreOpen(false);
+                  window.dispatchEvent(new CustomEvent('crm-open-ai-assistant'));
+                }}
+                role="menuitem"
+              >
+                <div className="mobile-more-icon-wrap">
+                  <Sparkles size={18} strokeWidth={1.75} />
+                </div>
+                <span>AI Assistant</span>
+              </button>
+
+              {/* Help & Support */}
+              <button
+                type="button"
+                className="mobile-more-item"
+                onClick={() => {
+                  setIsMobileMoreOpen(false);
+                  setIsSupportDrawerOpen(true);
+                }}
+                role="menuitem"
+              >
+                <div className="mobile-more-icon-wrap">
+                  <Headset size={18} strokeWidth={1.75} />
+                </div>
+                <span>Help & Support</span>
+              </button>
+
+              {(canManageBilling || hasAdminAccess) && <div className="mobile-more-divider" />}
+              {canManageBilling && (
+                <button
+                  type="button"
+                  className={`mobile-more-item ${activeTab === 'Billing' ? 'active' : ''}`}
                   onClick={() => {
                     setIsMobileMoreOpen(false);
-                    navigateTo(tool.name);
+                    navigateTo('Billing');
                   }}
                   role="menuitem"
                 >
                   <div className="mobile-more-icon-wrap">
-                    <ToolIcon size={18} strokeWidth={1.75} />
+                    <CreditCard size={18} strokeWidth={1.75} />
                   </div>
-                  <span>{tool.label}</span>
+                  <span>Billing</span>
+                </button>
+              )}
+              {hasAdminAccess && (
+                <button
+                  type="button"
+                  className={`mobile-more-item ${activeTab === 'Admin' ? 'active' : ''}`}
+                  onClick={() => {
+                    setIsMobileMoreOpen(false);
+                    navigateTo('Admin', adminSubTab || 'users');
+                  }}
+                  role="menuitem"
+                >
+                  <div className="mobile-more-icon-wrap">
+                    <Settings size={18} strokeWidth={1.75} />
+                  </div>
+                  <span>Admin Settings</span>
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* Fixed Mobile Bottom Navigation Bar (Icons Only, Full-Cell Hit Area) */}
+        <nav className="mobile-bottom-navbar" aria-label="Mobile Navigation">
+          {/* 1. Dashboard */}
+          <button
+            type="button"
+            aria-label="Dashboard"
+            disabled={isConversionMode}
+            style={isConversionMode ? { opacity: 0.35 } : undefined}
+            className={`mobile-nav-cell ${activeTab === 'Dashboard' || activeTab === 'Analytics' ? 'active' : ''}`}
+            onClick={() => {
+              setIsMobileActivityOpen(false);
+              setIsMobileMoreOpen(false);
+              navigateTo('Dashboard');
+            }}
+          >
+            <div className="mobile-nav-icon-wrap">
+              <LayoutDashboard size={22} strokeWidth={1.75} fill={activeTab === 'Dashboard' || activeTab === 'Analytics' ? 'currentColor' : 'none'} />
+            </div>
+          </button>
+
+          {/* 2. Leads */}
+          {canViewLeads && (
+            <button
+              type="button"
+              aria-label="Leads"
+              disabled={isConversionMode}
+              style={isConversionMode ? { opacity: 0.35 } : undefined}
+              className={`mobile-nav-cell ${activeTab === 'Leads' ? 'active' : ''}`}
+              onClick={() => {
+                setIsMobileActivityOpen(false);
+                setIsMobileMoreOpen(false);
+                navigateTo('Leads');
+              }}
+            >
+              <div className="mobile-nav-icon-wrap">
+                <UserCheck size={22} strokeWidth={1.75} fill={activeTab === 'Leads' ? 'currentColor' : 'none'} />
+              </div>
+            </button>
+          )}
+
+          {/* 3. Messages */}
+          {canViewMessages && (
+            <button
+              type="button"
+              aria-label="Messages"
+              disabled={isConversionMode}
+              style={isConversionMode ? { opacity: 0.35 } : undefined}
+              className={`mobile-nav-cell ${activeTab === 'Messages' ? 'active' : ''}`}
+              onClick={() => {
+                setIsMobileActivityOpen(false);
+                setIsMobileMoreOpen(false);
+                navigateTo('Messages');
+              }}
+            >
+              <div className="mobile-nav-icon-wrap">
+                <MessageSquare size={22} strokeWidth={1.75} fill={activeTab === 'Messages' ? 'currentColor' : 'none'} />
+              </div>
+            </button>
+          )}
+
+          {/* 4. To-Do's */}
+          <button
+            type="button"
+            aria-label="To-Do's"
+            disabled={isConversionMode}
+            style={isConversionMode ? { opacity: 0.35 } : undefined}
+            className={`mobile-nav-cell ${activeTab === 'Todos' ? 'active' : ''}`}
+            onClick={() => {
+              setIsMobileActivityOpen(false);
+              setIsMobileMoreOpen(false);
+              navigateTo('Todos');
+            }}
+          >
+            <div className="mobile-nav-icon-wrap">
+              <StickyNote size={22} strokeWidth={1.75} fill={activeTab === 'Todos' ? 'currentColor' : 'none'} />
+            </div>
+          </button>
+
+          {/* 5. Tools / Three Dots / Admin */}
+          {showMobileThreeDots ? (
+            <button
+              type="button"
+              aria-label="More Tools & Admin"
+              className={`mobile-nav-cell ${isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Prospecting' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'active' : ''}`}
+              onClick={() => {
+                haptic.selection();
+                setIsMobileActivityOpen(false);
+                setIsMobileMoreOpen((prev) => !prev);
+              }}
+            >
+              <div className="mobile-nav-icon-wrap">
+                <MoreHorizontal size={22} strokeWidth={1.75} fill={isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Prospecting' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'currentColor' : 'none'} />
+              </div>
+            </button>
+          ) : toolsList.length === 1 ? (
+            (() => {
+              const singleTool = toolsList[0];
+              const SingleToolIcon = singleTool.icon;
+              return (
+                <button
+                  type="button"
+                  aria-label={singleTool.label}
+                  className={`mobile-nav-cell ${activeTab === singleTool.name ? 'active' : ''}`}
+                  onClick={() => {
+                    setIsMobileActivityOpen(false);
+                    setIsMobileMoreOpen(false);
+                    navigateTo(singleTool.name);
+                  }}
+                >
+                  <div className="mobile-nav-icon-wrap">
+                    <SingleToolIcon size={22} strokeWidth={1.75} fill={activeTab === singleTool.name ? 'currentColor' : 'none'} />
+                  </div>
                 </button>
               );
-            })}
+            })()
+          ) : null}
+        </nav>
 
-            {/* AI Assistant */}
-            <button
-              type="button"
-              className="mobile-more-item"
-              onClick={() => {
-                setIsMobileMoreOpen(false);
-                window.dispatchEvent(new CustomEvent('crm-open-ai-assistant'));
-              }}
-              role="menuitem"
-            >
-              <div className="mobile-more-icon-wrap">
-                <Sparkles size={18} strokeWidth={1.75} />
-              </div>
-              <span>AI Assistant</span>
-            </button>
-
-            {/* Help & Support */}
-            <button
-              type="button"
-              className="mobile-more-item"
-              onClick={() => {
-                setIsMobileMoreOpen(false);
-                setIsSupportDrawerOpen(true);
-              }}
-              role="menuitem"
-            >
-              <div className="mobile-more-icon-wrap">
-                <Headset size={18} strokeWidth={1.75} />
-              </div>
-              <span>Help & Support</span>
-            </button>
-
-            {(canManageBilling || hasAdminAccess) && <div className="mobile-more-divider" />}
-            {canManageBilling && (
-              <button
-                type="button"
-                className={`mobile-more-item ${activeTab === 'Billing' ? 'active' : ''}`}
-                onClick={() => {
-                  setIsMobileMoreOpen(false);
-                  navigateTo('Billing');
-                }}
-                role="menuitem"
-              >
-                <div className="mobile-more-icon-wrap">
-                  <CreditCard size={18} strokeWidth={1.75} />
-                </div>
-                <span>Billing</span>
-              </button>
-            )}
-            {hasAdminAccess && (
-              <button
-                type="button"
-                className={`mobile-more-item ${activeTab === 'Admin' ? 'active' : ''}`}
-                onClick={() => {
-                  setIsMobileMoreOpen(false);
-                  navigateTo('Admin', adminSubTab || 'users');
-                }}
-                role="menuitem"
-              >
-                <div className="mobile-more-icon-wrap">
-                  <Settings size={18} strokeWidth={1.75} />
-                </div>
-                <span>Admin Settings</span>
-              </button>
-            )}
-          </div>
-        </>
-      )}
-
-      {/* Fixed Mobile Bottom Navigation Bar (Icons Only, Full-Cell Hit Area) */}
-      <nav className="mobile-bottom-navbar" aria-label="Mobile Navigation">
-        {/* 1. Dashboard */}
-        <button
-          type="button"
-          aria-label="Dashboard"
-          disabled={isConversionMode}
-          style={isConversionMode ? { opacity: 0.35 } : undefined}
-          className={`mobile-nav-cell ${activeTab === 'Dashboard' || activeTab === 'Analytics' ? 'active' : ''}`}
-          onClick={() => {
-            setIsMobileActivityOpen(false);
-            setIsMobileMoreOpen(false);
-            navigateTo('Dashboard');
-          }}
-        >
-          <div className="mobile-nav-icon-wrap">
-            <LayoutDashboard size={22} strokeWidth={1.75} fill={activeTab === 'Dashboard' || activeTab === 'Analytics' ? 'currentColor' : 'none'} />
-          </div>
-        </button>
-
-        {/* 2. Leads */}
-        {canViewLeads && (
-          <button
-            type="button"
-            aria-label="Leads"
-            disabled={isConversionMode}
-            style={isConversionMode ? { opacity: 0.35 } : undefined}
-            className={`mobile-nav-cell ${activeTab === 'Leads' ? 'active' : ''}`}
-            onClick={() => {
-              setIsMobileActivityOpen(false);
-              setIsMobileMoreOpen(false);
-              navigateTo('Leads');
+        {/* Discovery Autopilot Notification Toast */}
+        {toastMessage && (
+          <div
+            style={{
+              position: 'fixed',
+              bottom: 24,
+              right: 24,
+              background: '#0f172a',
+              color: '#ffffff',
+              padding: '12px 20px',
+              borderRadius: '10px',
+              boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.2)',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              fontSize: 14,
+              fontWeight: 500,
+              pointerEvents: 'none'
             }}
           >
-            <div className="mobile-nav-icon-wrap">
-              <UserCheck size={22} strokeWidth={1.75} fill={activeTab === 'Leads' ? 'currentColor' : 'none'} />
-            </div>
-          </button>
+            <Sparkles size={16} style={{ color: '#38bdf8', flexShrink: 0 }} />
+            <span>{toastMessage}</span>
+          </div>
         )}
-
-        {/* 3. Messages */}
-        {canViewMessages && (
-          <button
-            type="button"
-            aria-label="Messages"
-            disabled={isConversionMode}
-            style={isConversionMode ? { opacity: 0.35 } : undefined}
-            className={`mobile-nav-cell ${activeTab === 'Messages' ? 'active' : ''}`}
-            onClick={() => {
-              setIsMobileActivityOpen(false);
-              setIsMobileMoreOpen(false);
-              navigateTo('Messages');
-            }}
-          >
-            <div className="mobile-nav-icon-wrap">
-              <MessageSquare size={22} strokeWidth={1.75} fill={activeTab === 'Messages' ? 'currentColor' : 'none'} />
-            </div>
-          </button>
-        )}
-
-        {/* 4. To-Do's */}
-        <button
-          type="button"
-          aria-label="To-Do's"
-          disabled={isConversionMode}
-          style={isConversionMode ? { opacity: 0.35 } : undefined}
-          className={`mobile-nav-cell ${activeTab === 'Todos' ? 'active' : ''}`}
-          onClick={() => {
-            setIsMobileActivityOpen(false);
-            setIsMobileMoreOpen(false);
-            navigateTo('Todos');
-          }}
-        >
-          <div className="mobile-nav-icon-wrap">
-            <StickyNote size={22} strokeWidth={1.75} fill={activeTab === 'Todos' ? 'currentColor' : 'none'} />
-          </div>
-        </button>
-
-        {/* 5. Tools / Three Dots / Admin */}
-        {showMobileThreeDots ? (
-          <button
-            type="button"
-            aria-label="More Tools & Admin"
-            className={`mobile-nav-cell ${isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Prospecting' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'active' : ''}`}
-            onClick={() => {
-              haptic.selection();
-              setIsMobileActivityOpen(false);
-              setIsMobileMoreOpen((prev) => !prev);
-            }}
-          >
-            <div className="mobile-nav-icon-wrap">
-              <MoreHorizontal size={22} strokeWidth={1.75} fill={isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Prospecting' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'currentColor' : 'none'} />
-            </div>
-          </button>
-        ) : toolsList.length === 1 ? (
-          (() => {
-            const singleTool = toolsList[0];
-            const SingleToolIcon = singleTool.icon;
-            return (
-              <button
-                type="button"
-                aria-label={singleTool.label}
-                className={`mobile-nav-cell ${activeTab === singleTool.name ? 'active' : ''}`}
-                onClick={() => {
-                  setIsMobileActivityOpen(false);
-                  setIsMobileMoreOpen(false);
-                  navigateTo(singleTool.name);
-                }}
-              >
-                <div className="mobile-nav-icon-wrap">
-                  <SingleToolIcon size={22} strokeWidth={1.75} fill={activeTab === singleTool.name ? 'currentColor' : 'none'} />
-                </div>
-              </button>
-            );
-          })()
-        ) : null}
-      </nav>
-
-      {/* Discovery Autopilot Notification Toast */}
-      {toastMessage && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: 24,
-            right: 24,
-            background: '#0f172a',
-            color: '#ffffff',
-            padding: '12px 20px',
-            borderRadius: '10px',
-            boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.2)',
-            zIndex: 9999,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            fontSize: 14,
-            fontWeight: 500,
-            pointerEvents: 'none'
-          }}
-        >
-          <Sparkles size={16} style={{ color: '#38bdf8', flexShrink: 0 }} />
-          <span>{toastMessage}</span>
-        </div>
-      )}
-    </div>
+      </div>
   );
 }
