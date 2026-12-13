@@ -43,6 +43,7 @@ import {
   Headset,
   Workflow,
   ClipboardCheck,
+  TrendingUp,
   ClipboardList,
   Ticket,
   Store,
@@ -60,7 +61,7 @@ import BillingSeatsView from './billing/BillingSeatsView';
 import '../styles/billing.css';
 import { hasPermission, getDashboardScope, getAnalyticsScope, canUserManageBilling } from '../lib/permissions';
 import { getStoredActivities } from '../lib/activities';
-import { isRewindLiveWindow, getRewindSeenStorageKey } from '../lib/wrappedStats';
+import { isRewindLiveWindow, shouldAutoOpenRewind, getRewindSeenStorageKey } from '../lib/wrappedStats';
 import LeadsView from './LeadsView';
 import MessagesView from './MessagesView';
 import TodosView from './TodosView';
@@ -585,7 +586,7 @@ export default function DashboardView({
   const activeCompanyId = getActiveCompanyId() || user?.company_id || null;
 
   useEffect(() => {
-    if (!rewindLive || !user) return;
+    if (!shouldAutoOpenRewind() || !user) return;
     const key = getRewindSeenStorageKey(user, activeCompanyId);
     try {
       if (!localStorage.getItem(key)) {
@@ -2260,6 +2261,8 @@ export default function DashboardView({
         deals={deals}
         activities={activities}
         users={usersList}
+        pipelines={pipelinesList}
+        adBudget={canViewAdBudget ? adBudget : null}
         companyName={activeCompanyMeta?.name || 'Your Workspace'}
         currentUser={user}
       />

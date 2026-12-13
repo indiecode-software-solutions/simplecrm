@@ -130,6 +130,9 @@
 .wrapped-theme-numbers {
   background: linear-gradient(145deg in oklch, #0f172a 0%, #1d4ed8 55%, #0f766e 100%);
 }
+.wrapped-theme-speed {
+  background: linear-gradient(145deg in oklch, #090d16 0%, #0e7490 52%, #059669 100%);
+}
 .wrapped-theme-peak {
   background: linear-gradient(145deg in oklch, #18181b 0%, #6d28d9 52%, #be185d 100%);
 }
@@ -1606,4 +1609,334 @@
 .header-wrapped-btn:hover {
   color: #0f172a;
   border-color: rgb(0 0 0 / 0.24);
+}
+
+/* ========================================================
+   Upgraded Simply Rewind: Year Pill, Speed Slide, Team Tag,
+   Dual-View Finale & Visual Poster Card Preview
+   ======================================================== */
+.wrapped-year-pill {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.12);
+  border: 1px solid rgb(255 255 255 / 0.2);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  letter-spacing: 0.02em;
+}
+
+.wrapped-speed-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+  max-width: 640px;
+  margin: 12px auto 0;
+}
+
+.wrapped-speed-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.08);
+  border: 1px solid rgb(255 255 255 / 0.15);
+  backdrop-filter: blur(8px);
+}
+
+.wrapped-speed-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgb(255 255 255 / 0.65);
+}
+
+.wrapped-speed-val {
+  font-size: 24px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.1;
+}
+
+.wrapped-speed-val.is-accent {
+  color: #6ee7b7;
+}
+
+.wrapped-source-conv {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #6ee7b7;
+  background: rgb(16 185 129 / 0.16);
+  border: 1px solid rgb(110 231 183 / 0.25);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.wrapped-source-insights {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.wrapped-source-insight-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgb(15 23 42 / 0.45);
+  border: 1px solid rgb(255 255 255 / 0.18);
+  font-size: 13px;
+  color: rgb(255 255 255 / 0.8);
+}
+
+.wrapped-source-insight-pill strong {
+  color: #6ee7b7;
+  font-weight: 700;
+}
+
+.wrapped-team-spotlight-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #6ee7b7;
+  margin-bottom: 4px;
+}
+
+/* Dual-View Finale Toggle */
+.wrapped-finale-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.1);
+  border: 1px solid rgb(255 255 255 / 0.18);
+}
+
+.wrapped-finale-tab {
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: rgb(255 255 255 / 0.72);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.wrapped-finale-tab.active {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+/* Share Card Poster Preview */
+.wrapped-share-poster {
+  width: 100%;
+  max-width: 540px;
+  margin: 0 auto;
+  padding: 26px 26px 22px;
+  border-radius: 18px;
+  background: linear-gradient(155deg, #090d16 0%, #1e1b4b 52%, #064e3b 100%);
+  border: 1px solid rgb(255 255 255 / 0.2);
+  box-shadow: 0 24px 50px -14px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.wrapped-poster-top {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wrapped-poster-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #6ee7b7;
+}
+
+.wrapped-poster-name {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.wrapped-poster-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.wrapped-poster-tile {
+  padding: 13px 15px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.08);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.wrapped-poster-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: rgb(255 255 255 / 0.62);
+}
+
+.wrapped-poster-val {
+  font-size: 22px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.2;
+  word-break: break-word;
+}
+
+.wrapped-poster-val.is-text {
+  font-size: 17px;
+  line-height: 1.3;
+}
+
+.wrapped-poster-spark {
+  padding: 14px 15px 12px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid rgb(255 255 255 / 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wrapped-poster-spark-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: rgb(255 255 255 / 0.65);
+}
+
+.wrapped-poster-spark-bars {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 6px;
+  height: 58px;
+  align-items: end;
+}
+
+.wrapped-poster-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+}
+
+.wrapped-poster-bar-track {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+
+.wrapped-poster-bar-fill {
+  width: 100%;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.34);
+}
+
+.wrapped-poster-bar-col.is-peak .wrapped-poster-bar-fill {
+  background: #6ee7b7;
+}
+
+.wrapped-poster-bar-lbl {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: rgb(255 255 255 / 0.55);
+}
+
+.wrapped-poster-bar-col.is-peak .wrapped-poster-bar-lbl {
+  color: #ffffff;
+}
+
+.wrapped-poster-persona {
+  padding: 15px 16px;
+  border-radius: 12px;
+  background: rgb(16 185 129 / 0.16);
+  border: 1px solid rgb(110 231 183 / 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wrapped-poster-persona-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: #6ee7b7;
+}
+
+.wrapped-poster-persona-title {
+  font-size: 21px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.wrapped-poster-persona-blurb {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: rgb(255 255 255 / 0.84);
+}
+
+.wrapped-poster-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgb(255 255 255 / 0.55);
+  padding-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .wrapped-speed-strip {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .wrapped-share-poster {
+    padding: 18px 16px;
+  }
+
+  .wrapped-poster-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .wrapped-source-conv {
+    display: none;
+  }
 }

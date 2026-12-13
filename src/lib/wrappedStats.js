@@ -23,7 +23,14 @@ function parseDateSafe(val) {
   return isNaN(dt.getTime()) ? null : dt;
 }
 
-export function getPeriodBounds(period = 'year', year = new Date().getFullYear()) {
+export function getDefaultRewindYear(now = new Date()) {
+  if (now.getMonth() === 0 && now.getDate() <= 2) {
+    return now.getFullYear() - 1;
+  }
+  return now.getFullYear();
+}
+
+export function getPeriodBounds(period = 'year', year = getDefaultRewindYear()) {
   if (period === 'Q1') {
     return { start: new Date(year, 0, 1), end: new Date(year, 2, 31, 23, 59, 59, 999), label: `Q1 ${year}` };
   }
@@ -57,16 +64,6 @@ function resolveLeadSource(lead) {
   return clean;
 }
 
-function isWonStage(stage) {
-  const s = String(stage || '').toLowerCase();
-  return /\b(won|closed_won|converted|enrolled|booked|deal_won|paid)\b/.test(s);
-}
-
-function isContactedOrProgressed(stage) {
-  const s = String(stage || '').toLowerCase();
-  return s && !/\b(new|unassigned|junk|spam|cold|imported|duplicate|prospect|discovered|scraped|raw)\b/.test(s);
-}
-
 const SYSTEM_ACTORS = /^(unassigned|automation|system|bot|webhook|api|ai|workflow|admin\s*bot|none|meta\s*capi|capi|meta\s*webhook|integration|zapier|cron)$/i;
 
 function isHumanSalesActivity(a) {
@@ -80,12 +77,6 @@ function isHumanSalesActivity(a) {
   return true;
 }
 
-function isUntouchedDiscoveryLead(lead) {
-  const src = String(lead?.form_name || lead?.custom_fields?.source || lead?.source || '').toLowerCase();
-  if (!src.includes('discovery')) return false;
-  return !isContactedOrProgressed(lead?.stage);
-}
-
 export function formatCompactCurrency(amount) {
   const n = Number(amount) || 0;
   if (n >= 10000000) return `₹${(n / 10000000).toFixed(1)}Cr`;
@@ -94,25 +85,47 @@ export function formatCompactCurrency(amount) {
   return `₹${Math.round(n).toLocaleString('en-IN')}`;
 }
 
+export function formatDurationShort(mins) {
+  const m = Number(mins) || 0;
+  if (m < 1) return '< 1m';
+  if (m < 60) return `${Math.round(m)}m`;
+  if (m < 1440) return `${(m / 60).toFixed(1).replace(/\.0$/, '')}h`;
+  return `${(m / 1440).toFixed(1).replace(/\.0$/, '')}d`;
+}
+
 /**
- * Simply Rewind goes live 1 week before year-end (Dec 25 - Dec 31).
+ * Simply Rewind header button is visible on localhost, via ?rewind=1, or Dec 25 - Jan 2.
  */
 export function isRewindLiveWindow(now = new Date()) {
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
     if (params.get('rewind') === '1') return true;
+    const host = window.location.hostname;
+    if (host === 'localhost' || host === '127.0.0.1') return true;
   }
-  return now.getMonth() === 11 && now.getDate() >= 25;
+  return (now.getMonth() === 11 && now.getDate() >= 25) || (now.getMonth() === 0 && now.getDate() <= 2);
 }
 
-export function getRewindSeenStorageKey(user, companyId, year = new Date().getFullYear()) {
+/**
+ * Auto-pop modal only during the Dec 25 - Jan 2 live window or explicit ?rewind=1 preview
+ * (never auto-pops on regular localhost reloads).
+ */
+export function shouldAutoOpenRewind(now = new Date()) {
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('rewind') === '1') return true;
+  }
+  return (now.getMonth() === 11 && now.getDate() >= 25) || (now.getMonth() === 0 && now.getDate() <= 2);
+}
+
+export function getRewindSeenStorageKey(user, companyId, year = getDefaultRewindYear()) {
   const uid = user?.id || user?.email || user?.name || 'anon';
   const cid = companyId || 'default';
   return `crm_rewind_seen_${year}_${cid}_${uid}`;
 }
 
 /**
- * Computes real-data Business & Team Wrapped statistics for a period & optional rep filter.
+ * Computes real-data Annual Business & Team Rewind statistics.
  */
 export function computeWrappedStats({
   leads = [],
@@ -120,24 +133,129 @@ export function computeWrappedStats({
   activities = [],
   followUps = [],
   users = [],
+  pipelines = [],
   coldPipelineIds = new Set(),
+  adBudget = null,
   companyName = 'Your Workspace',
   period = 'year',
-  year = new Date().getFullYear(),
+  year = getDefaultRewindYear(),
   targetUser = null
 }) {
   const { start, end, label: periodLabel } = getPeriodBounds(period, year);
 
+  // Classify custom pipeline stages from pipelines config
+  const entryStageSet = new Set();
+  const wonStageSet = new Set();
+  const lostStageSet = new Set();
+
+  (pipelines || [])
+    .filter((p) => p && p.pipeline_type !== 'cold')
+    .forEach((p) => {
+      (p.stages || []).forEach((st, idx) => {
+        if (!st) return;
+        const sId = String(st.id || '').trim().toLowerCase();
+        const sLabel = String(st.label || st.name || '').trim().toLowerCase();
+        if (idx === 0 || st.is_entry) {
+          if (sId) entryStageSet.add(sId);
+          if (sLabel) entryStageSet.add(sLabel);
+        }
+        if (st.is_won || /\b(won|closed[\s_]*won|converted|onboarded|enrolled|deal[\s_]*won|paid|partner onboarded)\b/i.test(sLabel)) {
+          if (sId) wonStageSet.add(sId);
+          if (sLabel) wonStageSet.add(sLabel);
+        }
+        if (st.is_lost || /\b(lost|closed[\s_]*lost|not interested|disqualified|rejected|junk|spam|dropped)\b/i.test(sLabel)) {
+          if (sId) lostStageSet.add(sId);
+          if (sLabel) lostStageSet.add(sLabel);
+        }
+      });
+    });
+
+  const resolvedColdIds = new Set(coldPipelineIds || []);
+  (pipelines || []).forEach((p) => {
+    if (p?.pipeline_type === 'cold' && p?.id) resolvedColdIds.add(p.id);
+  });
+
   const isColdLead = (lead) => {
     if (!lead) return false;
-    if (lead.pipeline_id && coldPipelineIds?.has?.(lead.pipeline_id)) return true;
+    if (lead.pipeline_type === 'cold') return true;
+    if (lead.pipeline_id && resolvedColdIds.has(lead.pipeline_id)) return true;
     const src = String(lead.form_name || lead.custom_fields?.source || lead.source || '').toLowerCase();
     return src.includes('discovery') || src.includes('google maps');
   };
 
   const coldLeadIds = new Set(
-    (leads || []).filter((l) => isColdLead(l) && l.id).map((l) => l.id)
+    (leads || []).filter((l) => isColdLead(l) && l.id).map((l) => String(l.id))
   );
+
+  // Track which leads have genuine human sales interactions
+  const leadsWithHumanActivity = new Set();
+  const earliestTouchByLeadId = new Map();
+  const earliestTouchByLeadName = new Map();
+
+  (activities || []).forEach((a) => {
+    if (!isHumanSalesActivity(a)) return;
+    if (a.lead_id && coldLeadIds.has(String(a.lead_id))) return;
+    if (a.lead_id) leadsWithHumanActivity.add(String(a.lead_id));
+    const ts = parseDateSafe(a.created_at)?.getTime();
+    if (!ts) return;
+    if (a.lead_id) {
+      const k = String(a.lead_id);
+      const prev = earliestTouchByLeadId.get(k);
+      if (!prev || ts < prev) earliestTouchByLeadId.set(k, ts);
+    }
+    if (a.lead_name) {
+      const nk = String(a.lead_name).toLowerCase().trim();
+      const prev = earliestTouchByLeadName.get(nk);
+      if (!prev || ts < prev) earliestTouchByLeadName.set(nk, ts);
+    }
+  });
+
+  const isWonLead = (leadOrStage) => {
+    if (!leadOrStage) return false;
+    const isObj = typeof leadOrStage === 'object';
+    if (isObj && String(leadOrStage.status || '').toLowerCase().trim() === 'won') return true;
+    const stageRaw = isObj ? String(leadOrStage.stage || '') : String(leadOrStage || '');
+    const stageLower = stageRaw.toLowerCase().trim();
+    if (!stageLower) return false;
+    if (wonStageSet.has(stageLower)) return true;
+    if (!/^stage[\s_-]*\d+/i.test(stageRaw) && /\b(won|closed[\s_]*won|converted|enrolled|deal[\s_]*won|paid|onboarded)\b/i.test(stageLower)) {
+      return true;
+    }
+    return false;
+  };
+
+  const isContactedOrProgressed = (lead) => {
+    if (!lead) return false;
+    const stageRaw = String(lead.stage || '').trim();
+    const stageLower = stageRaw.toLowerCase();
+    const hasTouch = lead.id && leadsWithHumanActivity.has(String(lead.id));
+
+    if (/\b(junk|spam|duplicate)\b/i.test(stageLower)) return false;
+    if (hasTouch) return true;
+    if (!stageLower) return false;
+    if (entryStageSet.has(stageLower)) return false;
+    if (/^(new|new leads?|unassigned|cold|imported|duplicate|prospect|discovered|scraped|raw)$/i.test(stageLower)) {
+      return false;
+    }
+    if (lostStageSet.has(stageLower)) return false;
+    if (/^stage[\s_-]*\d+/i.test(stageRaw) && entryStageSet.size === 0) {
+      return false;
+    }
+    return true;
+  };
+
+  const leadById = new Map((leads || []).filter((l) => l && l.id).map((l) => [String(l.id), l]));
+
+  const resolveFollowUpRepName = (f) => {
+    const direct = String(f?.assigned_to || f?.assignedTo || '').trim();
+    if (direct && !SYSTEM_ACTORS.test(direct)) return direct;
+    const linked = f?.lead_id ? leadById.get(String(f.lead_id)) : null;
+    const linkedRep = String(linked?.assigned_to || linked?.assignedTo || '').trim();
+    if (linkedRep && !SYSTEM_ACTORS.test(linkedRep)) return linkedRep;
+    const creator = String(f?.created_by || '').trim();
+    if (creator && !SYSTEM_ACTORS.test(creator)) return creator;
+    return '';
+  };
 
   const scopedLeads = (leads || []).filter((l) => {
     if (isColdLead(l)) return false;
@@ -146,7 +264,7 @@ export function computeWrappedStats({
     return isInBounds(dt, start, end);
   });
 
-  // If no leads in the exact calendar year (e.g. demo/test data), gracefully include all matching leads
+  // Fallback gracefully if workspace only has leads outside exact year bounds
   const effectiveLeads =
     scopedLeads.length > 0
       ? scopedLeads
@@ -154,7 +272,7 @@ export function computeWrappedStats({
 
   const effectiveActivities = (activities || []).filter((a) => {
     if (!isHumanSalesActivity(a)) return false;
-    if (a.lead_id && coldLeadIds.has(a.lead_id)) return false;
+    if (a.lead_id && coldLeadIds.has(String(a.lead_id))) return false;
     const dt = parseDateSafe(a.created_at);
     const inPeriod = scopedLeads.length > 0 ? isInBounds(dt, start, end) : true;
     if (!inPeriod) return false;
@@ -165,14 +283,20 @@ export function computeWrappedStats({
   });
 
   const effectiveFollowUps = (followUps || []).filter((f) => {
-    if (f.lead_id && coldLeadIds.has(f.lead_id)) return false;
+    if (f.lead_id && coldLeadIds.has(String(f.lead_id))) return false;
     const dt = parseDateSafe(f.created_at || f.due_date);
     const inPeriod = scopedLeads.length > 0 ? isInBounds(dt, start, end) : true;
     if (!inPeriod) return false;
     if (!targetUser) return true;
     const uName = (targetUser.name || '').toLowerCase().trim();
-    const fuUser = (f.assigned_to || f.assignedTo || '').toLowerCase().trim();
-    return Boolean(uName && fuUser && (fuUser === uName || fuUser.includes(uName.split(' ')[0])));
+    const repName = resolveFollowUpRepName(f).toLowerCase();
+    const creatorName = String(f.created_by || '').toLowerCase().trim();
+    const first = uName.split(' ')[0];
+    return Boolean(
+      uName &&
+        ((repName && (repName === uName || (first && repName.includes(first)))) ||
+          (creatorName && (creatorName === uName || (first && creatorName.includes(first)))))
+    );
   });
 
   const effectiveDeals = (deals || []).filter((d) => {
@@ -187,11 +311,18 @@ export function computeWrappedStats({
 
   // 1. Lead volume, progression & deals
   const totalLeads = effectiveLeads.length;
-  const progressedLeads = effectiveLeads.filter((l) => isContactedOrProgressed(l.stage)).length;
-  const wonLeadsCount = effectiveLeads.filter((l) => isWonStage(l.stage)).length;
+  const progressedLeads = effectiveLeads.filter((l) => isContactedOrProgressed(l)).length;
+  const wonLeads = effectiveLeads.filter((l) => isWonLead(l));
   const wonDeals = effectiveDeals.filter((d) => String(d.status || d.stage || '').toLowerCase() === 'won');
-  const totalDealsWon = Math.max(wonDeals.length, wonLeadsCount);
-  const totalRevenue = wonDeals.reduce((sum, d) => sum + (Number(d.value || d.amount) || 0), 0);
+  const wonDealLeadIds = new Set(wonDeals.map((d) => d.lead_id).filter(Boolean).map(String));
+
+  const totalDealsWon = Math.max(wonDeals.length, wonLeads.length);
+  const dealsRevenue = wonDeals.reduce((sum, d) => sum + (Number(d.value || d.amount) || 0), 0);
+  const wonLeadsRevenue = wonLeads
+    .filter((l) => !l.id || !wonDealLeadIds.has(String(l.id)))
+    .reduce((sum, l) => sum + (Number(l.value || l.deal_value) || 0), 0);
+  const totalRevenue = dealsRevenue + wonLeadsRevenue;
+
   const biggestDeal = wonDeals.reduce(
     (best, d) => ((Number(d.value || d.amount) || 0) > (Number(best?.value || best?.amount) || 0) ? d : best),
     null
@@ -199,7 +330,54 @@ export function computeWrappedStats({
   const conversionRate = totalLeads > 0 ? Math.round((totalDealsWon / totalLeads) * 100) : 0;
   const contactRate = totalLeads > 0 ? Math.round((progressedLeads / totalLeads) * 100) : 0;
 
-  // 2. Monthly distribution & peak month
+  // 2. Speed-to-Lead Metrics (time from lead.created_at to earliest human activity)
+  const responseSamples = [];
+  const maxResponseDeltaMs = 30 * 24 * 60 * 60 * 1000;
+  effectiveLeads.forEach((l) => {
+    const createdTs = parseDateSafe(l.created_at || l.date)?.getTime();
+    if (!createdTs) return;
+    const byId = l.id ? earliestTouchByLeadId.get(String(l.id)) : null;
+    const byName = l.name ? earliestTouchByLeadName.get(String(l.name).toLowerCase().trim()) : null;
+    const firstTouchTs = byId || byName || null;
+    if (!firstTouchTs) return;
+    const delta = firstTouchTs - createdTs;
+    if (delta >= 10000 && delta <= maxResponseDeltaMs) {
+      responseSamples.push({
+        minutes: delta / 60000,
+        leadName: l.name || 'Lead'
+      });
+    }
+  });
+
+  responseSamples.sort((a, b) => a.minutes - b.minutes);
+  const hasSpeedData = responseSamples.length > 0;
+  const fastestSample = responseSamples[0] || null;
+  const medianSample = hasSpeedData
+    ? responseSamples[Math.floor(responseSamples.length / 2)]
+    : null;
+  const withinHourCount = responseSamples.filter((s) => s.minutes <= 60).length;
+  const withinHourPct = hasSpeedData ? Math.round((withinHourCount / responseSamples.length) * 100) : 0;
+
+  let speedTierBadge = 'Steady Cadence';
+  if (hasSpeedData) {
+    if (medianSample.minutes <= 30) speedTierBadge = 'Lightning Response';
+    else if (medianSample.minutes <= 360) speedTierBadge = 'Same-Day Velocity';
+  }
+
+  const speedStats = {
+    hasSpeedData,
+    sampleCount: responseSamples.length,
+    fastestMinutes: fastestSample?.minutes ?? null,
+    fastestFormatted: fastestSample ? formatDurationShort(fastestSample.minutes) : '—',
+    fastestLeadName: fastestSample?.leadName || null,
+    medianMinutes: medianSample?.minutes ?? null,
+    medianFormatted: medianSample ? formatDurationShort(medianSample.minutes) : '—',
+    withinHourCount,
+    withinHourPct,
+    tierBadge: speedTierBadge
+  };
+
+  // 3. Monthly distribution & peak month
   const monthlyCounts = Array(12).fill(0);
   const dayCounts = Array(7).fill(0);
   effectiveLeads.forEach((l) => {
@@ -232,29 +410,63 @@ export function computeWrappedStats({
   });
   const peakDayName = DAY_NAMES[peakDayIdx];
 
-  // 3. Top lead source
-  const sourceCounts = {};
+  // 4. Channel Volume, Conversion Quality & Meta CPL
+  const sourceStatsMap = {};
   effectiveLeads.forEach((l) => {
     const src = resolveLeadSource(l);
-    sourceCounts[src] = (sourceCounts[src] || 0) + 1;
+    if (!sourceStatsMap[src]) {
+      sourceStatsMap[src] = { name: src, count: 0, progressed: 0, won: 0 };
+    }
+    sourceStatsMap[src].count += 1;
+    if (isContactedOrProgressed(l)) sourceStatsMap[src].progressed += 1;
+    if (isWonLead(l)) sourceStatsMap[src].won += 1;
   });
-  const sortedSources = Object.entries(sourceCounts).sort((a, b) => b[1] - a[1]);
-  const topSource = sortedSources[0]
-    ? {
-        name: sortedSources[0][0],
-        count: sortedSources[0][1],
-        share: totalLeads > 0 ? Math.round((sortedSources[0][1] / totalLeads) * 100) : 0
-      }
-    : { name: 'Direct', count: 0, share: 0 };
 
-  // 4. Follow-ups & activity discipline
+  const sortedSources = Object.values(sourceStatsMap)
+    .map((s) => ({
+      ...s,
+      share: totalLeads > 0 ? Math.round((s.count / totalLeads) * 100) : 0,
+      engagementRate: s.count > 0 ? Math.round((s.progressed / s.count) * 100) : 0,
+      winRate: s.count > 0 ? Math.round((s.won / s.count) * 100) : 0
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const topSource = sortedSources[0] || { name: 'Direct', count: 0, share: 0, engagementRate: 0, winRate: 0 };
+
+  const qualityPool = sortedSources.filter((s) => s.count >= 2);
+  const bestConvertingSource = (qualityPool.length > 0 ? [...qualityPool] : [...sortedSources])
+    .sort((a, b) => {
+      const aMetric = totalDealsWon > 0 ? a.winRate : a.engagementRate;
+      const bMetric = totalDealsWon > 0 ? b.winRate : b.engagementRate;
+      if (bMetric !== aMetric) return bMetric - aMetric;
+      return b.count - a.count;
+    })[0] || null;
+
+  let metaStats = null;
+  if (!targetUser && adBudget) {
+    const metaLeads = effectiveLeads.filter((l) => {
+      const src = String(l.form_name || l.source || l.custom_fields?.source || '').toLowerCase();
+      return Boolean(l.form_id || l.leadgen_id || src.includes('meta') || src.includes('facebook') || src.includes('form'));
+    });
+    const amountSpent = Number(adBudget.amountSpent) || 0;
+    const cpl = metaLeads.length > 0 && amountSpent > 0 ? Math.round(amountSpent / metaLeads.length) : null;
+    if (amountSpent > 0 || metaLeads.length > 0) {
+      metaStats = {
+        metaLeadsCount: metaLeads.length,
+        amountSpent,
+        cpl
+      };
+    }
+  }
+
+  // 5. Follow-ups & activity discipline
   const completedFollowUps = effectiveFollowUps.filter((f) => f.status === 'completed').length;
   const totalFollowUps = effectiveFollowUps.length;
   const followUpRate =
     totalFollowUps > 0 ? Math.round((completedFollowUps / totalFollowUps) * 100) : 0;
   const totalActions = effectiveActivities.length;
 
-  // 5. Team contributions (for Workspace Wrapped)
+  // 6. Team contributions (for Business Rewind)
   const repMap = {};
   const aliasToKey = {};
   const firstNameCounts = {};
@@ -305,12 +517,12 @@ export function computeWrappedStats({
     const rep = ensureRep(l.assigned_to || l.assignedTo);
     if (!rep) return;
     rep.leads += 1;
-    if (isContactedOrProgressed(l.stage)) rep.progressed += 1;
+    if (isContactedOrProgressed(l)) rep.progressed += 1;
   });
 
   (activities || []).forEach((a) => {
     if (!isHumanSalesActivity(a)) return;
-    if (a.lead_id && coldLeadIds.has(a.lead_id)) return;
+    if (a.lead_id && coldLeadIds.has(String(a.lead_id))) return;
     const dt = parseDateSafe(a.created_at);
     if (scopedLeads.length > 0 && !isInBounds(dt, start, end)) return;
     const rep = ensureRep(a.user_name);
@@ -319,9 +531,11 @@ export function computeWrappedStats({
 
   (followUps || []).forEach((f) => {
     if (f.status !== 'completed') return;
+    if (f.lead_id && coldLeadIds.has(String(f.lead_id))) return;
     const dt = parseDateSafe(f.created_at || f.due_date);
     if (scopedLeads.length > 0 && !isInBounds(dt, start, end)) return;
-    const rep = ensureRep(f.assigned_to || f.assignedTo);
+    const repName = resolveFollowUpRepName(f);
+    const rep = ensureRep(repName);
     if (rep) rep.followUpsDone += 1;
   });
 
@@ -332,7 +546,6 @@ export function computeWrappedStats({
 
   const topReps = allReps
     .filter((r) => {
-      // Exclude bulk-assigned admin owners (>25% of all leads) who aren't doing sales follow-ups
       if (r.role === 'admin' && hasNonAdminReps && r.followUpsDone === 0 && r.actions < 15 && r.leads > totalLeads * 0.25) {
         return false;
       }
@@ -358,7 +571,7 @@ export function computeWrappedStats({
 
   const isBusiness = !targetUser;
 
-  // 6. Sales Persona classification
+  // 7. Sales Persona classification
   let persona = {
     title: 'The Pipeline Architect',
     badge: 'Consistent Builder',
@@ -380,6 +593,14 @@ export function computeWrappedStats({
       badge: `${conversionRate}% Win Rate`,
       blurb: 'High-conviction conversations turned pipeline volume into real closed outcomes.'
     };
+  } else if (hasSpeedData && medianSample.minutes <= 30) {
+    persona = {
+      title: 'The First Responder',
+      badge: `${speedStats.medianFormatted} Median Touch`,
+      blurb: isBusiness
+        ? 'Rapid first outreach gave prospects answers while intent was highest.'
+        : 'Rapid first outreach gave your prospects answers while intent was highest.'
+    };
   } else if (contactRate >= 65 && totalLeads >= 10) {
     persona = {
       title: 'The Speed Connector',
@@ -398,7 +619,6 @@ export function computeWrappedStats({
     };
   }
 
-  // 7. Narrative storytelling lines
   const peakNarrative =
     peakMonthCount > 0
       ? `${peakMonthName} was ${isBusiness ? `${companyName}'s` : 'your'} biggest month with ${peakMonthCount.toLocaleString()} leads${
@@ -408,23 +628,17 @@ export function computeWrappedStats({
 
   const sourceNarrative =
     topSource.count > 0
-      ? `${topSource.name} was ${isBusiness ? `${companyName}'s` : 'your'} #1 acquisition channel, driving ${topSource.share}% of all leads.`
-      : `The team captured leads across multiple channels.`;
+      ? `${topSource.name} was ${isBusiness ? `${companyName}'s` : 'your'} #1 volume channel (${topSource.share}% of leads).`
+      : 'The team captured leads across multiple channels.';
 
-  // 8. Tenure & self-vs-self growth (never compare a new joinee against a year-long rep)
+  // 8. Tenure & H2 vs H1 growth
   const now = new Date();
   let tenureDays = null;
   if (targetUser) {
     const joinedDate =
       parseDateSafe(targetUser.created_at || targetUser.joined_at || targetUser.createdAt) ||
-      effectiveLeads
-        .map((l) => parseDateSafe(l.created_at || l.date))
-        .filter(Boolean)
-        .sort((a, b) => a - b)[0] ||
-      effectiveActivities
-        .map((a) => parseDateSafe(a.created_at))
-        .filter(Boolean)
-        .sort((a, b) => a - b)[0] ||
+      effectiveLeads.map((l) => parseDateSafe(l.created_at || l.date)).filter(Boolean).sort((a, b) => a - b)[0] ||
+      effectiveActivities.map((a) => parseDateSafe(a.created_at)).filter(Boolean).sort((a, b) => a - b)[0] ||
       null;
     if (joinedDate) {
       tenureDays = Math.max(1, Math.round((now - joinedDate) / (1000 * 60 * 60 * 24)));
@@ -432,35 +646,13 @@ export function computeWrappedStats({
   }
 
   let growthPct = null;
-  if (period === 'Q2' || period === 'Q3' || period === 'Q4') {
-    const prevPeriod = period === 'Q2' ? 'Q1' : period === 'Q3' ? 'Q2' : 'Q3';
-    const prevBounds = getPeriodBounds(prevPeriod, year);
-    const prevLeads = (leads || []).filter((l) => {
-      if (targetUser && !isLeadAssignedToUser(l, targetUser)) return false;
-      return isInBounds(parseDateSafe(l.created_at || l.date), prevBounds.start, prevBounds.end);
-    });
-    const prevEngaged = prevLeads.filter((l) => isContactedOrProgressed(l.stage)).length;
-    const prevActs = (activities || []).filter((a) => {
-      if (!isInBounds(parseDateSafe(a.created_at), prevBounds.start, prevBounds.end)) return false;
-      if (!targetUser) return true;
-      const uName = (targetUser.name || '').toLowerCase().trim();
-      const actUser = (a.user_name || a.assigned_to || '').toLowerCase().trim();
-      return Boolean(uName && actUser && (actUser === uName || actUser.includes(uName.split(' ')[0])));
-    }).length;
-    const prevScore = prevEngaged + prevActs;
-    const currScore = progressedLeads + totalActions;
-    if (prevScore >= 3 && currScore > prevScore) {
-      growthPct = Math.round(((currScore - prevScore) / prevScore) * 100);
-    }
-  } else if (period === 'year') {
-    const h1Score = monthlyCounts.slice(0, 6).reduce((s, c) => s + c, 0);
-    const h2Score = monthlyCounts.slice(6, 12).reduce((s, c) => s + c, 0);
-    if (h1Score >= 3 && h2Score > h1Score) {
-      growthPct = Math.round(((h2Score - h1Score) / h1Score) * 100);
-    }
+  const h1Score = monthlyCounts.slice(0, 6).reduce((s, c) => s + c, 0);
+  const h2Score = monthlyCounts.slice(6, 12).reduce((s, c) => s + c, 0);
+  if (h1Score >= 3 && h2Score > h1Score) {
+    growthPct = Math.round(((h2Score - h1Score) / h1Score) * 100);
   }
 
-  // 9. Inclusive situational story & 3 pillars (Achievement, Growth, Potential)
+  // 9. Adaptive Story Hero
   const totalTouchpoints = completedFollowUps + totalActions;
   let situation = 'top_performer';
   let story = null;
@@ -470,59 +662,22 @@ export function computeWrappedStats({
     story = {
       situation,
       kicker: 'YOUR JOURNEY JUST BEGAN',
-      headline: 'Your journey just began!',
+      headline: `${progressedLeads > 0 ? progressedLeads : totalLeads} leads engaged in ${tenureDays} days.`,
       heroValue: `${tenureDays}`,
       heroUnit: tenureDays === 1 ? 'day in the team' : 'days in the team',
-      narrative:
-        "You've already started building relationships and learning the rhythm of the business.",
-      nextChapter: `${year + 1} is your next chapter.`,
-      pillars: {
-        achievement: {
-          hero: `${progressedLeads > 0 ? progressedLeads : totalLeads}`,
-          label:
-            progressedLeads > 0
-              ? `${progressedLeads === 1 ? 'conversation' : 'conversations'} started`
-              : `${totalLeads === 1 ? 'lead' : 'leads'} in your pipeline`
-        },
-        growth: {
-          hero: `${tenureDays}d`,
-          label: 'building momentum with the team'
-        },
-        potential: {
-          hero: `${year + 1}`,
-          label: 'your first closed milestone ahead'
-        }
-      }
+      narrative: "You've already started building relationships and learning the rhythm of the business."
     };
   } else if (growthPct !== null && growthPct >= 10) {
     situation = 'improved';
     story = {
       situation,
-      kicker: isBusiness ? 'TEAM GROWTH' : 'PERSONAL GROWTH',
-      headline: isBusiness ? 'Look how far the team has come!' : "Look how far you've come!",
+      kicker: isBusiness ? 'MOMENTUM SURGE' : 'PERSONAL GROWTH',
+      headline: isBusiness ? 'Look how far the team has come.' : "Look how far you've come.",
       heroValue: `+${growthPct}%`,
-      heroUnit: 'engagement growth',
+      heroUnit: 'H2 growth over H1',
       narrative: isBusiness
-        ? 'Customer engagement rose compared to the previous period—progress worth celebrating.'
-        : 'Your customer engagement rose compared to your previous period—progress worth celebrating.',
-      nextChapter: 'Keep compounding this momentum.',
-      pillars: {
-        achievement: {
-          hero: progressedLeads.toLocaleString(),
-          label:
-            completedFollowUps > 0
-              ? `conversations · ${completedFollowUps} follow-ups`
-              : 'conversations moved forward'
-        },
-        growth: {
-          hero: `+${growthPct}%`,
-          label: isBusiness ? 'engagement growth over the previous period' : 'engagement growth over your previous period'
-        },
-        potential: {
-          hero: totalDealsWon > 0 ? `${totalDealsWon + Math.max(2, Math.round(totalDealsWon * 0.25))}` : `${year + 1}`,
-          label: totalDealsWon > 0 ? 'wins to target next' : 'turn rising engagement into the next win'
-        }
-      }
+        ? 'Pipeline activity accelerated across the second half of the year.'
+        : 'Your pipeline activity accelerated across the second half of the year.'
     };
   } else if (totalDealsWon === 0 && (completedFollowUps > 0 || progressedLeads > 0 || totalActions > 0)) {
     situation = 'no_deals_yet';
@@ -540,33 +695,7 @@ export function computeWrappedStats({
       headline: isBusiness ? `${companyName} showed up for every lead.` : 'You showed up for every lead.',
       heroValue: heroNum.toLocaleString(),
       heroUnit,
-      narrative: `That's ${progressedLeads.toLocaleString()} real conversations started—no opportunity left behind.`,
-      nextChapter: `${year + 1} is ready for the next breakthrough.`,
-      pillars: {
-        achievement:
-          completedFollowUps > 0
-            ? {
-                hero: completedFollowUps.toLocaleString(),
-                label: `follow-ups completed · ${totalActions.toLocaleString()} pipeline moves`
-              }
-            : {
-                hero: totalLeads.toLocaleString(),
-                label:
-                  sortedSources.length > 1
-                    ? `leads captured across ${sortedSources.length} channels`
-                    : isBusiness
-                      ? 'leads brought into the pipeline'
-                      : 'leads brought into your pipeline'
-              },
-        growth: {
-          hero: `${contactRate}%`,
-          label: isBusiness ? 'of all leads engaged' : 'of assigned leads engaged'
-        },
-        potential: {
-          hero: peakMonthName,
-          label: `was the strongest month—carry it into ${year + 1}`
-        }
-      }
+      narrative: `${progressedLeads.toLocaleString()} conversations actively progressed through your pipeline.`
     };
   } else if ((totalTouchpoints >= 15 || contactRate >= 50) && conversionRate < 10) {
     situation = 'high_activity_low_conv';
@@ -576,51 +705,7 @@ export function computeWrappedStats({
       headline: 'Consistency builds momentum.',
       heroValue: totalTouchpoints.toLocaleString(),
       heroUnit: 'pipeline touchpoints',
-      narrative: `${isBusiness ? 'The team' : 'You'} stayed persistent across ${progressedLeads.toLocaleString()} active conversations. Every follow-up sharpens the pipeline.`,
-      nextChapter: 'Focus on the warmest threads next.',
-      pillars: {
-        achievement: {
-          hero: totalTouchpoints.toLocaleString(),
-          label: 'follow-ups & pipeline moves logged'
-        },
-        growth: {
-          hero: `${contactRate}%`,
-          label: 'outreach engagement across the pipeline'
-        },
-        potential: {
-          hero: `${year + 1}`,
-          label: 'turn active conversations into closes'
-        }
-      }
-    };
-  } else if (totalLeads < 5 && totalTouchpoints < 5 && totalDealsWon === 0) {
-    situation = 'fresh_start';
-    story = {
-      situation,
-      kicker: 'A FRESH CHAPTER',
-      headline: 'Every contribution has a story.',
-      heroValue: periodLabel,
-      heroUnit: 'a clean slate ahead',
-      narrative:
-        'The next conversation, follow-up, and milestone are waiting to be written.',
-      nextChapter: `${year + 1} is a clean slate to make a mark.`,
-      pillars: {
-        achievement: {
-          hero: totalLeads > 0 ? `${totalLeads}` : periodLabel,
-          label:
-            totalLeads > 0
-              ? `${totalLeads === 1 ? 'lead' : 'leads'} in the workspace`
-              : 'ready for the first outreach wave'
-        },
-        growth: {
-          hero: 'Weekly',
-          label: 'build a steady follow-up rhythm'
-        },
-        potential: {
-          hero: `${year + 1}`,
-          label: 'claim the first milestone'
-        }
-      }
+      narrative: `${isBusiness ? 'The team' : 'You'} stayed persistent across ${progressedLeads.toLocaleString()} active conversations.`
     };
   } else {
     situation = 'top_performer';
@@ -628,10 +713,7 @@ export function computeWrappedStats({
       situation,
       kicker: 'ACHIEVEMENT & IMPACT',
       headline: isBusiness ? `${companyName} turned momentum into milestones.` : 'You turned momentum into milestones.',
-      heroValue:
-        totalRevenue > 0
-          ? formatCompactCurrency(totalRevenue)
-          : totalDealsWon.toLocaleString(),
+      heroValue: totalRevenue > 0 ? formatCompactCurrency(totalRevenue) : totalDealsWon.toLocaleString(),
       heroUnit:
         totalRevenue > 0
           ? `closed across ${totalDealsWon} ${totalDealsWon === 1 ? 'deal' : 'deals'}`
@@ -639,23 +721,8 @@ export function computeWrappedStats({
             ? 'deal won'
             : 'deals won',
       narrative: isBusiness
-        ? 'From first outreach to final close, consistency and conviction delivered real results.'
-        : 'From first outreach to final close, your consistency and conviction delivered real results.',
-      nextChapter: `Aim even higher in ${year + 1}.`,
-      pillars: {
-        achievement: {
-          hero: totalDealsWon > 0 ? totalDealsWon.toLocaleString() : progressedLeads.toLocaleString(),
-          label: totalDealsWon > 0 ? `deals won (${conversionRate}% win rate)` : 'conversations progressed'
-        },
-        growth: {
-          hero: `${contactRate}%`,
-          label: `engagement across ${totalLeads.toLocaleString()} leads`
-        },
-        potential: {
-          hero: topSource.name,
-          label: 'scale the winning channel next period'
-        }
-      }
+        ? 'From first outreach to final close, consistency delivered real results.'
+        : 'From first outreach to final close, your consistency delivered real results.'
     };
   }
 
@@ -687,17 +754,16 @@ export function computeWrappedStats({
     totalRevenue,
     biggestDeal,
     conversionRate,
+    speedStats,
     monthlySeries: SHORT_MONTHS.map((m, i) => ({ label: m, count: monthlyCounts[i] })),
     peakMonthName,
     peakMonthCount,
     peakDayName,
     peakNarrative,
     topSource,
-    topSourcesList: sortedSources.slice(0, 3).map(([name, count]) => ({
-      name,
-      count,
-      share: totalLeads > 0 ? Math.round((count / totalLeads) * 100) : 0
-    })),
+    topSourcesList: sortedSources.slice(0, 4),
+    bestConvertingSource,
+    metaStats,
     sourceNarrative,
     completedFollowUps,
     totalFollowUps,
