@@ -1,6 +1,9 @@
-import { useState, useEffect } from 'react';
-import { X, Calendar, Clock, AlertCircle, User } from 'lucide-react';
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { X, AlertCircle, Search, User, Check, CalendarClock } from 'lucide-react';
 import { createFollowUp } from '../../lib/followups';
+import { supabase } from '../../lib/supabase';
+import { getActiveCompanyId } from '../../lib/tenant';
+import CustomDateTimePicker from './CustomDateTimePicker';
 
 export default function ScheduleFollowUpModal({
   isOpen,
@@ -11,46 +14,113 @@ export default function ScheduleFollowUpModal({
   initialDueDate = '',
   onSuccess
 }) {
-  const [selectedLeadId, setSelectedLeadId] = useState(lead?.id || '');
-  const [customLeadName, setCustomLeadName] = useState(lead?.name || '');
+  const [selectedLead, setSelectedLead] = useState(lead || null);
+  const [leadSearchQuery, setLeadSearchQuery] = useState(lead?.name || '');
   const [customLeadPhone, setCustomLeadPhone] = useState(lead?.phone || '');
+  const [remoteLeadResults, setRemoteLeadResults] = useState([]);
+  const [isSearchingLeads, setIsSearchingLeads] = useState(false);
+  const [isLeadMenuOpen, setIsLeadMenuOpen] = useState(false);
+  const leadPickerRef = useRef(null);
+
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [dueDate, setDueDate] = useState(initialDueDate || '');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Sync when lead or initialDueDate prop changes
+  // Reset form state cleanly whenever modal opens
   useEffect(() => {
-    if (lead) {
-      setSelectedLeadId(lead.id || '');
-      setCustomLeadName(lead.name || '');
-      setCustomLeadPhone(lead.phone || '');
-    }
-  }, [lead]);
+    if (!isOpen) return;
+    setSelectedLead(lead || null);
+    setLeadSearchQuery(lead?.name || '');
+    setCustomLeadPhone(lead?.phone || '');
+    setTitle('');
+    setDescription('');
+    setDueDate(initialDueDate || '');
+    setError('');
+    setIsLeadMenuOpen(false);
+    setRemoteLeadResults([]);
+  }, [isOpen, lead, initialDueDate]);
 
+  // Close searchable lead dropdown on outside click
   useEffect(() => {
-    if (initialDueDate) {
-      setDueDate(initialDueDate);
-    }
-  }, [initialDueDate]);
+    if (!isLeadMenuOpen) return;
+    const handleOutside = (e) => {
+      if (leadPickerRef.current && !leadPickerRef.current.contains(e.target)) {
+        setIsLeadMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isLeadMenuOpen]);
+
+  // Debounced Supabase lead search when picking a lead (when no fixed lead prop was passed)
+  useEffect(() => {
+    if (!isOpen || lead || selectedLead) return;
+    const companyId = getActiveCompanyId() || currentUser?.company_id;
+    if (!companyId) return;
+
+    const q = leadSearchQuery.trim();
+    if (!isLeadMenuOpen && !q) return;
+
+    let isMounted = true;
+    const timer = setTimeout(async () => {
+      setIsSearchingLeads(true);
+      try {
+        let query = supabase
+          .from('leads')
+          .select('id, name, phone, email')
+          .eq('company_id', companyId)
+          .order('created_at', { ascending: false })
+          .limit(20);
+
+        if (q) {
+          const escaped = q.replace(/[%_,]/g, '').trim();
+          if (escaped) {
+            query = query.or(`name.ilike.%${escaped}%,phone.ilike.%${escaped}%,email.ilike.%${escaped}%`);
+          }
+        }
+
+        const { data, error: fetchErr } = await query;
+        if (isMounted && !fetchErr && Array.isArray(data)) {
+          setRemoteLeadResults(data);
+        }
+      } catch (err) {
+        console.warn('Error searching leads for follow-up:', err);
+      } finally {
+        if (isMounted) setIsSearchingLeads(false);
+      }
+    }, q ? 200 : 0);
+
+    return () => {
+      isMounted = false;
+      clearTimeout(timer);
+    };
+  }, [isOpen, lead, selectedLead, leadSearchQuery, isLeadMenuOpen, currentUser?.company_id]);
+
+  // Merge local availableLeads + remoteLeadResults, deduplicated and filtered
+  const filteredLeads = useMemo(() => {
+    const q = leadSearchQuery.trim().toLowerCase();
+    const seen = new Set();
+    const merged = [];
+
+    [...remoteLeadResults, ...(Array.isArray(availableLeads) ? availableLeads : [])].forEach((item) => {
+      if (!item?.id || seen.has(item.id)) return;
+      seen.add(item.id);
+      if (q) {
+        const matches =
+          (item.name || '').toLowerCase().includes(q) ||
+          (item.phone || '').toLowerCase().includes(q) ||
+          (item.email || '').toLowerCase().includes(q);
+        if (!matches) return;
+      }
+      merged.push(item);
+    });
+
+    return merged.slice(0, 25);
+  }, [availableLeads, remoteLeadResults, leadSearchQuery]);
 
   if (!isOpen) return null;
-
-  // Quick preset helper
-  const setPreset = (hoursFromNow) => {
-    const d = new Date();
-    d.setHours(d.getHours() + hoursFromNow);
-    d.setMinutes(0, 0, 0);
-    // Format YYYY-MM-DDTHH:mm
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    const hours = String(d.getHours()).padStart(2, '0');
-    const mins = String(d.getMinutes()).padStart(2, '0');
-    setDueDate(`${year}-${month}-${day}T${hours}:${mins}`);
-    setError('');
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -63,13 +133,8 @@ export default function ScheduleFollowUpModal({
       return;
     }
 
-    // Determine target lead
-    let targetLead = lead;
-    if (!targetLead && selectedLeadId && availableLeads.length > 0) {
-      targetLead = availableLeads.find((l) => l.id === selectedLeadId);
-    }
-
-    const finalLeadName = targetLead?.name || customLeadName.trim() || 'General Follow-up';
+    const targetLead = lead || selectedLead;
+    const finalLeadName = targetLead?.name || leadSearchQuery.trim() || 'General Follow-up';
     const finalLeadPhone = targetLead?.phone || customLeadPhone.trim() || '';
     const finalLeadEmail = targetLead?.email || '';
 
@@ -112,7 +177,7 @@ export default function ScheduleFollowUpModal({
               </p>
             ) : (
               <p className="schedule-followup-lead-badge">
-                Add an upcoming follow-up reminder
+                Pick a lead or type a standalone reminder contact
               </p>
             )}
           </div>
@@ -134,40 +199,112 @@ export default function ScheduleFollowUpModal({
             </div>
           )}
 
-          {/* Lead Picker (if no specific lead was provided) */}
+          {/* Live Searchable Lead Picker (if no fixed lead prop was passed) */}
           {!lead && (
-            <div className="schedule-followup-field">
+            <div className="schedule-followup-field" ref={leadPickerRef}>
               <label className="schedule-followup-label">
-                Associated Lead {availableLeads.length > 0 ? '' : '(Optional)'}
+                Associated Lead <span style={{ fontWeight: 400, color: '#64748b' }}>(Optional)</span>
               </label>
-              {availableLeads.length > 0 ? (
-                <select
-                  className="schedule-followup-input"
-                  value={selectedLeadId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setSelectedLeadId(id);
-                    const found = availableLeads.find((l) => l.id === id);
-                    if (found) {
-                      setCustomLeadName(found.name);
-                      setCustomLeadPhone(found.phone || '');
-                    }
-                  }}
-                >
-                  <option value="">-- Select a Lead (or leave empty) --</option>
-                  {availableLeads.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name} {l.phone ? `(${l.phone})` : ''}
-                    </option>
-                  ))}
-                </select>
+
+              {selectedLead ? (
+                <div className="schedule-lead-selected-chip">
+                  <div className="schedule-lead-selected-info">
+                    <User size={14} strokeWidth={2} />
+                    <span className="schedule-lead-selected-name">{selectedLead.name}</span>
+                    {selectedLead.phone && (
+                      <span className="schedule-lead-selected-phone">{selectedLead.phone}</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="schedule-lead-clear-btn"
+                    onClick={() => {
+                      setSelectedLead(null);
+                      setLeadSearchQuery('');
+                      setCustomLeadPhone('');
+                      setIsLeadMenuOpen(true);
+                    }}
+                    title="Change lead"
+                    aria-label="Clear selected lead"
+                  >
+                    <X size={13} strokeWidth={2.2} />
+                  </button>
+                </div>
               ) : (
+                <div className="schedule-lead-search-wrap">
+                  <Search size={14} strokeWidth={1.9} className="schedule-lead-search-icon" />
+                  <input
+                    type="text"
+                    className="schedule-followup-input schedule-lead-search-input"
+                    placeholder="Search lead by name or phone (or type contact)..."
+                    value={leadSearchQuery}
+                    onFocus={() => setIsLeadMenuOpen(true)}
+                    onChange={(e) => {
+                      setLeadSearchQuery(e.target.value);
+                      setIsLeadMenuOpen(true);
+                    }}
+                  />
+                  {leadSearchQuery && (
+                    <button
+                      type="button"
+                      className="schedule-lead-input-clear"
+                      onClick={() => {
+                        setLeadSearchQuery('');
+                        setIsLeadMenuOpen(true);
+                      }}
+                      aria-label="Clear search"
+                    >
+                      <X size={13} strokeWidth={2} />
+                    </button>
+                  )}
+
+                  {isLeadMenuOpen && (
+                    <div className="schedule-lead-search-dropdown" role="listbox">
+                      {isSearchingLeads && filteredLeads.length === 0 ? (
+                        <div className="schedule-lead-search-empty">Searching leads...</div>
+                      ) : filteredLeads.length > 0 ? (
+                        filteredLeads.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="option"
+                            className="schedule-lead-search-item"
+                            onClick={() => {
+                              setSelectedLead(item);
+                              setLeadSearchQuery(item.name || '');
+                              setCustomLeadPhone(item.phone || '');
+                              setIsLeadMenuOpen(false);
+                            }}
+                          >
+                            <div className="schedule-lead-search-item-main">
+                              <span className="schedule-lead-search-name">{item.name || 'Unnamed Lead'}</span>
+                              {item.phone && (
+                                <span className="schedule-lead-search-meta">{item.phone}</span>
+                              )}
+                            </div>
+                            <Check size={13} strokeWidth={2.2} className="schedule-lead-search-pick-icon" />
+                          </button>
+                        ))
+                      ) : (
+                        <div className="schedule-lead-search-empty">
+                          {leadSearchQuery.trim()
+                            ? `No matching lead — will save as "${leadSearchQuery.trim()}"`
+                            : 'Type to search leads or enter a contact name'}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!selectedLead && leadSearchQuery.trim() && (
                 <input
                   type="text"
                   className="schedule-followup-input"
-                  placeholder="Enter lead or contact name"
-                  value={customLeadName}
-                  onChange={(e) => setCustomLeadName(e.target.value)}
+                  placeholder="Phone number (optional)"
+                  value={customLeadPhone}
+                  onChange={(e) => setCustomLeadPhone(e.target.value)}
+                  style={{ marginTop: 6 }}
                 />
               )}
             </div>
@@ -181,7 +318,7 @@ export default function ScheduleFollowUpModal({
             <input
               type="text"
               className="schedule-followup-input"
-              placeholder="Follow-up title"
+              placeholder="e.g. Call back about pricing"
               value={title}
               onChange={(e) => {
                 setTitle(e.target.value);
@@ -196,7 +333,7 @@ export default function ScheduleFollowUpModal({
             <label className="schedule-followup-label">Description</label>
             <textarea
               className="schedule-followup-textarea"
-              placeholder="Follow-up Description"
+              placeholder="Follow-up notes or context"
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -205,51 +342,20 @@ export default function ScheduleFollowUpModal({
 
           {/* Due Date & Time */}
           <div className="schedule-followup-field">
-            <div className="schedule-followup-due-header">
-              <label className="schedule-followup-label">
-                Due Date <span className="required-star">*</span>
-              </label>
-              <div className="schedule-followup-presets">
-                <button
-                  type="button"
-                  className="preset-pill-btn"
-                  onClick={() => setPreset(4)}
-                  title="Today in 4 hours"
-                >
-                  Today 4h
-                </button>
-                <button
-                  type="button"
-                  className="preset-pill-btn"
-                  onClick={() => setPreset(24)}
-                  title="Tomorrow same time"
-                >
-                  Tomorrow
-                </button>
-                <button
-                  type="button"
-                  className="preset-pill-btn"
-                  onClick={() => setPreset(48)}
-                  title="In 2 days"
-                >
-                  In 2 days
-                </button>
-              </div>
-            </div>
-            <div className="schedule-followup-date-wrap">
-              <input
-                type="datetime-local"
-                className="schedule-followup-input date-input"
-                value={dueDate}
-                onChange={(e) => {
-                  setDueDate(e.target.value);
-                  if (error) setError('');
-                }}
-              />
-            </div>
+            <label className="schedule-followup-label">
+              Due Date &amp; Time <span className="required-star">*</span>
+            </label>
+            <CustomDateTimePicker
+              value={dueDate}
+              onChange={(val) => {
+                setDueDate(val);
+                if (error) setError('');
+              }}
+              placeholder="Select date & time..."
+            />
           </div>
 
-          {/* Footer with ADD button */}
+          {/* Footer with Schedule button */}
           <div className="schedule-followup-footer">
             <button
               type="button"
@@ -264,7 +370,8 @@ export default function ScheduleFollowUpModal({
               className="schedule-followup-submit-btn"
               disabled={isSubmitting}
             >
-              {isSubmitting ? 'Scheduling...' : 'ADD'}
+              <CalendarClock size={14} strokeWidth={2} />
+              <span>{isSubmitting ? 'Scheduling...' : 'Schedule'}</span>
             </button>
           </div>
         </form>

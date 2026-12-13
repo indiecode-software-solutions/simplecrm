@@ -6,7 +6,7 @@ import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
 import { hasPermission, getLeadScope, getFollowUpScope, canDeleteFollowUp, isLeadAssignedToUser, isUserAssignedToPipeline } from '../lib/permissions';
 import { recordActivity, fetchLeadActivities } from '../lib/activities';
-import { fetchFollowUps, getStoredFollowUps, getFollowUpUrgency, formatFollowUpTime, createFollowUp, completeFollowUp, reopenFollowUp, deleteFollowUp } from '../lib/followups';
+import { fetchFollowUps, getStoredFollowUps, getFollowUpUrgency, formatFollowUpTime, formatFollowUpLateLabel, toLocalDateTimeInput, createFollowUp, completeFollowUp, reopenFollowUp, rescheduleFollowUp, deleteFollowUp } from '../lib/followups';
 import { addNotification } from '../lib/notifications';
 import { sendWhatsAppMessage } from '../lib/whatsapp';
 import { sendEmailViaResend, fetchEmailTemplates } from '../lib/email';
@@ -284,7 +284,8 @@ const buildColumnLeadsQuery = ({
   return query.order('created_at', { ascending: false });
 };
 
-export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, pipelineType = 'sales' }) {
+export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, pipelineType = 'sales', viewMode = 'leads' }) {
+  const isFollowUpsView = viewMode === 'followups';
   const activeCompanyId = getActiveCompanyId() || currentUser?.company_id || null;
   const activePipelineIdKey = pipelineType === 'cold' ? 'crm_active_cold_pipeline_id' : 'crm_active_pipeline_id';
   const cachedPipelinesKey = pipelineType === 'cold' ? 'crm_cached_pipelines_cold' : 'crm_cached_pipelines';
@@ -312,7 +313,10 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const [isLoading, setIsLoading] = useState(true);
   const [skeletonCounts, setSkeletonCounts] = useState(() => Array.from({ length: 4 }, () => Math.floor(Math.random() * 3) + 2));
   const [tableMissing, setTableMissing] = useState(false);
-  const [filterType, setFilterType] = useState(canViewAllLeads ? 'all' : 'my'); // 'all' | 'my' | 'unassigned'
+  const [filterType, setFilterType] = useState(
+    isFollowUpsView ? 'followups' : (canViewAllLeads ? 'all' : 'my')
+  ); // 'all' | 'my' | 'unassigned' | 'followups'
+  const [followUpOwnerFilter, setFollowUpOwnerFilter] = useState(followUpScope === 'all' ? 'all' : 'my');
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [columnPagination, setColumnPagination] = useState({});
@@ -448,9 +452,19 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       { value: 'my', label: 'My Assigned Leads' }
     ];
 
-  const userFilterOptions = canViewFollowUps
-    ? [...baseFilterOptions, { value: 'followups', label: 'Follow-ups' }]
-    : baseFilterOptions;
+  const userFilterOptions = baseFilterOptions;
+
+  const followUpFilterOptions = followUpScope === 'all'
+    ? [
+      { value: 'all', label: 'All Follow-ups' },
+      { value: 'my', label: 'My Follow-ups' }
+    ]
+    : [{ value: 'my', label: 'My Follow-ups' }];
+
+  const activeFollowUpFilterLabel =
+    followUpOwnerFilter === 'by_user' && selectedFilterUser
+      ? `User: ${selectedFilterUser.name}`
+      : followUpFilterOptions.find((o) => o.value === followUpOwnerFilter)?.label || (followUpScope === 'all' ? 'All Follow-ups' : 'My Follow-ups');
 
   const activeFilterLabel =
     filterType === 'by_user' && selectedFilterUser
@@ -502,13 +516,23 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   };
 
   useEffect(() => {
-    if (!canViewAllLeads && filterType !== 'followups' && filterType !== 'my') {
+    if (isFollowUpsView) {
+      if (filterType !== 'followups') {
+        setFilterType('followups');
+      }
+      if (followUpScope !== 'all' && followUpOwnerFilter !== 'my') {
+        setFollowUpOwnerFilter('my');
+      }
+      return;
+    }
+    if (filterType === 'followups') {
+      setFilterType(canViewAllLeads ? 'all' : 'my');
+      return;
+    }
+    if (!canViewAllLeads && filterType !== 'my') {
       setFilterType('my');
     }
-    if (!canViewFollowUps && filterType === 'followups') {
-      setFilterType(canViewAllLeads ? 'all' : 'my');
-    }
-  }, [canViewAllLeads, canViewFollowUps, filterType]);
+  }, [isFollowUpsView, canViewAllLeads, followUpScope, followUpOwnerFilter, filterType]);
 
   // Selected Lead Details Modal State
   const [selectedLead, setSelectedLead] = useState(null);
@@ -517,6 +541,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const [leadToDelete, setLeadToDelete] = useState(null);
   const [followUpToDelete, setFollowUpToDelete] = useState(null);
   const [isDeletingFollowUp, setIsDeletingFollowUp] = useState(false);
+  const [followUpNowTick, setFollowUpNowTick] = useState(0);
+  const [rescheduleTarget, setRescheduleTarget] = useState(null);
+  const [rescheduleDueDate, setRescheduleDueDate] = useState('');
+  const [rescheduleError, setRescheduleError] = useState('');
+  const [isSubmittingReschedule, setIsSubmittingReschedule] = useState(false);
 
   // Bulk Lead Actions State (Shift+Click Multi-select)
   const [selectedLeadIds, setSelectedLeadIds] = useState(() => new Set());
@@ -953,7 +982,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     const companyId = activeCompanyId;
     const fuChannel = companyId
       ? supabase
-        .channel('followups-realtime-channel')
+        .channel(`followups-realtime-channel-${pipelineType}-${viewMode}`)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'follow_ups', filter: `company_id=eq.${companyId}` },
@@ -976,6 +1005,14 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     };
   }, [activeCompanyId]);
 
+  // Keep follow-up urgency & Missed bucket fresh every 60s without requiring a refresh
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setFollowUpNowTick((t) => t + 1);
+    }, 60000);
+    return () => clearInterval(interval);
+  }, []);
+
   // Helper to get active follow-up for a lead
   const getLeadFollowUp = (leadId, leadName, includeCompleted = false) => {
     if (!followUps || followUps.length === 0) return null;
@@ -995,24 +1032,30 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
     let items = [...followUps];
 
-    // Filter by scope if 'self'
+    const matchesOwnerUser = (f, targetUser) => {
+      if (!targetUser) return true;
+      const targetName = (targetUser?.name || '').trim().toLowerCase();
+      const isCreatedByTarget =
+        f.created_by &&
+        targetName &&
+        f.created_by.trim().toLowerCase() === targetName;
+
+      const matchedLead = leads.find(
+        (l) =>
+          (f.lead_id && l.id === f.lead_id) ||
+          (f.lead_name && l.name?.toLowerCase() === f.lead_name?.toLowerCase())
+      );
+      const isAssignedLead = matchedLead ? isLeadAssignedToUser(matchedLead, targetUser) : false;
+      return isCreatedByTarget || isAssignedLead;
+    };
+
+    // Filter by scope ('self' always restricted to currentUser; 'all' supports toolbar owner filter)
     if (followUpScope === 'self') {
-      const currentUserName = (currentUser?.name || '').trim().toLowerCase();
-      items = items.filter((f) => {
-        const isCreatedBySelf =
-          f.created_by &&
-          currentUserName &&
-          f.created_by.trim().toLowerCase() === currentUserName;
-
-        const matchedLead = leads.find(
-          (l) =>
-            (f.lead_id && l.id === f.lead_id) ||
-            (f.lead_name && l.name?.toLowerCase() === f.lead_name?.toLowerCase())
-        );
-        const isAssignedLead = matchedLead ? isLeadAssignedToUser(matchedLead, currentUser) : false;
-
-        return isCreatedBySelf || isAssignedLead;
-      });
+      items = items.filter((f) => matchesOwnerUser(f, currentUser));
+    } else if (followUpOwnerFilter === 'my') {
+      items = items.filter((f) => matchesOwnerUser(f, currentUser));
+    } else if (followUpOwnerFilter === 'by_user' && selectedFilterUser) {
+      items = items.filter((f) => matchesOwnerUser(f, selectedFilterUser));
     }
 
     if (searchQuery.trim()) {
@@ -1068,26 +1111,16 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       };
     };
 
-    const dedupeLeads = (itemList) => {
-      const seen = new Set();
-      const list = [];
-      itemList.forEach((item) => {
-        const lead = resolveToLead(item);
-        if (!seen.has(lead.id)) {
-          seen.add(lead.id);
-          list.push({ ...lead, _followUp: item });
-        }
-      });
-      return list;
-    };
+    const mapFollowUpCards = (itemList) =>
+      itemList.map((item) => ({ ...resolveToLead(item), _followUp: item }));
 
     return {
-      missed: dedupeLeads(missedItems),
-      today: dedupeLeads(todayItems),
-      upcoming: dedupeLeads(upcomingItems),
-      done: dedupeLeads(doneItems)
+      missed: mapFollowUpCards(missedItems),
+      today: mapFollowUpCards(todayItems),
+      upcoming: mapFollowUpCards(upcomingItems),
+      done: mapFollowUpCards(doneItems)
     };
-  }, [followUps, leads, searchQuery, columns, followUpScope, canViewFollowUps, currentUser]);
+  }, [followUps, leads, searchQuery, columns, followUpScope, followUpOwnerFilter, selectedFilterUser, canViewFollowUps, currentUser, followUpNowTick]);
 
   const followUpColumns = useMemo(() => [
     { id: 'missed', label: 'Missed', items: followUpColumnsData.missed, isMissed: true },
@@ -2156,6 +2189,41 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     adjustColumnPaginationCounts
   };
 
+  // Hydrate any follow-up linked leads that aren't in local leads state yet
+  useEffect(() => {
+    if (!isFollowUpsView || !activeCompanyId || !Array.isArray(followUps) || followUps.length === 0) return;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    const existingIds = new Set(leads.map((l) => l.id));
+    const missingIds = Array.from(
+      new Set(
+        followUps
+          .map((f) => f.lead_id)
+          .filter((id) => id && uuidRegex.test(id) && !existingIds.has(id))
+      )
+    ).slice(0, 200);
+
+    if (missingIds.length === 0) return;
+
+    let isMounted = true;
+    supabase
+      .from('leads')
+      .select('*')
+      .eq('company_id', activeCompanyId)
+      .in('id', missingIds)
+      .then(({ data, error }) => {
+        if (!isMounted || error || !Array.isArray(data) || data.length === 0) return;
+        setLeads((prev) => {
+          const seen = new Set(prev.map((l) => l.id));
+          const additions = data.filter((l) => l?.id && !seen.has(l.id));
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isFollowUpsView, activeCompanyId, followUps, leads]);
+
   // Fetch only the latest 25 leads per column in Supabase (server-side filtered + exact count)
   useEffect(() => {
     let isMounted = true;
@@ -2896,6 +2964,47 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     }
   };
 
+  const openRescheduleModal = (fu, leadObj) => {
+    if (!fu) return;
+    setRescheduleTarget({ followUp: fu, lead: leadObj || null });
+    setRescheduleDueDate(toLocalDateTimeInput(fu.due_date));
+    setRescheduleError('');
+  };
+
+  const handleRescheduleSubmit = async (e) => {
+    e.preventDefault();
+    if (!rescheduleTarget?.followUp?.id) return;
+    if (!rescheduleDueDate) {
+      setRescheduleError('Please select a new Due Date & Time.');
+      return;
+    }
+
+    const followUpId = rescheduleTarget.followUp.id;
+    const parsedDue = new Date(rescheduleDueDate);
+    const isoDue = isNaN(parsedDue.getTime()) ? rescheduleDueDate : parsedDue.toISOString();
+
+    setIsSubmittingReschedule(true);
+    setRescheduleError('');
+    try {
+      setFollowUps((prev) =>
+        prev.map((f) => (f.id === followUpId ? { ...f, due_date: isoDue } : f))
+      );
+      if (selectedLead?._followUp?.id === followUpId) {
+        setSelectedLead((prev) =>
+          prev ? { ...prev, _followUp: { ...prev._followUp, due_date: isoDue } } : prev
+        );
+      }
+      await rescheduleFollowUp(followUpId, rescheduleDueDate, currentUser?.name);
+      setRescheduleTarget(null);
+      setRescheduleDueDate('');
+    } catch (err) {
+      console.warn('Error rescheduling follow-up:', err);
+      setRescheduleError('Failed to reschedule follow-up. Please try again.');
+    } finally {
+      setIsSubmittingReschedule(false);
+    }
+  };
+
   const handleUpdateLeadStage = async (leadId, newStage) => {
     const targetLead = leads.find((l) => l.id === leadId);
     if (!targetLead) return;
@@ -3387,12 +3496,19 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     const assignedUser = resolveAssignee(lead.assigned_to || lead.assignedTo);
     const isCardSelected = selectedLeadIds.has(lead.id);
     const isMorphHidden = Boolean(
-      isDetailOpen && !isMobileScreen && morphHasOrigin && selectedLead?.id === lead.id
+      isDetailOpen &&
+        !isMobileScreen &&
+        morphHasOrigin &&
+        (isFollowUpCol && selectedLead?._followUp?.id
+          ? selectedLead._followUp.id === lead._followUp?.id
+          : selectedLead?.id === lead.id)
     );
+    const cardReactKey =
+      isFollowUpCol && lead._followUp?.id ? `${lead.id}::${lead._followUp.id}` : lead.id;
 
     return (
       <div
-        key={lead.id}
+        key={cardReactKey}
         data-lead-id={lead.id}
         className={`lead-card-item ${animClass} ${isOpen ? 'has-open-dropdown' : ''} ${draggedLeadId === lead.id ? 'is-dragging' : ''} ${isFollowUpCol || isMobileScreen ? 'no-drag' : ''} ${isCardSelected ? 'is-selected' : ''} ${isMorphHidden ? 'is-morph-hidden' : ''}`}
         draggable={!isFollowUpCol && !isMobileScreen}
@@ -3587,28 +3703,45 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 const fu = lead._followUp || getLeadFollowUp(lead.id, lead.name, includeCompletedFollowUp);
                 const isDone = fu?.status === 'completed' || Boolean(includeCompletedFollowUp);
                 return (
-                  <button
-                    type="button"
-                    className={`lead-card-followup-toggle-btn ${isDone ? 'is-done' : 'is-pending'}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (fu) handleToggleFollowUpDone(fu, !isDone);
-                    }}
-                    title={isDone ? "Mark as undone (reopen)" : "Mark as done"}
-                    aria-label={isDone ? "Mark as undone (reopen)" : "Mark as done"}
-                  >
-                    {isDone ? (
-                      <>
-                        <RotateCcw size={11} strokeWidth={2.4} />
-                        <span>Undone</span>
-                      </>
-                    ) : (
-                      <>
-                        <Check size={11} strokeWidth={2.6} />
-                        <span>Done</span>
-                      </>
+                  <div className="lead-card-followup-btn-group">
+                    <button
+                      type="button"
+                      className={`lead-card-followup-toggle-btn ${isDone ? 'is-done' : 'is-pending'}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (fu) handleToggleFollowUpDone(fu, !isDone);
+                      }}
+                      title={isDone ? "Mark as undone (reopen)" : "Mark as done"}
+                      aria-label={isDone ? "Mark as undone (reopen)" : "Mark as done"}
+                    >
+                      {isDone ? (
+                        <>
+                          <RotateCcw size={11} strokeWidth={2.4} />
+                          <span>Undone</span>
+                        </>
+                      ) : (
+                        <>
+                          <Check size={11} strokeWidth={2.6} />
+                          <span>Done</span>
+                        </>
+                      )}
+                    </button>
+                    {!isDone && fu && (
+                      <button
+                        type="button"
+                        className="lead-card-followup-reschedule-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openRescheduleModal(fu, lead);
+                        }}
+                        title="Reschedule follow-up"
+                        aria-label="Reschedule follow-up"
+                      >
+                        <CalendarClock size={11} strokeWidth={2.2} />
+                        <span>Reschedule</span>
+                      </button>
                     )}
-                  </button>
+                  </div>
                 );
               })()
             ) : (
@@ -3790,9 +3923,10 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         })()}
 
         {(() => {
-          const leadFollowUp = getLeadFollowUp(lead.id, lead.name, includeCompletedFollowUp);
+          const leadFollowUp = lead._followUp || getLeadFollowUp(lead.id, lead.name, includeCompletedFollowUp);
           if (!leadFollowUp) return null;
           const urgency = leadFollowUp.status === 'completed' ? 'done' : getFollowUpUrgency(leadFollowUp.due_date);
+          const lateLabel = urgency === 'overdue' ? formatFollowUpLateLabel(leadFollowUp.due_date) : '';
           return (
             <div
               className={`lead-card-followup-footer followup-${urgency}`}
@@ -3808,9 +3942,14 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                   {leadFollowUp.title}
                 </span>
               </div>
-              <span className="lead-card-followup-time">
-                {formatFollowUpTime(leadFollowUp.due_date)}
-              </span>
+              <div className="lead-card-followup-time-group">
+                {lateLabel && (
+                  <span className="lead-card-followup-late-pill">{lateLabel}</span>
+                )}
+                <span className="lead-card-followup-time">
+                  {formatFollowUpTime(leadFollowUp.due_date)}
+                </span>
+              </div>
             </div>
           );
         })()}
@@ -3848,7 +3987,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       <div className="leads-toolbar">
         <div className="leads-filters-group">
           {/* Multi-Pipeline Switcher */}
-          {visiblePipelines.length > 1 ? (
+          {!isFollowUpsView && visiblePipelines.length > 1 ? (
             <div className="leads-filter-dropdown-wrap" ref={pipelineDropdownRef}>
               <button
                 type="button"
@@ -3896,7 +4035,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 </div>
               )}
             </div>
-          ) : visiblePipelines.length === 1 ? (
+          ) : !isFollowUpsView && visiblePipelines.length === 1 ? (
             <div
               className="lead-filter-dropdown-btn"
               style={{ borderColor: '#e2e8f0', cursor: 'default', background: '#f8fafc' }}
@@ -3913,7 +4052,125 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
             </div>
           ) : null}
 
-          <div className="leads-filter-dropdown-wrap" ref={filterDropdownRef}>
+          {isFollowUpsView ? (
+            followUpScope === 'all' ? (
+              <div className="leads-filter-dropdown-wrap" ref={filterDropdownRef}>
+                <button
+                  type="button"
+                  className={`lead-filter-dropdown-btn ${isFilterDropdownOpen ? 'active' : ''}`}
+                  onClick={() => setIsFilterDropdownOpen((prev) => !prev)}
+                  aria-haspopup="listbox"
+                  aria-expanded={isFilterDropdownOpen}
+                >
+                  <CalendarClock size={14} strokeWidth={2} style={{ color: '#0f172a' }} />
+                  <span>{activeFollowUpFilterLabel}</span>
+                  <ChevronDown size={14} strokeWidth={2} className={`filter-chevron ${isFilterDropdownOpen ? 'open' : ''}`} />
+                </button>
+
+                {isFilterDropdownOpen && (
+                  <div
+                    className="lead-filter-dropdown-menu"
+                    role="listbox"
+                    onMouseMove={(e) => {
+                      const nextX = e.clientX;
+                      const nextY = e.clientY;
+                      filterMenuCursorRef.current = { x: nextX, y: nextY };
+                    }}
+                  >
+                    {followUpFilterOptions.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="option"
+                        aria-selected={followUpOwnerFilter === opt.value}
+                        className={`lead-filter-dropdown-item ${followUpOwnerFilter === opt.value ? 'selected' : ''}`}
+                        onMouseEnter={(e) => {
+                          if (isByUserMenuOpen && !isInByUserSafeTriangle(e.clientX, e.clientY)) {
+                            setIsByUserMenuOpen(false);
+                          }
+                        }}
+                        onClick={() => {
+                          setFollowUpOwnerFilter(opt.value);
+                          setSelectedFilterUser(null);
+                          setIsByUserMenuOpen(false);
+                          setIsFilterDropdownOpen(false);
+                        }}
+                      >
+                        <span>{opt.label}</span>
+                        {followUpOwnerFilter === opt.value && <Check size={14} strokeWidth={2} />}
+                      </button>
+                    ))}
+
+                    {teamMembers.length > 0 && (
+                      <div
+                        className={`lead-filter-submenu-wrap ${isByUserMenuOpen ? 'is-open' : ''}`}
+                        style={{ '--submenu-h': `${Math.min(260, teamMembers.length * 38 + 8)}px` }}
+                        onMouseEnter={openByUserMenu}
+                        onMouseLeave={handleLeaveByUserMenu}
+                      >
+                        <button
+                          type="button"
+                          className={`lead-filter-dropdown-item ${followUpOwnerFilter === 'by_user' ? 'selected' : ''}`}
+                          onClick={() => setIsByUserMenuOpen((prev) => !prev)}
+                          aria-expanded={isByUserMenuOpen}
+                        >
+                          <span>By User</span>
+                          <ChevronRight size={14} strokeWidth={2} />
+                        </button>
+
+                        {isByUserMenuOpen && (
+                          <div
+                            ref={byUserSubmenuRef}
+                            className="lead-filter-submenu"
+                            role="listbox"
+                            aria-label="Filter follow-ups by user"
+                            onMouseEnter={openByUserMenu}
+                          >
+                            {teamMembers.map((member) => {
+                              const isSelectedMember =
+                                followUpOwnerFilter === 'by_user' &&
+                                (selectedFilterUser?.id === member.id ||
+                                  selectedFilterUser?.name === member.name);
+                              return (
+                                <button
+                                  key={member.id || member.name}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={isSelectedMember}
+                                  className={`lead-filter-dropdown-item ${isSelectedMember ? 'selected' : ''}`}
+                                  onClick={() => {
+                                    setFollowUpOwnerFilter('by_user');
+                                    setSelectedFilterUser(member);
+                                    setIsByUserMenuOpen(false);
+                                    setIsFilterDropdownOpen(false);
+                                  }}
+                                >
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {member.name}
+                                  </span>
+                                  {isSelectedMember && <Check size={14} strokeWidth={2} style={{ flexShrink: 0 }} />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div
+                className="lead-filter-dropdown-btn"
+                style={{ borderColor: '#e2e8f0', cursor: 'default', background: '#f8fafc' }}
+                title="Showing your follow-ups"
+              >
+                <CalendarClock size={14} strokeWidth={2} style={{ color: '#0f172a' }} />
+                <span style={{ fontWeight: 600, color: '#0f172a' }}>My Follow-ups</span>
+              </div>
+            )
+          ) : (
+            <div className="leads-filter-dropdown-wrap" ref={filterDropdownRef}>
             <button
               type="button"
               className={`lead-filter-dropdown-btn ${isFilterDropdownOpen ? 'active' : ''}`}
@@ -4020,6 +4277,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               </div>
             )}
           </div>
+          )}
         </div>
 
         <div className="leads-actions-group">
@@ -4035,6 +4293,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
           </div>
 
           {/* Date Range Filter */}
+          {!isFollowUpsView && (
           <div className="lead-date-filter-wrapper" ref={dateDropdownRef}>
             <button
               type="button"
@@ -4121,19 +4380,22 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               </div>
             )}
           </div>
+          )}
 
           {/* Export Leads to CSV */}
-          <button
-            type="button"
-            className="lead-export-btn"
-            onClick={handleExportCSV}
-            aria-label={`Export filtered ${entityPlural.toLowerCase()} to CSV`}
-          >
-            <Download size={14} strokeWidth={1.8} />
-            <span>Export</span>
-          </button>
+          {!isFollowUpsView && (
+            <button
+              type="button"
+              className="lead-export-btn"
+              onClick={handleExportCSV}
+              aria-label={`Export filtered ${entityPlural.toLowerCase()} to CSV`}
+            >
+              <Download size={14} strokeWidth={1.8} />
+              <span>Export</span>
+            </button>
+          )}
 
-          {currentUser?.role === 'admin' && onNavigate && (
+          {!isFollowUpsView && currentUser?.role === 'admin' && onNavigate && (
             <button
               type="button"
               className="lead-import-btn"
@@ -4207,8 +4469,14 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
             >
               <div className="leads-drawer-header">
                 <div className="leads-drawer-title-wrap">
-                  <GitFork size={16} strokeWidth={2} style={{ color: '#2563eb' }} />
-                  <span className="leads-drawer-title">Leads & Filters</span>
+                  {isFollowUpsView ? (
+                    <CalendarClock size={16} strokeWidth={2} style={{ color: '#0f172a' }} />
+                  ) : (
+                    <GitFork size={16} strokeWidth={2} style={{ color: '#2563eb' }} />
+                  )}
+                  <span className="leads-drawer-title">
+                    {isFollowUpsView ? 'Follow-ups & Filters' : 'Leads & Filters'}
+                  </span>
                 </div>
               </div>
 
@@ -4242,27 +4510,49 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 <div className="leads-drawer-section">
                   <div className="leads-drawer-section-title">View Scope</div>
                   <div className="leads-drawer-filter-list">
-                    {userFilterOptions.map((opt) => {
-                      const isSelected = filterType === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          className={`leads-drawer-filter-item ${isSelected ? 'active' : ''}`}
-                          onClick={() => {
-                            setFilterType(opt.value);
-                            setIsMobileDrawerOpen(false);
-                          }}
-                        >
-                          <span>{opt.label}</span>
-                          {isSelected && <Check size={15} strokeWidth={2.5} />}
-                        </button>
-                      );
-                    })}
+                    {isFollowUpsView ? (
+                      followUpFilterOptions.map((opt) => {
+                        const isSelected = followUpOwnerFilter === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            className={`leads-drawer-filter-item ${isSelected ? 'active' : ''}`}
+                            onClick={() => {
+                              setFollowUpOwnerFilter(opt.value);
+                              setSelectedFilterUser(null);
+                              setIsMobileDrawerOpen(false);
+                            }}
+                          >
+                            <span>{opt.label}</span>
+                            {isSelected && <Check size={15} strokeWidth={2.5} />}
+                          </button>
+                        );
+                      })
+                    ) : (
+                      userFilterOptions.map((opt) => {
+                        const isSelected = filterType === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            className={`leads-drawer-filter-item ${isSelected ? 'active' : ''}`}
+                            onClick={() => {
+                              setFilterType(opt.value);
+                              setIsMobileDrawerOpen(false);
+                            }}
+                          >
+                            <span>{opt.label}</span>
+                            {isSelected && <Check size={15} strokeWidth={2.5} />}
+                          </button>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
 
                 {/* Date Filter */}
+                {!isFollowUpsView && (
                 <div className="leads-drawer-section">
                   <div className="leads-drawer-section-title">
                     <span>Creation Date</span>
@@ -4324,6 +4614,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Tools & Export */}
                 <div className="leads-drawer-section" style={{ borderBottom: 'none' }}>
@@ -4358,19 +4649,21 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                       )
                     )}
 
-                    <button
-                      type="button"
-                      className="leads-drawer-action-btn"
-                      onClick={() => {
-                        setIsMobileDrawerOpen(false);
-                        handleExportCSV();
-                      }}
-                    >
-                      <Download size={15} strokeWidth={1.8} />
-                      <span>Export {entityPlural} to CSV</span>
-                    </button>
+                    {!isFollowUpsView && (
+                      <button
+                        type="button"
+                        className="leads-drawer-action-btn"
+                        onClick={() => {
+                          setIsMobileDrawerOpen(false);
+                          handleExportCSV();
+                        }}
+                      >
+                        <Download size={15} strokeWidth={1.8} />
+                        <span>Export {entityPlural} to CSV</span>
+                      </button>
+                    )}
 
-                    {currentUser?.role === 'admin' && onNavigate && (
+                    {!isFollowUpsView && currentUser?.role === 'admin' && onNavigate && (
                       <button
                         type="button"
                         className="leads-drawer-action-btn"
@@ -5068,20 +5361,38 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 <>
                   {leadDetailTab === 'details' ? (
                     <div className="lead-properties-body lead-morph-view">
-                  {selectedLeadFollowUp && (
+                  {selectedLeadFollowUp && (() => {
+                    const modalFuUrgency = selectedLeadFollowUp.status === 'completed'
+                      ? 'done'
+                      : getFollowUpUrgency(selectedLeadFollowUp.due_date);
+                    const modalLateLabel = modalFuUrgency === 'overdue'
+                      ? formatFollowUpLateLabel(selectedLeadFollowUp.due_date)
+                      : '';
+                    return (
                     <div className="lead-admin-panel">
                       <div className="lead-admin-panel-head">
                         <span className="lead-admin-panel-title">Follow-Up Scheduled</span>
-                        <span
-                          className={`lead-modal-followup-card-badge badge-${selectedLeadFollowUp.status === 'completed'
-                            ? 'done'
-                            : getFollowUpUrgency(selectedLeadFollowUp.due_date)
-                            }`}
-                        >
-                          {selectedLeadFollowUp.status === 'completed'
-                            ? 'Completed'
-                            : formatFollowUpTime(selectedLeadFollowUp.due_date)}
-                        </span>
+                        <div className="lead-modal-followup-head-actions">
+                          {modalLateLabel && (
+                            <span className="lead-card-followup-late-pill">{modalLateLabel}</span>
+                          )}
+                          <span className={`lead-modal-followup-card-badge badge-${modalFuUrgency}`}>
+                            {selectedLeadFollowUp.status === 'completed'
+                              ? 'Completed'
+                              : formatFollowUpTime(selectedLeadFollowUp.due_date)}
+                          </span>
+                          {selectedLeadFollowUp.status !== 'completed' && (
+                            <button
+                              type="button"
+                              className="lead-modal-reschedule-btn"
+                              onClick={() => openRescheduleModal(selectedLeadFollowUp, selectedLead)}
+                              title="Reschedule follow-up"
+                            >
+                              <CalendarClock size={12} strokeWidth={2.2} />
+                              <span>Reschedule</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <div className="lead-admin-note-block">
                         <div className="lead-modal-followup-card-title-group" style={{ marginBottom: 6 }}>
@@ -5101,7 +5412,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                         )}
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Local Business & Google Maps Location Panel */}
                   {selectedLead.custom_fields && (selectedLead.custom_fields.is_local_business || selectedLead.custom_fields.google_maps_url || selectedLead.custom_fields.address || selectedLead.custom_fields.rating) && (
@@ -5775,6 +6087,85 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
             fetchFollowUps().then(setFollowUps);
           }}
         />
+
+        {/* Reschedule Follow-up Modal */}
+        {rescheduleTarget && (
+          <div
+            className="lead-modal-backdrop"
+            style={{ zIndex: 10055 }}
+            onClick={() => !isSubmittingReschedule && setRescheduleTarget(null)}
+          >
+            <div
+              className="reschedule-followup-modal"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Reschedule Follow-up"
+            >
+              <div className="schedule-followup-header">
+                <div>
+                  <h3 className="schedule-followup-title">Reschedule Follow-up</h3>
+                  <p className="schedule-followup-lead-badge">
+                    <strong>{rescheduleTarget.followUp.title}</strong>
+                    {rescheduleTarget.lead?.name || rescheduleTarget.followUp.lead_name
+                      ? ` · ${rescheduleTarget.lead?.name || rescheduleTarget.followUp.lead_name}`
+                      : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="lead-properties-seamless-close-btn"
+                  onClick={() => !isSubmittingReschedule && setRescheduleTarget(null)}
+                  aria-label="Close"
+                >
+                  <X size={18} strokeWidth={2} />
+                </button>
+              </div>
+
+              <form onSubmit={handleRescheduleSubmit} className="schedule-followup-form">
+                {rescheduleError && (
+                  <div className="schedule-followup-error">
+                    <AlertCircle size={14} />
+                    <span>{rescheduleError}</span>
+                  </div>
+                )}
+
+                <div className="schedule-followup-field">
+                  <label className="schedule-followup-label">
+                    New Due Date &amp; Time <span className="required-star">*</span>
+                  </label>
+                  <CustomDateTimePicker
+                    value={rescheduleDueDate}
+                    onChange={(val) => {
+                      setRescheduleDueDate(val);
+                      if (rescheduleError) setRescheduleError('');
+                    }}
+                    placeholder="Select new date & time..."
+                  />
+                </div>
+
+                <div className="schedule-followup-footer">
+                  <button
+                    type="button"
+                    className="schedule-followup-cancel-btn"
+                    onClick={() => setRescheduleTarget(null)}
+                    disabled={isSubmittingReschedule}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="schedule-followup-submit-btn"
+                    disabled={isSubmittingReschedule}
+                  >
+                    <CalendarClock size={14} strokeWidth={2} />
+                    <span>{isSubmittingReschedule ? 'Saving...' : 'Save'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {/* Sleek Floating Bulk Action Bar */}
         {selectedLeadIds.size > 0 && (

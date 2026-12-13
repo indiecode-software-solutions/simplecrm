@@ -243,8 +243,24 @@
   border-radius: 8px;
 }
 
-.dashboard-sidebar-left.collapsed .nav-item-btn span {
+.dashboard-sidebar-left.collapsed .nav-item-btn span:not(.nav-item-badge) {
   display: none;
+}
+
+.dashboard-sidebar-left.collapsed .nav-item-btn .nav-item-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  margin-left: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  box-shadow: 0 0 0 2px var(--bg-chrome);
+}
+
+.dashboard-sidebar-left.collapsed .nav-item-btn.active .nav-item-badge {
+  box-shadow: 0 0 0 2px #0b0b0e;
 }
 
 .dashboard-sidebar-left.collapsed .sidebar-bottom-item {
@@ -301,6 +317,7 @@
 }
 
 .nav-item-btn {
+  position: relative;
   width: 100%;
   display: flex;
   align-items: center;
@@ -344,6 +361,38 @@
 .nav-item-btn.active svg {
   color: var(--color-white);
   transform: scale(1.05);
+}
+
+.nav-item-badge {
+  margin-left: auto;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.nav-item-badge.urgent {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.nav-item-btn.active .nav-item-badge {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.nav-item-btn.active .nav-item-badge.urgent {
+  background: #ef4444;
+  color: #ffffff;
 }
 
 /* Smooth Tab Content Fade/Slide Transition */
@@ -1216,6 +1265,26 @@
     height: 1px;
     background-color: var(--color-gray-200);
     margin: 4px 0;
+  }
+
+  .mobile-more-badge {
+    margin-left: auto;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #fef3c7;
+    color: #92400e;
+  }
+
+  .mobile-more-badge.urgent {
+    background: #fee2e2;
+    color: #b91c1c;
   }
 
   /* Hide the 3D floating mascot CTA on mobile */

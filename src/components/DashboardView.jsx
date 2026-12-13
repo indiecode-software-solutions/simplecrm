@@ -59,8 +59,9 @@ import { getActiveCompany, getActiveCompanyId, tenantStorageKey, readTenantCache
 import { getTrialDaysRemaining, isWithinRenewalGrace, getRenewalGraceDaysLeft } from '../lib/billing';
 import BillingSeatsView from './billing/BillingSeatsView';
 import '../styles/billing.css';
-import { hasPermission, getDashboardScope, getAnalyticsScope, canUserManageBilling } from '../lib/permissions';
+import { hasPermission, getDashboardScope, getAnalyticsScope, canUserManageBilling, getFollowUpScope, isLeadAssignedToUser } from '../lib/permissions';
 import { getStoredActivities } from '../lib/activities';
+import { fetchFollowUps, getStoredFollowUps, getFollowUpUrgency } from '../lib/followups';
 import { isRewindLiveWindow, shouldAutoOpenRewind, getRewindSeenStorageKey } from '../lib/wrappedStats';
 import LeadsView from './LeadsView';
 import MessagesView from './MessagesView';
@@ -115,6 +116,8 @@ export default function DashboardView({
   const analyticsScope = getAnalyticsScope(user);
   const isAnalyticsGlobal = isAdmin || analyticsScope === 'all';
   const canViewLeads = hasPermission(user, 'leads', 'view');
+  const canViewFollowUps = hasPermission(user, 'followups', 'view');
+  const followUpScope = getFollowUpScope(user);
   const canViewMessages = hasPermission(user, 'messages', 'view');
   const canViewPipelines = hasPermission(user, 'pipeline', 'view');
   const canManageUsers = hasPermission(user, 'admin', 'manage_users');
@@ -132,6 +135,8 @@ export default function DashboardView({
     dashboard: 'Dashboard',
     analytics: 'Analytics',
     leads: 'Leads',
+    followups: 'FollowUps',
+    'follow-ups': 'FollowUps',
     prospecting: 'Prospecting',
     coldleads: 'Prospecting',
     discovery: 'Prospecting',
@@ -164,6 +169,9 @@ export default function DashboardView({
     }
     if (tab === 'Todos') {
       return '/todos';
+    }
+    if (tab === 'FollowUps') {
+      return '/follow-ups';
     }
     if (tab === 'Dashboard') {
       return '/dashboard';
@@ -230,6 +238,7 @@ export default function DashboardView({
       return conversionFallbackTab;
     }
     if (requested === 'Billing' && !canManageBilling) return canViewDashboard ? 'Dashboard' : canViewLeads ? 'Leads' : 'Admin';
+    if (requested === 'FollowUps' && !canViewFollowUps) return canViewLeads ? 'Leads' : canViewDashboard ? 'Dashboard' : 'Admin';
     if (requested === 'Pipelines' && !canViewPipelines) return canViewLeads ? 'Leads' : 'Dashboard';
     if (requested === 'Admin' && !hasAdminAccess) return canViewLeads ? 'Leads' : 'Dashboard';
     if (requested === 'Dashboard' && !canViewDashboard) return canViewLeads ? 'Leads' : 'Admin';
@@ -318,7 +327,10 @@ export default function DashboardView({
     if (activeTab === 'Billing' && !canManageBilling) {
       navigateTo(canViewDashboard ? 'Dashboard' : canViewLeads ? 'Leads' : 'Admin');
     }
-  }, [activeTab, adminSubTab, canManageBilling, canManageUsers, isConversionMode, user?.role]);
+    if (activeTab === 'FollowUps' && !canViewFollowUps) {
+      navigateTo(canViewLeads ? 'Leads' : canViewDashboard ? 'Dashboard' : 'Admin');
+    }
+  }, [activeTab, adminSubTab, canManageBilling, canManageUsers, canViewFollowUps, isConversionMode, user?.role]);
 
   const navigateTo = (tabName, subTab = 'users') => {
     haptic.selection();
@@ -555,6 +567,8 @@ export default function DashboardView({
 
   // Dynamic Supabase data states
   const [leads, setLeads] = useState([]);
+  const [sidebarFollowUps, setSidebarFollowUps] = useState(() => getStoredFollowUps());
+  const [followUpNowTick, setFollowUpNowTick] = useState(0);
   const [deals, setDeals] = useState([]);
   const [pipelinesList, setPipelinesList] = useState([]);
   const [usersList, setUsersList] = useState(() => {
@@ -584,6 +598,73 @@ export default function DashboardView({
 
   // Fetch live leads & deals & users & pipelines from Supabase + subscribe to realtime
   const activeCompanyId = getActiveCompanyId() || user?.company_id || null;
+
+  useEffect(() => {
+    if (!canViewFollowUps || !activeCompanyId) return;
+    let isMounted = true;
+
+    fetchFollowUps().then((data) => {
+      if (isMounted && Array.isArray(data)) setSidebarFollowUps(data);
+    });
+
+    const handleFollowUpsUpdated = (e) => {
+      if (e?.detail?.deleted && e?.detail?.id) {
+        setSidebarFollowUps((prev) => prev.filter((f) => f.id !== e.detail.id));
+      } else {
+        setSidebarFollowUps(getStoredFollowUps());
+      }
+      fetchFollowUps().then((data) => {
+        if (isMounted && Array.isArray(data)) {
+          const result =
+            e?.detail?.deleted && e?.detail?.id
+              ? data.filter((f) => f.id !== e.detail.id)
+              : data;
+          setSidebarFollowUps(result);
+        }
+      });
+    };
+
+    window.addEventListener('crm-followups-updated', handleFollowUpsUpdated);
+    const tickInterval = setInterval(() => {
+      setFollowUpNowTick((t) => t + 1);
+    }, 60000);
+    return () => {
+      isMounted = false;
+      clearInterval(tickInterval);
+      window.removeEventListener('crm-followups-updated', handleFollowUpsUpdated);
+    };
+  }, [canViewFollowUps, activeCompanyId]);
+
+  const { dueFollowUpsCount, overdueFollowUpsCount } = useMemo(() => {
+    if (!canViewFollowUps || !Array.isArray(sidebarFollowUps)) {
+      return { dueFollowUpsCount: 0, overdueFollowUpsCount: 0 };
+    }
+    const currentUserName = (user?.name || '').trim().toLowerCase();
+    let overdue = 0;
+    let today = 0;
+
+    sidebarFollowUps.forEach((item) => {
+      if (!item || item.status === 'completed') return;
+      if (followUpScope === 'self') {
+        const isCreatedBySelf =
+          item.created_by &&
+          currentUserName &&
+          item.created_by.trim().toLowerCase() === currentUserName;
+        const matchedLead = leads.find(
+          (l) =>
+            (item.lead_id && l.id === item.lead_id) ||
+            (item.lead_name && l.name?.toLowerCase() === item.lead_name?.toLowerCase())
+        );
+        const isAssignedLead = matchedLead ? isLeadAssignedToUser(matchedLead, user) : false;
+        if (!isCreatedBySelf && !isAssignedLead) return;
+      }
+      const urgency = getFollowUpUrgency(item.due_date);
+      if (urgency === 'overdue') overdue += 1;
+      else if (urgency === 'today') today += 1;
+    });
+
+    return { dueFollowUpsCount: overdue + today, overdueFollowUpsCount: overdue };
+  }, [sidebarFollowUps, leads, followUpScope, canViewFollowUps, user, followUpNowTick]);
 
   useEffect(() => {
     if (!shouldAutoOpenRewind() || !user) return;
@@ -1273,7 +1354,15 @@ export default function DashboardView({
                 </>
               ) : (
                 <span className="breadcrumb-current">
-                  {activeTab === 'Todos' ? "To-Do's" : activeTab === 'LaterOn' ? 'LaterOn' : activeTab === 'Prospecting' ? 'Discovery' : activeTab}
+                  {activeTab === 'Todos'
+                    ? "To-Do's"
+                    : activeTab === 'FollowUps'
+                    ? 'Follow-ups'
+                    : activeTab === 'LaterOn'
+                    ? 'LaterOn'
+                    : activeTab === 'Prospecting'
+                    ? 'Discovery'
+                    : activeTab}
                 </span>
               )}
             </nav>
@@ -1447,6 +1536,13 @@ export default function DashboardView({
                     canViewDashboard && { name: 'Dashboard', label: 'Dashboard', icon: LayoutDashboard },
                     canViewAnalytics && { name: 'Analytics', label: 'Analytics', icon: BarChart3 },
                     canViewLeads && { name: 'Leads', label: 'Leads', icon: UserCheck },
+                    canViewFollowUps && {
+                      name: 'FollowUps',
+                      label: 'Follow-ups',
+                      icon: CalendarClock,
+                      badgeCount: dueFollowUpsCount,
+                      badgeUrgent: overdueFollowUpsCount > 0
+                    },
                     { name: 'Prospecting', label: 'Discovery', icon: Compass },
                     canViewMessages && { name: 'Messages', label: 'Messages', icon: MessageSquare },
                     { name: 'Todos', label: "To-Do's", icon: StickyNote }
@@ -1466,6 +1562,14 @@ export default function DashboardView({
                           >
                             <Icon size={20} strokeWidth={1.75} />
                             <span>{item.label || item.name}</span>
+                            {item.badgeCount > 0 && (
+                              <span
+                                className={`nav-item-badge ${item.badgeUrgent ? 'urgent' : ''}`}
+                                aria-label={`${item.badgeCount} due follow-ups`}
+                              >
+                                {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                              </span>
+                            )}
                           </button>
                         </li>
                       );
@@ -1992,9 +2096,20 @@ export default function DashboardView({
 
                 {activeTab === 'Leads' && (
                   <LeadsView
+                    key="leads-view"
                     currentUser={user}
                     onNavigate={navigateTo}
                     onScheduleLaterOn={handleScheduleWithLaterOn}
+                    viewMode="leads"
+                  />
+                )}
+                {activeTab === 'FollowUps' && canViewFollowUps && (
+                  <LeadsView
+                    key="followups-view"
+                    currentUser={user}
+                    onNavigate={navigateTo}
+                    onScheduleLaterOn={handleScheduleWithLaterOn}
+                    viewMode="followups"
                   />
                 )}
                 {activeTab === 'Messages' && (
@@ -2116,7 +2231,7 @@ export default function DashboardView({
                   />
                 )}
 
-                {activeTab !== 'Dashboard' && activeTab !== 'Analytics' && activeTab !== 'Leads' && activeTab !== 'Messages' && activeTab !== 'Todos' && activeTab !== 'LaterOn' && activeTab !== 'Admin' && activeTab !== 'Billing' && activeTab !== 'Prospecting' && activeTab !== 'Operations' && (
+                {activeTab !== 'Dashboard' && activeTab !== 'Analytics' && activeTab !== 'Leads' && activeTab !== 'FollowUps' && activeTab !== 'Messages' && activeTab !== 'Todos' && activeTab !== 'LaterOn' && activeTab !== 'Admin' && activeTab !== 'Billing' && activeTab !== 'Prospecting' && activeTab !== 'Operations' && (
                   <div className="tab-placeholder-view">
                     <h2 className="placeholder-title">{activeTab}</h2>
                     <p className="placeholder-desc">This section is currently under development.</p>
@@ -2414,6 +2529,27 @@ export default function DashboardView({
             />
             <div className="mobile-more-popover" role="menu">
               <div className="mobile-more-header">Tools & More</div>
+              {canViewFollowUps && (
+                <button
+                  type="button"
+                  className={`mobile-more-item ${activeTab === 'FollowUps' ? 'active' : ''}`}
+                  onClick={() => {
+                    setIsMobileMoreOpen(false);
+                    navigateTo('FollowUps');
+                  }}
+                  role="menuitem"
+                >
+                  <div className="mobile-more-icon-wrap">
+                    <CalendarClock size={18} strokeWidth={1.75} />
+                  </div>
+                  <span>Follow-ups</span>
+                  {dueFollowUpsCount > 0 && (
+                    <span className={`mobile-more-badge ${overdueFollowUpsCount > 0 ? 'urgent' : ''}`}>
+                      {dueFollowUpsCount > 99 ? '99+' : dueFollowUpsCount}
+                    </span>
+                  )}
+                </button>
+              )}
               {/* Discovery */}
               <button
                 type="button"
@@ -2602,7 +2738,7 @@ export default function DashboardView({
             <button
               type="button"
               aria-label="More Tools & Admin"
-              className={`mobile-nav-cell ${isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Prospecting' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'active' : ''}`}
+              className={`mobile-nav-cell ${isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'FollowUps' || activeTab === 'Prospecting' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'active' : ''}`}
               onClick={() => {
                 haptic.selection();
                 setIsMobileActivityOpen(false);
@@ -2610,7 +2746,7 @@ export default function DashboardView({
               }}
             >
               <div className="mobile-nav-icon-wrap">
-                <MoreHorizontal size={22} strokeWidth={1.75} fill={isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Prospecting' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'currentColor' : 'none'} />
+                <MoreHorizontal size={22} strokeWidth={1.75} fill={isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'FollowUps' || activeTab === 'Prospecting' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'currentColor' : 'none'} />
               </div>
             </button>
           ) : toolsList.length === 1 ? (

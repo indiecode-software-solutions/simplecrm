@@ -3951,23 +3951,192 @@
 /* =========================================================
    SCHEDULE FOLLOW-UP MODAL (ENTERPRISE REFERENCE UI)
    ========================================================= */
-.schedule-followup-modal {
+.schedule-followup-modal,
+.reschedule-followup-modal {
   width: 100%;
   max-width: 440px;
   background-color: #ffffff;
   border-radius: 12px;
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.06);
-  overflow: hidden;
+  overflow: visible;
   animation: modalScaleIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.reschedule-followup-modal {
+  max-width: 400px;
 }
 
 .schedule-followup-header {
   padding: 16px 20px;
   background-color: #fafbfc;
   border-bottom: 1px solid #e2e8f0;
+  border-radius: 12px 12px 0 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.schedule-lead-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.schedule-lead-search-icon {
+  position: absolute;
+  left: 11px;
+  color: #64748b;
+  pointer-events: none;
+}
+
+.schedule-lead-search-input {
+  width: 100%;
+  padding-left: 33px !important;
+  padding-right: 30px !important;
+}
+
+.schedule-lead-input-clear {
+  position: absolute;
+  right: 9px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.schedule-lead-input-clear:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.schedule-lead-search-dropdown {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 14px 30px -8px rgba(15, 23, 42, 0.2);
+  padding: 4px;
+  z-index: 40;
+}
+
+.schedule-lead-search-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.schedule-lead-search-item:hover {
+  background: #f1f5f9;
+}
+
+.schedule-lead-search-item-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.schedule-lead-search-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.schedule-lead-search-meta {
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.schedule-lead-search-pick-icon {
+  color: #94a3b8;
+  opacity: 0;
+  flex-shrink: 0;
+  transition: opacity 0.12s ease;
+}
+
+.schedule-lead-search-item:hover .schedule-lead-search-pick-icon {
+  opacity: 1;
+  color: #0f172a;
+}
+
+.schedule-lead-search-empty {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.schedule-lead-selected-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+}
+
+.schedule-lead-selected-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: #0f172a;
+}
+
+.schedule-lead-selected-name {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.schedule-lead-selected-phone {
+  font-size: 12px;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.schedule-lead-clear-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.schedule-lead-clear-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
 }
 
 .schedule-followup-title {
@@ -4086,6 +4255,7 @@
   padding: 14px 20px;
   background-color: #fafbfc;
   border-top: 1px solid #e2e8f0;
+  border-radius: 0 0 12px 12px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -4113,15 +4283,17 @@
 
 .schedule-followup-submit-btn {
   height: 36px;
-  padding: 0 22px;
+  padding: 0 18px;
   border-radius: 6px;
   font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
   border: none;
   background-color: #000000;
   color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   cursor: pointer;
   transition: background-color 0.15s ease, transform 0.05s ease;
 }
@@ -4246,6 +4418,82 @@
   background: #f1f5f9;
   border-color: #cbd5e1;
   color: #334155;
+}
+
+.lead-card-followup-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lead-card-followup-reschedule-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  line-height: 1.2;
+}
+
+.lead-card-followup-reschedule-btn:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.lead-card-followup-time-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lead-card-followup-late-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.lead-modal-followup-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lead-modal-reschedule-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.lead-modal-reschedule-btn:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
 }
 
 /* ==========================================================================

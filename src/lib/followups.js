@@ -4,6 +4,27 @@ import { getActiveCompanyId, readTenantCache, writeTenantCache } from './tenant'
 
 const FOLLOWUPS_STORAGE_KEY = 'crm_lead_followups';
 
+const normalizeDueDateIso = (dueDate) => {
+  if (!dueDate) return dueDate;
+  if (typeof dueDate === 'string' && /(Z|[+-]\d{2}:\d{2})$/i.test(dueDate.trim())) {
+    return dueDate.trim();
+  }
+  const parsed = new Date(dueDate);
+  return isNaN(parsed.getTime()) ? dueDate : parsed.toISOString();
+};
+
+export const toLocalDateTimeInput = (dueDateStr) => {
+  if (!dueDateStr) return '';
+  const d = new Date(dueDateStr);
+  if (isNaN(d.getTime())) return '';
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+};
+
 /**
  * Read cached follow-ups from localStorage
  */
@@ -49,6 +70,7 @@ export const createFollowUp = async ({
   dueDate,
   userName
 }) => {
+  const isoDueDate = normalizeDueDateIso(dueDate);
   let newFollowUp = {
     id: `fu-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
     lead_id: leadId || null,
@@ -57,7 +79,7 @@ export const createFollowUp = async ({
     lead_email: leadEmail || '',
     title: title.trim(),
     description: (description || '').trim(),
-    due_date: dueDate,
+    due_date: isoDueDate,
     status: 'pending', // 'pending' | 'completed'
     created_at: new Date().toISOString(),
     created_by: userName || 'Admin'
@@ -186,7 +208,52 @@ export const reopenFollowUp = async (id, userName) => {
 };
 
 /**
+ * Reschedule a follow-up to a new due date/time
+ */
+export const rescheduleFollowUp = async (id, newDueDate, userName) => {
+  if (!id || !newDueDate) return getStoredFollowUps();
+  const isoDue = normalizeDueDateIso(newDueDate);
+  const current = getStoredFollowUps();
+  const target = current.find((f) => f.id === id);
+  const updated = current.map((f) =>
+    f.id === id ? { ...f, due_date: isoDue } : f
+  );
+  writeTenantCache(FOLLOWUPS_STORAGE_KEY, updated);
+  window.dispatchEvent(
+    new CustomEvent('crm-followups-updated', { detail: { id, due_date: isoDue, rescheduled: true } })
+  );
+
+  if (target) {
+    try {
+      recordActivity({
+        type: 'followup_rescheduled',
+        leadId: target.lead_id,
+        leadName: target.lead_name,
+        userName,
+        details: `Rescheduled follow-up "${target.title}" to ${new Date(isoDue).toLocaleString()}`
+      });
+    } catch (e) { }
+  }
+
+  try {
+    const companyId = getActiveCompanyId();
+    if (companyId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+      await supabase
+        .from('follow_ups')
+        .update({ due_date: isoDue })
+        .eq('id', id)
+        .eq('company_id', companyId);
+    }
+  } catch (e) {
+    console.warn('Error rescheduling follow-up in Supabase:', e);
+  }
+
+  return updated;
+};
+
+/**
  * Helper to check follow-up urgency ('overdue' | 'today' | 'upcoming')
+ * Moves immediately to 'overdue' once due_date passes current time.
  */
 export const getFollowUpUrgency = (dueDateStr) => {
   if (!dueDateStr) return 'upcoming';
@@ -195,14 +262,6 @@ export const getFollowUpUrgency = (dueDateStr) => {
 
   const now = new Date();
   if (due < now) {
-    // Check if it was earlier today
-    if (
-      due.getDate() === now.getDate() &&
-      due.getMonth() === now.getMonth() &&
-      due.getFullYear() === now.getFullYear()
-    ) {
-      return 'today';
-    }
     return 'overdue';
   }
 
@@ -215,6 +274,24 @@ export const getFollowUpUrgency = (dueDateStr) => {
   }
 
   return 'upcoming';
+};
+
+/**
+ * Compact elapsed lateness badge text (e.g. 'Just missed', '45m late', '2h late', '3d late')
+ */
+export const formatFollowUpLateLabel = (dueDateStr) => {
+  if (!dueDateStr) return '';
+  const due = new Date(dueDateStr);
+  if (isNaN(due.getTime())) return '';
+  const diffMs = Date.now() - due.getTime();
+  if (diffMs <= 0) return '';
+  const mins = Math.floor(diffMs / 60000);
+  if (mins <= 1) return 'Just missed';
+  if (mins < 60) return `${mins}m late`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h late`;
+  const days = Math.floor(hours / 24);
+  return `${days}d late`;
 };
 
 /**
