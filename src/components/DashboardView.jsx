@@ -1367,7 +1367,9 @@ export default function DashboardView({
               {headerBrandLogo && (
                 <img src={headerBrandLogo} alt={`${headerBrandName} Logo`} className="header-brand-logo" />
               )}
-              <span className="header-brand">{headerBrandName}</span>
+              {!customBrandLogo && (
+                <span className="header-brand">{headerBrandName}</span>
+              )}
             </div>
             <nav className="header-breadcrumb" aria-label="Breadcrumb">
               <span style={{ cursor: 'pointer' }} onClick={() => navigateTo('Dashboard')}>CRM</span>
