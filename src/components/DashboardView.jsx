@@ -56,6 +56,7 @@ import ProspectingView from './ProspectingView';
 import { checkAndRunDiscoveryAutopilot } from '../lib/coldDiscoveryScraper';
 import { supabase } from '../lib/supabase';
 import { getActiveCompany, getActiveCompanyId, tenantStorageKey, readTenantCache, writeTenantCache, readTenantString } from '../lib/tenant';
+import { DEFAULT_BRANDING, getCachedDomainBranding } from '../lib/branding';
 import { getTrialDaysRemaining, isWithinRenewalGrace, getRenewalGraceDaysLeft } from '../lib/billing';
 import BillingSeatsView from './billing/BillingSeatsView';
 import '../styles/billing.css';
@@ -1333,6 +1334,15 @@ export default function DashboardView({
     isWithinRenewalGrace(renewalGraceCompany);
   const renewalGraceDaysLeft = showRenewalGraceBanner ? getRenewalGraceDaysLeft(renewalGraceCompany) : 0;
 
+  const cachedDomainBrand = getCachedDomainBranding();
+  const activeCompanyBranding = (activeCompanyProp || getActiveCompany())?.branding;
+  const headerBrandName =
+    (activeCompanyBranding?.brand_name || cachedDomainBrand?.brand_name || '').trim() ||
+    DEFAULT_BRANDING.brand_name;
+  const headerBrandLogo =
+    (activeCompanyBranding?.logo_url || cachedDomainBrand?.logo_url || '').trim() ||
+    DEFAULT_BRANDING.logo_url;
+
   return (
       <div className={`dashboard-root ${showRenewalGraceBanner ? 'has-top-banner' : ''}`}>
         {/* Full-width Renewal Grace Top Banner */}
@@ -1356,8 +1366,8 @@ export default function DashboardView({
               onClick={() => navigateTo('Dashboard')}
               title="Go to Dashboard"
             >
-              <img src="/logo_cropped.png" alt="simplecrm Logo" className="header-brand-logo" />
-              <span className="header-brand">simplecrm</span>
+              <img src={headerBrandLogo} alt={`${headerBrandName} Logo`} className="header-brand-logo" />
+              <span className="header-brand">{headerBrandName}</span>
             </div>
             <nav className="header-breadcrumb" aria-label="Breadcrumb">
               <span style={{ cursor: 'pointer' }} onClick={() => navigateTo('Dashboard')}>CRM</span>

@@ -16,6 +16,7 @@ import { isCompanyAccessLocked } from './lib/billing';
 import { canUserManageBilling } from './lib/permissions';
 import { isDirectPortalDomain } from './lib/domainRouting';
 import { initMetaPixel, trackPageView } from './lib/metaPixel';
+import { fetchAndCacheDomainBranding } from './lib/branding';
 
 const SESSION_STORAGE_KEY = 'simplecrm_user_session';
 
@@ -52,6 +53,10 @@ export default function App() {
   });
 
   const [activeCompany, setActiveCompany] = useState(() => getActiveCompany());
+
+  useEffect(() => {
+    fetchAndCacheDomainBranding();
+  }, []);
   const [prefillLoginEmail, setPrefillLoginEmail] = useState('');
   const [showSecurityUpgrade, setShowSecurityUpgrade] = useState(false);
   const [isAttachingSupportHandoff, setIsAttachingSupportHandoff] = useState(() => {

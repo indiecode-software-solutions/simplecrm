@@ -7,6 +7,7 @@ import {
   resetCrmUserPassword,
   storeSupportHandoff,
   updateMasterCompanyBilling,
+  updateMasterCompanyBranding,
 } from '../../lib/masterAdmin';
 
 function formatDate(iso) {
@@ -70,6 +71,12 @@ export default function WorkspaceDetailModal({
   const [priceInput, setPriceInput] = useState(
     String(companySummary?.price_per_seat_inr || 999)
   );
+  const [brandDomainInput, setBrandDomainInput] = useState(companySummary?.custom_domain || '');
+  const [brandNameInput, setBrandNameInput] = useState(companySummary?.branding?.brand_name || '');
+  const [brandLogoInput, setBrandLogoInput] = useState(companySummary?.branding?.logo_url || '');
+  const [brandHeroInput, setBrandHeroInput] = useState(companySummary?.branding?.login_hero_url || '');
+  const [brandFaviconInput, setBrandFaviconInput] = useState(companySummary?.branding?.favicon_url || '');
+  const [savingBranding, setSavingBranding] = useState(false);
   const [offlineAmount, setOfflineAmount] = useState('');
   const [offlineMethod, setOfflineMethod] = useState('UPI');
   const [offlineRef, setOfflineRef] = useState('');
@@ -89,6 +96,11 @@ export default function WorkspaceDetailModal({
       const userCount = Math.max(1, (res.users || []).length || 1);
       setPriceInput(String(unitPrice));
       setOfflineAmount(String(unitPrice * userCount));
+      setBrandDomainInput(res.company.custom_domain || '');
+      setBrandNameInput(res.company.branding?.brand_name || '');
+      setBrandLogoInput(res.company.branding?.logo_url || '');
+      setBrandHeroInput(res.company.branding?.login_hero_url || '');
+      setBrandFaviconInput(res.company.branding?.favicon_url || '');
     } else {
       setFeedback({ type: 'error', text: res?.error || 'Could not load workspace.' });
     }
@@ -151,6 +163,28 @@ export default function WorkspaceDetailModal({
 
     setOfflineRef('');
     setFeedback({ type: 'success', text: 'Direct payment recorded and workspace activated.' });
+    await loadDetail();
+    if (onUpdated) onUpdated(res.company);
+  };
+
+  const handleSaveBranding = async (e) => {
+    e.preventDefault();
+    if (!company?.id || savingBranding) return;
+    setSavingBranding(true);
+    setFeedback({ type: '', text: '' });
+    const res = await updateMasterCompanyBranding(token, company.id, {
+      customDomain: brandDomainInput,
+      brandName: brandNameInput,
+      logoUrl: brandLogoInput,
+      loginHeroUrl: brandHeroInput,
+      faviconUrl: brandFaviconInput,
+    });
+    setSavingBranding(false);
+    if (!res?.success) {
+      setFeedback({ type: 'error', text: res?.error || 'Could not save white-label branding.' });
+      return;
+    }
+    setFeedback({ type: 'success', text: 'White-label branding saved.' });
     await loadDetail();
     if (onUpdated) onUpdated(res.company);
   };
@@ -332,6 +366,52 @@ export default function WorkspaceDetailModal({
                   </div>
                 </div>
               )}
+
+              <form onSubmit={handleSaveBranding} className="master-section-block" style={{ marginTop: 14 }}>
+                <span className="master-section-label">White-Label Branding</span>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, marginTop: 8 }}>
+                  <input
+                    type="text"
+                    className="master-input"
+                    placeholder="Custom Domain (e.g. crm.client.com)"
+                    value={brandDomainInput}
+                    onChange={(e) => setBrandDomainInput(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    className="master-input"
+                    placeholder="Brand Heading (e.g. Acme CRM)"
+                    value={brandNameInput}
+                    onChange={(e) => setBrandNameInput(e.target.value)}
+                  />
+                  <input
+                    type="url"
+                    className="master-input"
+                    placeholder="Header Logo URL (https://...)"
+                    value={brandLogoInput}
+                    onChange={(e) => setBrandLogoInput(e.target.value)}
+                  />
+                  <input
+                    type="url"
+                    className="master-input"
+                    placeholder="Login Hero Image URL (https://...)"
+                    value={brandHeroInput}
+                    onChange={(e) => setBrandHeroInput(e.target.value)}
+                  />
+                  <input
+                    type="url"
+                    className="master-input"
+                    placeholder="Favicon URL (optional)"
+                    value={brandFaviconInput}
+                    onChange={(e) => setBrandFaviconInput(e.target.value)}
+                  />
+                </div>
+                <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
+                  <button type="submit" className="master-btn-secondary" disabled={savingBranding}>
+                    {savingBranding ? 'Saving…' : 'Save Branding'}
+                  </button>
+                </div>
+              </form>
 
               <div className="master-divider" />
 

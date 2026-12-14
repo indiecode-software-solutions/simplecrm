@@ -144,6 +144,17 @@ export async function updateMasterCompanyBilling(token, companyId, preset, extra
   );
 }
 
+export async function updateMasterCompanyBranding(token, companyId, payload = {}) {
+  return callMasterFunction(
+    {
+      action: 'update_company_branding',
+      companyId,
+      ...payload,
+    },
+    token
+  );
+}
+
 export async function recordMasterOfflinePayment(token, companyId, payload) {
   return callMasterFunction(
     {

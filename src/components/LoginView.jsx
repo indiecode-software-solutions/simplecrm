@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { verifyUserCredentials } from '../lib/auth.js';
 import ForgotPasswordModal from './common/ForgotPasswordModal';
+import { DEFAULT_BRANDING, getCachedDomainBranding } from '../lib/branding';
 import '../styles/login.css';
 
 export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
@@ -66,12 +67,25 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
     }
   };
 
+  const [brandConfig, setBrandConfig] = useState(() => getCachedDomainBranding());
+
+  useEffect(() => {
+    const onBrandingUpdated = (e) => {
+      setBrandConfig(e?.detail || getCachedDomainBranding());
+    };
+    window.addEventListener('crm-branding-updated', onBrandingUpdated);
+    return () => window.removeEventListener('crm-branding-updated', onBrandingUpdated);
+  }, []);
+
+  const displayBrandName = (brandConfig?.brand_name || '').trim() || DEFAULT_BRANDING.brand_name;
+  const displayHeroUrl = (brandConfig?.login_hero_url || '').trim() || DEFAULT_BRANDING.login_hero_url;
+
   return (
     <main className="login-page">
       {/* Left Column: Minimal Form */}
       <section className="login-form-section" aria-label="Sign In Section">
         <div className="login-form-container">
-          <h1 className="brand-heading">simplecrm</h1>
+          <h1 className="brand-heading">{displayBrandName}</h1>
 
           <div className="login-form">
             {/* Dummy hidden inputs to absorb browser autofill heuristic scanners */}
@@ -173,7 +187,7 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
             )}
 
             <div style={{ textAlign: 'center', marginTop: '32px', fontSize: '11px', color: '#94a3b8', letterSpacing: '0.04em', userSelect: 'none' }}>
-              simplecrm v1.0.14 (Secure Auth)
+              {displayBrandName} v1.0.14 (Secure Auth)
             </div>
           </div>
         </div>
@@ -182,8 +196,8 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
       {/* Right Column: Architectural Sculpture Render */}
       <section className="login-visual-section" aria-hidden="true">
         <img
-          src="/hero-sculpture.jpg"
-          alt="Architectural minimalist monolith and fluted glass composition"
+          src={displayHeroUrl}
+          alt={`${displayBrandName} visual`}
           className="hero-sculpture-img"
           loading="eager"
         />

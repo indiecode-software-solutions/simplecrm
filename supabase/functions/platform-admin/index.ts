@@ -148,6 +148,45 @@ Deno.serve(async (req) => {
     const action = String(body.action || "").trim();
     const { adminClient, anonClient } = createServiceClients();
 
+    if (action === "get_domain_branding") {
+      const rawDomain = String(body.domain || "")
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\//, "")
+        .split(":")[0]
+        .replace(/\/.*$/, "");
+
+      if (!rawDomain) {
+        return masterJsonResponse({ success: true, branding: null });
+      }
+
+      const { data: matchedCompany } = await adminClient
+        .from("companies")
+        .select("custom_domain, branding")
+        .ilike("custom_domain", rawDomain)
+        .limit(1)
+        .maybeSingle();
+
+      if (!matchedCompany) {
+        return masterJsonResponse({ success: true, branding: null });
+      }
+
+      const b = matchedCompany.branding && typeof matchedCompany.branding === "object"
+        ? matchedCompany.branding
+        : {};
+
+      return masterJsonResponse({
+        success: true,
+        branding: {
+          custom_domain: matchedCompany.custom_domain || rawDomain,
+          brand_name: b.brand_name || "",
+          logo_url: b.logo_url || "",
+          login_hero_url: b.login_hero_url || "",
+          favicon_url: b.favicon_url || "",
+        },
+      });
+    }
+
     if (action === "login") {
       const email = String(body.email || "").trim().toLowerCase();
       const password = String(body.password || "").trim();
@@ -788,6 +827,55 @@ Deno.serve(async (req) => {
         company_id: companyId,
         action: `billing.${preset}`,
         details: auditDetails,
+      });
+
+      return masterJsonResponse({ success: true, company: updated });
+    }
+
+    if (action === "update_company_branding") {
+      const companyId = String(body.companyId || "").trim();
+      if (!companyId) {
+        return masterJsonResponse({ success: false, error: "companyId is required." }, 400);
+      }
+
+      const rawDomain = String(body.customDomain || "")
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\//, "")
+        .split(":")[0]
+        .replace(/\/.*$/, "");
+
+      const brandingPayload = {
+        brand_name: String(body.brandName || "").trim(),
+        logo_url: String(body.logoUrl || "").trim(),
+        login_hero_url: String(body.loginHeroUrl || "").trim(),
+        favicon_url: String(body.faviconUrl || "").trim(),
+      };
+
+      const { data: updated, error: updateErr } = await adminClient
+        .from("companies")
+        .update({
+          custom_domain: rawDomain || null,
+          branding: brandingPayload,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", companyId)
+        .select("*")
+        .single();
+
+      if (updateErr) {
+        return masterJsonResponse(
+          { success: false, error: updateErr.message || "Unable to update workspace branding." },
+          500
+        );
+      }
+
+      await adminClient.from("platform_admin_audit_logs").insert({
+        actor_admin_id: masterSession.admin.id,
+        actor_email: masterSession.admin.email,
+        action: "update_company_branding",
+        target_company_id: companyId,
+        details: { custom_domain: rawDomain || null, branding: brandingPayload },
       });
 
       return masterJsonResponse({ success: true, company: updated });

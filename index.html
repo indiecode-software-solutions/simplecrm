@@ -12,6 +12,33 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>simplecrm</title>
+    <script>
+      (function () {
+        try {
+          var host = (window.location && window.location.hostname ? window.location.hostname : 'default').toLowerCase();
+          var raw = localStorage.getItem('simplecrm_domain_branding:' + host);
+          if (!raw) return;
+          var b = JSON.parse(raw);
+          if (!b || typeof b !== 'object') return;
+          if (b.brand_name) document.title = b.brand_name;
+          var icon = b.favicon_url || b.logo_url;
+          if (icon) {
+            var links = document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]');
+            for (var i = 0; i < links.length; i++) links[i].setAttribute('href', icon);
+          }
+          var imgs = [b.login_hero_url, b.logo_url];
+          for (var j = 0; j < imgs.length; j++) {
+            if (imgs[j]) {
+              var l = document.createElement('link');
+              l.rel = 'preload';
+              l.as = 'image';
+              l.href = imgs[j];
+              document.head.appendChild(l);
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
 
     <!-- Meta Pixel Code -->
     <script>
