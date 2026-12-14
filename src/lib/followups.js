@@ -126,11 +126,13 @@ export const createFollowUp = async ({
     if (leadId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(leadId)) {
       payload.lead_id = leadId;
     }
+    const tempId = newFollowUp.id;
     const { data, error } = await supabase.from('follow_ups').insert([payload]).select().single();
     if (data && !error) {
       newFollowUp = data;
       const current = getStoredFollowUps();
-      const updated = current.map((f) => (f.id === newFollowUp.id || f.id.startsWith('fu-') && f.title === newFollowUp.title ? data : f));
+      const filtered = current.filter((f) => f.id !== tempId && f.id !== data.id);
+      const updated = [data, ...filtered];
       writeTenantCache(FOLLOWUPS_STORAGE_KEY, updated);
       window.dispatchEvent(new CustomEvent('crm-followups-updated', { detail: data }));
     } else if (error) {

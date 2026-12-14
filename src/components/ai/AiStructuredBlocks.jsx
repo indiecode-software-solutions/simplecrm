@@ -743,13 +743,13 @@ export function AiOutreachDraftCard({ draftCard }) {
             <>
               {leadEmail && (
                 <a
-                  href={`mailto:${leadEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`}
+                  href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(leadEmail.trim())}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className={emailApiReady ? 'crm-ai-secondary-btn' : 'crm-ai-primary-btn'}
                 >
                   <Mail size={13} />
-                  <span>Open Mail App</span>
+                  <span>Open in Gmail</span>
                 </a>
               )}
               {emailApiReady && leadEmail && (

@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Bot } from 'lucide-react';
+import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Video } from 'lucide-react';
 import LeadInlineAiPrep from './LeadInlineAiPrep';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
@@ -569,7 +569,15 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const [isScheduleFollowUpOpen, setIsScheduleFollowUpOpen] = useState(false);
   const [followUpTargetLead, setFollowUpTargetLead] = useState(null);
   const [isInlineFollowUpOpen, setIsInlineFollowUpOpen] = useState(false);
+  const [isInlineMeetOpen, setIsInlineMeetOpen] = useState(false);
   const [isInlineAiPrepOpen, setIsInlineAiPrepOpen] = useState(false);
+  const [inlineMeetTitle, setInlineMeetTitle] = useState('');
+  const [inlineMeetDue, setInlineMeetDue] = useState('');
+  const [inlineMeetDuration, setInlineMeetDuration] = useState(30);
+  const [inlineMeetNotes, setInlineMeetNotes] = useState('');
+  const [inlineMeetSaveFollowUp, setInlineMeetSaveFollowUp] = useState(true);
+  const [inlineMeetError, setInlineMeetError] = useState('');
+  const [isSubmittingInlineMeet, setIsSubmittingInlineMeet] = useState(false);
   const [inlineFollowUpTitle, setInlineFollowUpTitle] = useState('');
   const [inlineFollowUpDesc, setInlineFollowUpDesc] = useState('');
   const [inlineFollowUpDue, setInlineFollowUpDue] = useState('');
@@ -782,12 +790,34 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     }
     if (nextOpen) {
       setIsInlineAiPrepOpen(false);
+      setIsInlineMeetOpen(false);
     }
     setIsInlineFollowUpOpen(nextOpen);
     setInlineFollowUpError('');
     if (nextOpen) {
       setLeadDetailTab('details');
     }
+  };
+
+  const switchDetailMeetMode = (nextOpen) => {
+    const modalEl = detailModalRef.current;
+    if (modalEl && !isMobileScreen) {
+      prevModalHeightRef.current = modalEl.getBoundingClientRect().height;
+    } else {
+      prevModalHeightRef.current = null;
+    }
+    if (nextOpen) {
+      setIsInlineFollowUpOpen(false);
+      setIsInlineAiPrepOpen(false);
+      setInlineMeetTitle(`Google Meet — ${selectedLead?.name || 'Lead'}`);
+      const hasPendingFollowUp = Boolean(
+        selectedLeadFollowUp && selectedLeadFollowUp.status !== 'completed'
+      );
+      setInlineMeetSaveFollowUp(!hasPendingFollowUp);
+      setInlineMeetError('');
+      setLeadDetailTab('details');
+    }
+    setIsInlineMeetOpen(nextOpen);
   };
 
   const switchDetailAiPrepMode = (nextOpen) => {
@@ -799,6 +829,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     }
     if (nextOpen) {
       setIsInlineFollowUpOpen(false);
+      setIsInlineMeetOpen(false);
     }
     setIsInlineAiPrepOpen(nextOpen);
   };
@@ -832,17 +863,98 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       clearTimeout(fallback);
       modalEl.removeEventListener('transitionend', cleanup);
     };
-  }, [isInlineFollowUpOpen, isInlineAiPrepOpen, isMobileScreen]);
+  }, [isInlineFollowUpOpen, isInlineMeetOpen, isInlineAiPrepOpen, isMobileScreen]);
 
   useEffect(() => {
     setIsInlineFollowUpOpen(false);
+    setIsInlineMeetOpen(false);
     setIsInlineAiPrepOpen(false);
     setInlineFollowUpTitle('');
     setInlineFollowUpDesc('');
     setInlineFollowUpDue('');
     setInlineFollowUpError('');
+    setInlineMeetTitle('');
+    setInlineMeetDue('');
+    setInlineMeetDuration(30);
+    setInlineMeetNotes('');
+    setInlineMeetSaveFollowUp(true);
+    setInlineMeetError('');
     prevModalHeightRef.current = null;
   }, [isDetailOpen, selectedLead?.id]);
+
+  const handleInlineMeetSubmit = async (e) => {
+    e.preventDefault();
+    if (!selectedLead || isSubmittingInlineMeet) return;
+    if (!inlineMeetTitle.trim()) {
+      setInlineMeetError('Meeting Title is required.');
+      return;
+    }
+    if (!inlineMeetDue) {
+      setInlineMeetError('Please select a Date & Time.');
+      return;
+    }
+    const startDt = new Date(inlineMeetDue);
+    if (isNaN(startDt.getTime())) {
+      setInlineMeetError('Invalid Date & Time.');
+      return;
+    }
+    setIsSubmittingInlineMeet(true);
+    const endDt = new Date(startDt.getTime() + Number(inlineMeetDuration || 30) * 60000);
+    const toGCalUtc = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+    const detailsLines = [
+      inlineMeetNotes.trim(),
+      selectedLead.phone ? `Phone: ${selectedLead.phone}` : '',
+      selectedLead.email ? `Email: ${selectedLead.email}` : ''
+    ].filter(Boolean);
+
+    const gcalParams = new URLSearchParams({
+      action: 'TEMPLATE',
+      text: inlineMeetTitle.trim(),
+      dates: `${toGCalUtc(startDt)}/${toGCalUtc(endDt)}`,
+      details: detailsLines.join('\n')
+    });
+    if (selectedLead.email) {
+      gcalParams.set('add', selectedLead.email.trim());
+    }
+
+    const gcalUrl = `https://calendar.google.com/calendar/render?${gcalParams.toString()}`;
+    window.open(gcalUrl, '_blank', 'noopener,noreferrer');
+
+    setIsSubmittingInlineMeet(true);
+    try {
+      const hasPendingFollowUp = Boolean(
+        selectedLeadFollowUp && selectedLeadFollowUp.status !== 'completed'
+      );
+      if (inlineMeetSaveFollowUp && !hasPendingFollowUp) {
+        await createFollowUp({
+          leadId: selectedLead.id || null,
+          leadName: selectedLead.name || 'Prospect',
+          leadPhone: selectedLead.phone || '',
+          leadEmail: selectedLead.email || '',
+          title: inlineMeetTitle.trim(),
+          description: inlineMeetNotes.trim() || 'Google Meet scheduled via Google Calendar',
+          dueDate: inlineMeetDue,
+          userName: currentUser?.name || 'Sales Rep'
+        });
+        const updated = await fetchFollowUps();
+        setFollowUps(updated);
+      } else {
+        recordActivity({
+          type: 'meeting_scheduled',
+          leadId: selectedLead.id,
+          leadName: selectedLead.name,
+          userName: currentUser?.name,
+          details: `Opened Google Calendar to schedule "${inlineMeetTitle.trim()}" for ${startDt.toLocaleString()}`
+        });
+      }
+      switchDetailMeetMode(false);
+    } catch (err) {
+      console.warn('Error saving meeting follow-up:', err);
+      switchDetailMeetMode(false);
+    } finally {
+      setIsSubmittingInlineMeet(false);
+    }
+  };
 
   const handleInlineFollowUpSubmit = async (e) => {
     e.preventDefault();
@@ -1106,6 +1218,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         email: item.lead_email || '',
         city: '',
         stage: columns[0]?.id || 'new',
+        assigned_to: item.created_by || '',
         created_at: item.created_at || item.due_date,
         date: item.created_at || item.due_date
       };
@@ -2189,11 +2302,15 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     adjustColumnPaginationCounts
   };
 
-  // Hydrate any follow-up linked leads that aren't in local leads state yet
+  // Hydrate any follow-up linked leads that aren't in local leads state yet (by lead_id or lead_name)
   useEffect(() => {
     if (!isFollowUpsView || !activeCompanyId || !Array.isArray(followUps) || followUps.length === 0) return;
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     const existingIds = new Set(leads.map((l) => l.id));
+    const existingNames = new Set(
+      leads.map((l) => String(l.name || '').trim().toLowerCase()).filter(Boolean)
+    );
+
     const missingIds = Array.from(
       new Set(
         followUps
@@ -2202,22 +2319,57 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       )
     ).slice(0, 200);
 
-    if (missingIds.length === 0) return;
+    const missingNames = Array.from(
+      new Set(
+        followUps
+          .filter((f) => {
+            const hasValidId = f.lead_id && uuidRegex.test(f.lead_id);
+            if (hasValidId && existingIds.has(f.lead_id)) return false;
+            const n = String(f.lead_name || '').trim().toLowerCase();
+            return n && !existingNames.has(n);
+          })
+          .map((f) => String(f.lead_name || '').trim())
+      )
+    ).slice(0, 100);
+
+    if (missingIds.length === 0 && missingNames.length === 0) return;
 
     let isMounted = true;
-    supabase
-      .from('leads')
-      .select('*')
-      .eq('company_id', activeCompanyId)
-      .in('id', missingIds)
-      .then(({ data, error }) => {
-        if (!isMounted || error || !Array.isArray(data) || data.length === 0) return;
-        setLeads((prev) => {
-          const seen = new Set(prev.map((l) => l.id));
-          const additions = data.filter((l) => l?.id && !seen.has(l.id));
-          return additions.length > 0 ? [...prev, ...additions] : prev;
-        });
+    const queries = [];
+    if (missingIds.length > 0) {
+      queries.push(
+        supabase
+          .from('leads')
+          .select('*')
+          .eq('company_id', activeCompanyId)
+          .in('id', missingIds)
+      );
+    }
+    if (missingNames.length > 0) {
+      queries.push(
+        supabase
+          .from('leads')
+          .select('*')
+          .eq('company_id', activeCompanyId)
+          .in('name', missingNames)
+      );
+    }
+
+    Promise.all(queries).then((results) => {
+      if (!isMounted) return;
+      const fetched = [];
+      results.forEach(({ data, error }) => {
+        if (!error && Array.isArray(data)) {
+          fetched.push(...data);
+        }
       });
+      if (fetched.length === 0) return;
+      setLeads((prev) => {
+        const seen = new Set(prev.map((l) => l.id));
+        const additions = fetched.filter((l) => l?.id && !seen.has(l.id));
+        return additions.length > 0 ? [...prev, ...additions] : prev;
+      });
+    });
 
     return () => {
       isMounted = false;
@@ -3538,7 +3690,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
             )}
           </div>
 
-          {!isFollowUpCol && isAdmin && (
+          {isAdmin && (
             <div className="lead-card-assign-wrap" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
               {assignedUser ? (
                 <button
@@ -3643,7 +3795,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               </div>
             )
           )}
-          {!isFollowUpCol && cardFields.some((f) => f.key === 'email') && (
+          {cardFields.some((f) => f.key === 'email') && (
             lead.email ? (
               <div className="lead-card-contact-row">
                 <span className="lead-card-field-label">Email :</span>
@@ -5186,12 +5338,24 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               <div className="lead-modal-header lead-properties-header">
                 <div className="lead-properties-header-content">
                   <div className="lead-properties-header-left">
-                    <h3 className="lead-properties-modal-title" title={isInlineFollowUpOpen ? 'Schedule Follow-up' : isInlineAiPrepOpen ? 'AI Call Prep' : (selectedLead.name || 'Lead Details')}>
-                      {isInlineFollowUpOpen ? 'Schedule Follow-up' : isInlineAiPrepOpen ? 'AI Call Prep' : (selectedLead.name || 'Lead Details')}
-                    </h3>
-                  </div>
-                  <div className="lead-properties-header-right">
-                    {!isInlineFollowUpOpen && !isInlineAiPrepOpen && (
+                    {(isInlineFollowUpOpen || isInlineMeetOpen || isInlineAiPrepOpen) ? (
+                      <h3
+                        className="lead-properties-modal-title"
+                        title={
+                          isInlineFollowUpOpen
+                            ? 'Schedule Follow-up'
+                            : isInlineMeetOpen
+                            ? 'Schedule Google Meet'
+                            : 'AI Call Prep'
+                        }
+                      >
+                        {isInlineFollowUpOpen
+                          ? 'Schedule Follow-up'
+                          : isInlineMeetOpen
+                          ? 'Schedule Google Meet'
+                          : 'AI Call Prep'}
+                      </h3>
+                    ) : (
                       <div className="lead-properties-header-actions">
                         {selectedLead.phone && (
                           <a
@@ -5202,22 +5366,24 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                             title="Open in WhatsApp"
                             aria-label="Open in WhatsApp"
                           >
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                               <path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21" />
                               <path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1" />
                             </svg>
+                            <span>WhatsApp</span>
                           </a>
                         )}
                         {selectedLead.email && (
                           <a
-                            href={`mailto:${selectedLead.email}`}
+                            href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(selectedLead.email.trim())}`}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="lead-prop-action-btn"
-                            title="Send Email"
-                            aria-label="Send Email"
+                            title="Compose in Gmail"
+                            aria-label="Compose in Gmail"
                           >
-                            <Mail size={18} strokeWidth={1.85} />
+                            <Mail size={15} strokeWidth={1.85} />
+                            <span>Email</span>
                           </a>
                         )}
                         {(!selectedLeadFollowUp || selectedLeadFollowUp.status === 'completed') && filterType !== 'followups' && (
@@ -5228,9 +5394,20 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                             title="Schedule Follow-up"
                             aria-label="Schedule Follow-up"
                           >
-                            <CalendarClock size={18} strokeWidth={1.85} />
+                            <CalendarClock size={15} strokeWidth={1.85} />
+                            <span>Follow-up</span>
                           </button>
                         )}
+                        <button
+                          type="button"
+                          className="lead-prop-action-btn"
+                          onClick={() => switchDetailMeetMode(true)}
+                          title="Schedule Google Meet"
+                          aria-label="Schedule Google Meet"
+                        >
+                          <Video size={15} strokeWidth={1.85} />
+                          <span>Meet</span>
+                        </button>
                         <button
                           type="button"
                           className="lead-prop-action-btn"
@@ -5238,10 +5415,18 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                           title="AI Call Prep & Co-Pilot"
                           aria-label="AI Call Prep & Co-Pilot"
                         >
-                          <Bot size={18} strokeWidth={1.85} />
+                          <span className="lead-ai-mini-orb" aria-hidden="true">
+                            <span className="lead-ai-mini-eyes">
+                              <span className="lead-ai-mini-eye" />
+                              <span className="lead-ai-mini-eye" />
+                            </span>
+                          </span>
+                          <span>Ask AI</span>
                         </button>
                       </div>
                     )}
+                  </div>
+                  <div className="lead-properties-header-right">
                     <button
                       type="button"
                       className="lead-properties-close-btn"
@@ -5339,6 +5524,128 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                       disabled={isSubmittingInlineFollowUp}
                     >
                       {isSubmittingInlineFollowUp ? 'Scheduling...' : 'Schedule Follow-up'}
+                    </button>
+                  </div>
+                </form>
+              ) : isInlineMeetOpen ? (
+                <form className="lead-properties-followup-form" onSubmit={handleInlineMeetSubmit}>
+                  <div className="lead-properties-body lead-morph-view">
+                    <div className="lead-admin-panel">
+                      <div className="lead-admin-panel-head">
+                        <span className="lead-admin-panel-title">Google Meet Details</span>
+                        <span className="lead-admin-panel-lead-chip" title={selectedLead.name}>
+                          {selectedLead.name || 'Prospect'}
+                        </span>
+                      </div>
+                      {inlineMeetError && (
+                        <div className="lead-inline-followup-error">
+                          <AlertCircle size={14} />
+                          <span>{inlineMeetError}</span>
+                        </div>
+                      )}
+                      <div className="lead-admin-rows">
+                        <div className="lead-admin-row">
+                          <div className="lead-admin-field">
+                            Title <span className="lead-inline-required">*</span>
+                          </div>
+                          <div className="lead-admin-val">
+                            <input
+                              type="text"
+                              className="lead-prop-custom-input lead-inline-full-input"
+                              placeholder="e.g. Demo / Discovery Call"
+                              value={inlineMeetTitle}
+                              onChange={(e) => {
+                                setInlineMeetTitle(e.target.value);
+                                if (inlineMeetError) setInlineMeetError('');
+                              }}
+                              autoFocus
+                            />
+                          </div>
+                        </div>
+
+                        <div className="lead-admin-row">
+                          <div className="lead-admin-field">
+                            Date &amp; Time <span className="lead-inline-required">*</span>
+                          </div>
+                          <div className="lead-admin-val">
+                            <CustomDateTimePicker
+                              value={inlineMeetDue}
+                              onChange={(nextVal) => {
+                                setInlineMeetDue(nextVal);
+                                if (inlineMeetError) setInlineMeetError('');
+                              }}
+                              disabled={isSubmittingInlineMeet}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="lead-admin-row">
+                          <div className="lead-admin-field">Duration</div>
+                          <div className="lead-admin-val">
+                            <select
+                              className="lead-prop-custom-input"
+                              value={inlineMeetDuration}
+                              onChange={(e) => setInlineMeetDuration(Number(e.target.value))}
+                              disabled={isSubmittingInlineMeet}
+                            >
+                              <option value={15}>15 minutes</option>
+                              <option value={30}>30 minutes</option>
+                              <option value={45}>45 minutes</option>
+                              <option value={60}>60 minutes</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="lead-admin-row">
+                          <div className="lead-admin-field is-top">Agenda</div>
+                          <div className="lead-admin-val">
+                            <textarea
+                              className="lead-prop-notes-area"
+                              placeholder="Optional meeting notes or agenda..."
+                              value={inlineMeetNotes}
+                              onChange={(e) => setInlineMeetNotes(e.target.value)}
+                              rows={2}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="lead-admin-row">
+                          <div className="lead-admin-field">Follow-up</div>
+                          <div className="lead-admin-val">
+                            {selectedLeadFollowUp && selectedLeadFollowUp.status !== 'completed' ? (
+                              <span style={{ fontSize: 12.5, color: '#64748b' }}>
+                                Active follow-up already exists: <strong style={{ color: '#0f172a' }}>{selectedLeadFollowUp.title}</strong>
+                              </span>
+                            ) : (
+                              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#334155', cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={inlineMeetSaveFollowUp}
+                                  onChange={(e) => setInlineMeetSaveFollowUp(e.target.checked)}
+                                />
+                                <span>Also add to my Follow-ups board</span>
+                              </label>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="lead-modal-footer lead-properties-footer">
+                    <button
+                      type="button"
+                      className="lead-modal-cancel-btn"
+                      onClick={() => switchDetailMeetMode(false)}
+                      disabled={isSubmittingInlineMeet}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="lead-modal-submit-btn"
+                      disabled={isSubmittingInlineMeet}
+                    >
+                      {isSubmittingInlineMeet ? 'Opening...' : 'Open in Google Calendar'}
                     </button>
                   </div>
                 </form>

@@ -226,19 +226,174 @@ export const diagnoseEmptyMetaPages = async (userAccessToken) => {
 };
 
 /**
- * Automatically subscribe the CRM Webhook to the Facebook Page for leadgen events
+ * Resolve a fresh Page access token from a User access token
  */
-export const subscribePageWebhook = async (pageId, pageAccessToken) => {
+const resolveFreshPageTokenFromUser = async (pageId, userAccessToken) => {
+  if (!pageId || !userAccessToken) return '';
   try {
     const res = await fetch(
-      `https://graph.facebook.com/${API_VERSION}/${pageId}/subscribed_apps?subscribed_fields=leadgen&access_token=${pageAccessToken}`,
-      { method: 'POST' }
+      `https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(pageId)}?fields=access_token&access_token=${encodeURIComponent(userAccessToken.trim())}`
     );
     const data = await res.json();
-    return data?.success || false;
+    return data?.access_token ? String(data.access_token).trim() : '';
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * Inspect whether the CRM webhook is currently subscribed to leadgen events for this Page
+ */
+export const checkPageWebhookSubscription = async (
+  pageId,
+  pageAccessToken,
+  userAccessToken = '',
+  appId = DEFAULT_APP_ID
+) => {
+  if (!pageId) {
+    return {
+      subscribed: false,
+      leadgenEnabled: false,
+      apps: [],
+      resolvedPageToken: null,
+      error: 'Missing Facebook Page ID.'
+    };
+  }
+
+  const runCheck = async (tok) => {
+    const res = await fetch(
+      `https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(pageId)}/subscribed_apps?access_token=${encodeURIComponent(tok)}`
+    );
+    return await res.json();
+  };
+
+  let effectiveToken = (pageAccessToken || '').trim();
+  let resolvedPageToken = null;
+  if (!effectiveToken && userAccessToken) {
+    effectiveToken = await resolveFreshPageTokenFromUser(pageId, userAccessToken);
+    if (effectiveToken) resolvedPageToken = effectiveToken;
+  }
+
+  if (!effectiveToken) {
+    return {
+      subscribed: false,
+      leadgenEnabled: false,
+      apps: [],
+      resolvedPageToken: null,
+      error: 'Missing Page access token.'
+    };
+  }
+
+  try {
+    let data = await runCheck(effectiveToken);
+    if (data?.error && userAccessToken) {
+      const freshTok = await resolveFreshPageTokenFromUser(pageId, userAccessToken);
+      if (freshTok && freshTok !== effectiveToken) {
+        const retryData = await runCheck(freshTok);
+        if (!retryData?.error) {
+          data = retryData;
+          resolvedPageToken = freshTok;
+        }
+      }
+    }
+
+    if (data?.error) {
+      return {
+        subscribed: false,
+        leadgenEnabled: false,
+        apps: [],
+        resolvedPageToken,
+        error: data.error.message || 'Could not inspect Page webhook subscriptions.'
+      };
+    }
+
+    const apps = Array.isArray(data?.data) ? data.data : [];
+    const targetAppId = String(appId || DEFAULT_APP_ID || '').trim();
+    const matchedApp =
+      apps.find((a) => targetAppId && String(a?.id) === targetAppId) || apps[0] || null;
+    const leadgenEnabled = Boolean(
+      matchedApp &&
+        Array.isArray(matchedApp.subscribed_fields) &&
+        matchedApp.subscribed_fields.includes('leadgen')
+    );
+
+    return {
+      subscribed: apps.length > 0,
+      leadgenEnabled,
+      apps,
+      resolvedPageToken,
+      error: leadgenEnabled
+        ? null
+        : apps.length === 0
+        ? 'This Facebook Page is not subscribed to the CRM webhook app.'
+        : 'Page app subscription is missing the "leadgen" webhook field.'
+    };
+  } catch (err) {
+    return {
+      subscribed: false,
+      leadgenEnabled: false,
+      apps: [],
+      resolvedPageToken,
+      error: err?.message || 'Failed to check Page webhook status.'
+    };
+  }
+};
+
+/**
+ * Automatically subscribe the CRM Webhook to the Facebook Page for leadgen events
+ */
+export const subscribePageWebhook = async (pageId, pageAccessToken, userAccessToken = '') => {
+  if (!pageId) {
+    return { ok: false, error: 'Missing Facebook Page ID.', resolvedPageToken: null };
+  }
+
+  const runSubscribe = async (tok) => {
+    const res = await fetch(
+      `https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(pageId)}/subscribed_apps?subscribed_fields=leadgen&access_token=${encodeURIComponent(tok)}`,
+      { method: 'POST' }
+    );
+    return await res.json();
+  };
+
+  let effectiveToken = (pageAccessToken || '').trim();
+  let resolvedPageToken = null;
+  if (!effectiveToken && userAccessToken) {
+    effectiveToken = await resolveFreshPageTokenFromUser(pageId, userAccessToken);
+    if (effectiveToken) resolvedPageToken = effectiveToken;
+  }
+
+  if (!effectiveToken) {
+    return { ok: false, error: 'Missing Page access token.', resolvedPageToken: null };
+  }
+
+  try {
+    let data = await runSubscribe(effectiveToken);
+    if ((data?.error || !data?.success) && userAccessToken) {
+      const freshTok = await resolveFreshPageTokenFromUser(pageId, userAccessToken);
+      if (freshTok && freshTok !== effectiveToken) {
+        const retryData = await runSubscribe(freshTok);
+        if (retryData?.success) {
+          data = retryData;
+          resolvedPageToken = freshTok;
+        }
+      }
+    }
+
+    if (data?.success) {
+      return { ok: true, error: null, resolvedPageToken };
+    }
+    return {
+      ok: false,
+      error: data?.error?.message || 'Meta rejected webhook subscription on this Page.',
+      resolvedPageToken
+    };
   } catch (err) {
     console.warn('Webhook auto-subscription notice:', err);
-    return false;
+    return {
+      ok: false,
+      error: err?.message || 'Failed to subscribe Page webhook.',
+      resolvedPageToken
+    };
   }
 };
 

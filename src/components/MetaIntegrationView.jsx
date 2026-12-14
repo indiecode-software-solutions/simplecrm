@@ -51,6 +51,7 @@ import {
   fetchUserPages,
   diagnoseEmptyMetaPages,
   fetchUserAdAccounts,
+  checkPageWebhookSubscription,
   subscribePageWebhook,
   fetchPageLeadForms,
   fetchFormLeadsByDateRange,
@@ -368,6 +369,14 @@ export default function MetaIntegrationView({ currentUser }) {
     name: ''
   });
   const [isHealthBannerDismissed, setIsHealthBannerDismissed] = useState(false);
+
+  // Page Leadgen Webhook Subscription Diagnostics
+  const [webhookStatus, setWebhookStatus] = useState({
+    status: 'idle', // 'idle' | 'checking' | 'subscribed' | 'not_subscribed' | 'error'
+    message: '',
+    isResubscribing: false
+  });
+  const [isSyncingLeads, setIsSyncingLeads] = useState(false);
 
   // Manual Credentials Drawer/Card
   const [showManualConfig, setShowManualConfig] = useState(false);
@@ -1320,6 +1329,174 @@ export default function MetaIntegrationView({ currentUser }) {
     }
   };
 
+  const syncFreshPageTokenToDb = async (freshPageToken, pageIdOverride = config.page_id, pageNameOverride = config.connected_page_name) => {
+    const companyId = activeCompanyId;
+    if (!companyId || !freshPageToken) return;
+    const nowIso = new Date().toISOString();
+    try {
+      if (rowId) {
+        await supabase
+          .from('meta_config')
+          .update({
+            access_token: freshPageToken,
+            is_connected: true,
+            updated_at: nowIso
+          })
+          .eq('id', rowId)
+          .eq('company_id', companyId);
+      }
+      await supabase
+        .from('connected_forms')
+        .update({
+          access_token: freshPageToken,
+          ...(pageIdOverride ? { page_id: String(pageIdOverride) } : {}),
+          ...(pageNameOverride ? { page_name: pageNameOverride } : {}),
+          is_active: true,
+          updated_at: nowIso
+        })
+        .eq('company_id', companyId)
+        .eq('source', 'meta');
+
+      setConfig((prev) => {
+        const next = { ...prev, access_token: freshPageToken, is_connected: true };
+        writeTenantCache('crm_cached_meta_config', next, companyId);
+        return next;
+      });
+      setForms((prev) => {
+        const next = prev.map((f) =>
+          f.source === 'meta' || !f.source
+            ? { ...f, access_token: freshPageToken, is_active: true }
+            : f
+        );
+        writeTenantCache('crm_cached_connected_forms', next, companyId);
+        return next;
+      });
+    } catch (err) {
+      console.warn('Could not sync refreshed Page token:', err);
+    }
+  };
+
+  const verifyPageWebhookStatus = async (pageIdArg, pageTokenArg, userTokenArg) => {
+    const targetPageId = pageIdArg || config.page_id;
+    const targetPageToken = pageTokenArg !== undefined ? pageTokenArg : config.access_token;
+    const targetUserToken =
+      userTokenArg ||
+      fbUserToken ||
+      config.user_access_token ||
+      readTenantString('crm_meta_user_token', null, activeCompanyId) ||
+      '';
+
+    if (!targetPageId || (!targetPageToken && !targetUserToken)) {
+      setWebhookStatus({
+        status: 'error',
+        message: 'Connect a Facebook Page to verify live leadgen webhook delivery.',
+        isResubscribing: false
+      });
+      return;
+    }
+
+    setWebhookStatus((prev) => ({ ...prev, status: 'checking', message: '' }));
+    const res = await checkPageWebhookSubscription(
+      targetPageId,
+      targetPageToken,
+      targetUserToken,
+      config.app_id?.trim() || import.meta.env.VITE_META_APP_ID || '977193864751819'
+    );
+
+    if (res.resolvedPageToken && res.resolvedPageToken !== config.access_token) {
+      await syncFreshPageTokenToDb(res.resolvedPageToken, targetPageId, config.connected_page_name);
+    }
+
+    if (res.leadgenEnabled) {
+      setWebhookStatus({
+        status: 'subscribed',
+        message: 'Live leadgen webhook is subscribed for this Page.',
+        isResubscribing: false
+      });
+    } else {
+      setWebhookStatus({
+        status: res.error && !res.apps?.length ? 'not_subscribed' : 'error',
+        message: res.error || 'Page webhook subscription is not active for leadgen.',
+        isResubscribing: false
+      });
+    }
+  };
+
+  const handleResubscribeWebhook = async () => {
+    if (!config.page_id) return;
+    const effectiveUserToken =
+      fbUserToken ||
+      config.user_access_token ||
+      readTenantString('crm_meta_user_token', null, activeCompanyId) ||
+      '';
+
+    setWebhookStatus((prev) => ({ ...prev, isResubscribing: true }));
+    const res = await subscribePageWebhook(
+      config.page_id,
+      config.access_token,
+      effectiveUserToken
+    );
+
+    if (res.ok) {
+      const tokenToSync = res.resolvedPageToken || config.access_token;
+      if (tokenToSync) {
+        await syncFreshPageTokenToDb(tokenToSync, config.page_id, config.connected_page_name);
+      }
+      setWebhookStatus({
+        status: 'subscribed',
+        message: 'Live leadgen webhook re-subscribed for this Page.',
+        isResubscribing: false
+      });
+      setFbSuccessBanner(`Webhook re-subscribed for "${config.connected_page_name || 'your Page'}"!`);
+      setTimeout(() => setFbSuccessBanner(''), 5000);
+    } else {
+      setWebhookStatus({
+        status: res.error && !res.apps?.length ? 'not_subscribed' : 'error',
+        message: res.error || 'Could not subscribe webhook. Ensure pages_manage_metadata permission is granted.',
+        isResubscribing: false
+      });
+    }
+  };
+
+  const handleSyncAllFormsNow = async () => {
+    if (isSyncingLeads) return;
+    setIsSyncingLeads(true);
+    setFbConnectError('');
+    try {
+      const { data, error } = await supabase.functions.invoke('meta-webhook', {
+        body: { action: 'sync_recent_leads', lookback_hours: 72 }
+      });
+      if (error || !data?.ok) {
+        throw new Error(error?.message || data?.error || 'Could not sync Meta leads.');
+      }
+      const synced = Number(data.synced || 0);
+      setFbSuccessBanner(
+        synced > 0
+          ? `Synced ${synced} new lead${synced === 1 ? '' : 's'} into your pipelines!`
+          : 'All Meta forms are up to date — no new leads found.'
+      );
+      setTimeout(() => setFbSuccessBanner(''), 5000);
+    } catch (err) {
+      setFbConnectError(err?.message || 'Failed to sync Meta leads.');
+    } finally {
+      setIsSyncingLeads(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!config.is_connected || !config.page_id) {
+      setWebhookStatus({ status: 'idle', message: '', isResubscribing: false });
+      return;
+    }
+    const userTok =
+      fbUserToken ||
+      config.user_access_token ||
+      readTenantString('crm_meta_user_token', null, activeCompanyId) ||
+      '';
+    if (!config.access_token && !userTok) return;
+    verifyPageWebhookStatus(config.page_id, config.access_token, userTok);
+  }, [config.is_connected, config.page_id, config.access_token, config.user_access_token, fbUserToken, activeCompanyId]);
+
   const handleConnectWithFacebook = async () => {
     setIsConnectingFb(true);
     setFbConnectError('');
@@ -1374,10 +1551,12 @@ export default function MetaIntegrationView({ currentUser }) {
     setIsSubmittingSelection(true);
     try {
       const targetAppId = config.app_id?.trim() || import.meta.env.VITE_META_APP_ID || '977193864751819';
-      const pageToken = selectedPage.access_token || fbUserToken;
+      const resolvedUserToken = fbUserToken || readTenantString('crm_meta_user_token', null, activeCompanyId) || config.user_access_token || '';
+      const rawPageToken = selectedPage.access_token || fbUserToken;
 
       // 1. Subscribe selected page to Leadgen Webhook
-      await subscribePageWebhook(selectedPage.id, pageToken);
+      const subResult = await subscribePageWebhook(selectedPage.id, rawPageToken, resolvedUserToken);
+      const pageToken = subResult.resolvedPageToken || rawPageToken;
 
       // 2. Filter chosen forms
       const chosenForms = discoveredForms.filter(f => selectedFormIds.includes(f.id));
@@ -1415,6 +1594,10 @@ export default function MetaIntegrationView({ currentUser }) {
           source: 'meta',
           form_id: rf.id,
           form_name: rf.name || existing?.form_name || `Form ${rf.id}`,
+          page_id: String(selectedPage.id),
+          page_name: selectedPage.name || null,
+          access_token: pageToken || null,
+          is_active: true,
           pipeline_id: existing?.pipeline_id || defaultPipe?.id || null,
           entry_stage_id: 'new',
           allocation_mode: existing?.allocation_mode || 'round_robin',
@@ -1438,7 +1621,6 @@ export default function MetaIntegrationView({ currentUser }) {
         a => String(a.account_id || a.id) === String(selectedAdAccountId)
       );
 
-      const resolvedUserToken = fbUserToken || readTenantString('crm_meta_user_token', null, companyId) || config.user_access_token || '';
       const formIds = chosenForms.map(f => f.id);
       const updatedConfig = {
         ...config,
@@ -1486,11 +1668,29 @@ export default function MetaIntegrationView({ currentUser }) {
         name: selectedPage.name,
         code: null
       });
-      setFbSuccessBanner(`Connected successfully to "${selectedPage.name}" with ${chosenForms.length} form(s)!`);
+      setWebhookStatus(
+        subResult.ok
+          ? {
+              status: 'subscribed',
+              message: 'Live leadgen webhook is subscribed for this Page.',
+              isResubscribing: false
+            }
+          : {
+              status: 'not_subscribed',
+              message: subResult.error || 'Page webhook subscription could not be verified.',
+              isResubscribing: false
+            }
+      );
+      setFbSuccessBanner(
+        subResult.ok
+          ? `Connected successfully to "${selectedPage.name}" with ${chosenForms.length} form(s)!`
+          : `Connected to "${selectedPage.name}" (${chosenForms.length} form(s)), but webhook auto-subscribe failed — click Re-subscribe below.`
+      );
       setTimeout(() => setFbSuccessBanner(''), 6000);
 
       // Re-verify in background to confirm live token health & discover datasets
       checkTokenHealth(pageToken);
+      verifyPageWebhookStatus(String(selectedPage.id), pageToken, resolvedUserToken);
       if (updatedConfig.ad_account_id) {
         loadDatasets(updatedConfig.ad_account_id, fbUserToken || pageToken);
       }
@@ -2793,6 +2993,34 @@ export default function MetaIntegrationView({ currentUser }) {
                   <div className="fb-panel-head-left">
                     <span className="fb-panel-title">Connected Lead Forms</span>
                     <span className="fb-panel-count">{forms.length}</span>
+                    {webhookStatus.status === 'checking' && (
+                      <span className="fb-webhook-pill is-checking" title="Verifying Meta Page webhook subscription">
+                        <RefreshCw size={11} className="spin" />
+                        <span>Checking webhook…</span>
+                      </span>
+                    )}
+                    {webhookStatus.status === 'subscribed' && (
+                      <button
+                        type="button"
+                        className="fb-webhook-pill is-live"
+                        onClick={() => verifyPageWebhookStatus()}
+                        title="Live leadgen webhook is active for this Page — click to re-verify"
+                      >
+                        <span className="fb-webhook-dot" />
+                        <span>Webhook Live</span>
+                      </button>
+                    )}
+                    {(webhookStatus.status === 'not_subscribed' || webhookStatus.status === 'error') && (
+                      <button
+                        type="button"
+                        className="fb-webhook-pill is-warn"
+                        onClick={() => verifyPageWebhookStatus()}
+                        title={webhookStatus.message || 'Leadgen webhook is inactive — click to re-check'}
+                      >
+                        <AlertTriangle size={11} />
+                        <span>Webhook Inactive</span>
+                      </button>
+                    )}
                   </div>
                   <div className="fb-panel-head-actions">
                     <a
@@ -2805,6 +3033,18 @@ export default function MetaIntegrationView({ currentUser }) {
                       <span>Test Form</span>
                       <ArrowUpRight size={12} />
                     </a>
+                    {forms.length > 0 && (
+                      <button
+                        type="button"
+                        className="fb-btn-secondary fb-btn-sm"
+                        onClick={handleSyncAllFormsNow}
+                        disabled={isSyncingLeads}
+                        title="Fetch any missed leads from connected Meta forms (last 72h)"
+                      >
+                        <RefreshCw size={12} className={isSyncingLeads ? 'spin' : ''} />
+                        <span>{isSyncingLeads ? 'Syncing…' : 'Sync Leads'}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="fb-btn-primary fb-btn-sm"
@@ -2815,6 +3055,24 @@ export default function MetaIntegrationView({ currentUser }) {
                     </button>
                   </div>
                 </div>
+
+                {(webhookStatus.status === 'not_subscribed' || webhookStatus.status === 'error') && (
+                  <div className="fb-webhook-alert" role="alert">
+                    <div className="fb-webhook-alert-copy">
+                      <AlertTriangle size={15} strokeWidth={2} />
+                      <span>{webhookStatus.message || 'Page leadgen webhook is not active. Live leads will not arrive automatically.'}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="fb-btn-secondary fb-btn-sm"
+                      onClick={handleResubscribeWebhook}
+                      disabled={webhookStatus.isResubscribing}
+                    >
+                      <RefreshCw size={12} className={webhookStatus.isResubscribing ? 'spin' : ''} />
+                      <span>{webhookStatus.isResubscribing ? 'Subscribing…' : 'Re-subscribe Webhook'}</span>
+                    </button>
+                  </div>
+                )}
 
                 {forms.length === 0 ? (
                   <div className="fb-empty-state">

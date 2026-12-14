@@ -781,6 +781,50 @@ export default function DashboardView({
     };
   }, [activeCompanyId]);
 
+  // Background Meta Lead Sync bridge (delivers new leads every 2 min while App Review / webhook queue is pending)
+  useEffect(() => {
+    if (isConversionMode || !activeCompanyId) return;
+    let isDisposed = false;
+    let inFlight = false;
+
+    const runSilentMetaSync = async () => {
+      if (isDisposed || inFlight) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
+      const metaCached = readTenantCache('crm_cached_meta_config', null, activeCompanyId);
+      if (metaCached && metaCached.is_connected === false && !metaCached.page_id) {
+        return;
+      }
+
+      const syncStampKey = tenantStorageKey('crm_meta_last_lead_sync_at', activeCompanyId);
+      try {
+        const lastRun = Number(localStorage.getItem(syncStampKey) || '0');
+        if (lastRun && Date.now() - lastRun < 110000) return;
+        localStorage.setItem(syncStampKey, String(Date.now()));
+      } catch (e) { }
+
+      inFlight = true;
+      try {
+        await supabase.functions.invoke('meta-webhook', {
+          body: { action: 'sync_recent_leads', lookback_hours: 48 }
+        });
+      } catch (err) {
+        // Silent background fallback
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const bootTimer = setTimeout(runSilentMetaSync, 2500);
+    const pollTimer = setInterval(runSilentMetaSync, 120000);
+
+    return () => {
+      isDisposed = true;
+      clearTimeout(bootTimer);
+      clearInterval(pollTimer);
+    };
+  }, [activeCompanyId, isConversionMode]);
+
   // Subscribe to real-time activity events & pipeline creation
   useEffect(() => {
     const handlePipelineCreated = (e) => {
