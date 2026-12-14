@@ -369,45 +369,60 @@ export default function WorkspaceDetailModal({
 
               <form onSubmit={handleSaveBranding} className="master-section-block" style={{ marginTop: 14 }}>
                 <span className="master-section-label">White-Label Branding</span>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, marginTop: 8 }}>
-                  <input
-                    type="text"
-                    className="master-input"
-                    placeholder="Custom Domain (e.g. crm.client.com)"
-                    value={brandDomainInput}
-                    onChange={(e) => setBrandDomainInput(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="master-input"
-                    placeholder="Brand Heading (e.g. Acme CRM)"
-                    value={brandNameInput}
-                    onChange={(e) => setBrandNameInput(e.target.value)}
-                  />
-                  <input
-                    type="url"
-                    className="master-input"
-                    placeholder="Header Logo URL (https://...)"
-                    value={brandLogoInput}
-                    onChange={(e) => setBrandLogoInput(e.target.value)}
-                  />
-                  <input
-                    type="url"
-                    className="master-input"
-                    placeholder="Login Hero Image URL (https://...)"
-                    value={brandHeroInput}
-                    onChange={(e) => setBrandHeroInput(e.target.value)}
-                  />
-                  <input
-                    type="url"
-                    className="master-input"
-                    placeholder="Favicon URL (optional)"
-                    value={brandFaviconInput}
-                    onChange={(e) => setBrandFaviconInput(e.target.value)}
-                  />
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginTop: 10 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <label style={{ fontSize: 12, fontWeight: 500, color: '#475569' }}>Custom Domain</label>
+                    <input
+                      type="text"
+                      className="master-inline-input"
+                      placeholder="crm.client.com"
+                      value={brandDomainInput}
+                      onChange={(e) => setBrandDomainInput(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <label style={{ fontSize: 12, fontWeight: 500, color: '#475569' }}>Brand Heading</label>
+                    <input
+                      type="text"
+                      className="master-inline-input"
+                      placeholder="Acme CRM"
+                      value={brandNameInput}
+                      onChange={(e) => setBrandNameInput(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <label style={{ fontSize: 12, fontWeight: 500, color: '#475569' }}>Header Logo URL</label>
+                    <input
+                      type="url"
+                      className="master-inline-input"
+                      placeholder="https://.../logo.png"
+                      value={brandLogoInput}
+                      onChange={(e) => setBrandLogoInput(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <label style={{ fontSize: 12, fontWeight: 500, color: '#475569' }}>Login Hero Image URL</label>
+                    <input
+                      type="url"
+                      className="master-inline-input"
+                      placeholder="https://.../hero.jpg"
+                      value={brandHeroInput}
+                      onChange={(e) => setBrandHeroInput(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <label style={{ fontSize: 12, fontWeight: 500, color: '#475569' }}>Favicon URL (optional)</label>
+                    <input
+                      type="url"
+                      className="master-inline-input"
+                      placeholder="https://.../favicon.png"
+                      value={brandFaviconInput}
+                      onChange={(e) => setBrandFaviconInput(e.target.value)}
+                    />
+                  </div>
                 </div>
-                <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
-                  <button type="submit" className="master-btn-secondary" disabled={savingBranding}>
+                <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
+                  <button type="submit" className="billing-header-cta-btn" disabled={savingBranding}>
                     {savingBranding ? 'Saving…' : 'Save Branding'}
                   </button>
                 </div>
