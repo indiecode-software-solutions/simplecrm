@@ -871,10 +871,10 @@ Deno.serve(async (req) => {
       }
 
       await adminClient.from("platform_admin_audit_logs").insert({
-        actor_admin_id: masterSession.admin.id,
-        actor_email: masterSession.admin.email,
-        action: "update_company_branding",
-        target_company_id: companyId,
+        admin_id: caller.id,
+        admin_email: caller.email,
+        company_id: companyId,
+        action: "company.update_branding",
         details: { custom_domain: rawDomain || null, branding: brandingPayload },
       });
 

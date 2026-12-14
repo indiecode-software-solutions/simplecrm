@@ -1336,12 +1336,10 @@ export default function DashboardView({
 
   const cachedDomainBrand = getCachedDomainBranding();
   const activeCompanyBranding = (activeCompanyProp || getActiveCompany())?.branding;
-  const headerBrandName =
-    (activeCompanyBranding?.brand_name || cachedDomainBrand?.brand_name || '').trim() ||
-    DEFAULT_BRANDING.brand_name;
-  const headerBrandLogo =
-    (activeCompanyBranding?.logo_url || cachedDomainBrand?.logo_url || '').trim() ||
-    DEFAULT_BRANDING.logo_url;
+  const customBrandName = (activeCompanyBranding?.brand_name || cachedDomainBrand?.brand_name || '').trim();
+  const customBrandLogo = (activeCompanyBranding?.logo_url || cachedDomainBrand?.logo_url || '').trim();
+  const headerBrandName = customBrandName || DEFAULT_BRANDING.brand_name;
+  const headerBrandLogo = customBrandLogo || (!customBrandName ? DEFAULT_BRANDING.logo_url : '');
 
   return (
       <div className={`dashboard-root ${showRenewalGraceBanner ? 'has-top-banner' : ''}`}>
@@ -1366,7 +1364,9 @@ export default function DashboardView({
               onClick={() => navigateTo('Dashboard')}
               title="Go to Dashboard"
             >
-              <img src={headerBrandLogo} alt={`${headerBrandName} Logo`} className="header-brand-logo" />
+              {headerBrandLogo && (
+                <img src={headerBrandLogo} alt={`${headerBrandName} Logo`} className="header-brand-logo" />
+              )}
               <span className="header-brand">{headerBrandName}</span>
             </div>
             <nav className="header-breadcrumb" aria-label="Breadcrumb">
