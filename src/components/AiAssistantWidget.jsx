@@ -13,7 +13,9 @@ import {
   Mic,
   Square,
   ArrowUpRight,
-  Send
+  Send,
+  X,
+  RotateCcw
 } from 'lucide-react';
 import {
   askAiAssistant,
@@ -521,6 +523,45 @@ export default function AiAssistantWidget({
               aria-modal="true"
               aria-label="CRM AI Co-Pilot"
             >
+              {/* Modal Header */}
+              <div className="crm-ai-modal-header">
+                <div className="crm-ai-modal-header-left">
+                  <span className="lead-ai-mini-orb" aria-hidden="true">
+                    <span className="lead-ai-mini-eyes">
+                      <span className="lead-ai-mini-eye" />
+                      <span className="lead-ai-mini-eye" />
+                    </span>
+                  </span>
+                  <span className="crm-ai-modal-title">Ask AI</span>
+                </div>
+                <div className="crm-ai-modal-header-actions">
+                  {messages.length > 0 && !isTyping && (
+                    <button
+                      type="button"
+                      className="crm-ai-clear-btn"
+                      onClick={() => {
+                        setMessages([]);
+                        setDraftData(null);
+                      }}
+                      title="Clear conversation"
+                      aria-label="Clear conversation"
+                    >
+                      <RotateCcw size={13} strokeWidth={2} />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="crm-ai-close-btn"
+                    onClick={closeModal}
+                    aria-label="Close AI Co-Pilot"
+                    title="Close (Esc)"
+                  >
+                    <X size={17} strokeWidth={2} />
+                  </button>
+                </div>
+              </div>
+
               {/* Scrollable Body */}
               <div className="crm-ai-modal-body">
                 <div className="crm-ai-modal-scroll" ref={feedScrollRef}>
@@ -691,7 +732,7 @@ export default function AiAssistantWidget({
                     <div className="crm-ai-input-shell">
                       <textarea
                         ref={textareaRef}
-                        placeholder="Ask anything, search leads, or dictate a post-call update..."
+                        placeholder={isMobileScreen ? 'Ask anything or search leads...' : 'Ask anything, search leads, or dictate a post-call update...'}
                         value={inputQuery}
                         onChange={(e) => setInputQuery(e.target.value)}
                         onKeyDown={handleKeyDown}

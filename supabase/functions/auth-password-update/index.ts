@@ -31,7 +31,6 @@ Deno.serve(async (req) => {
     if (action === "set_password") {
       const targetUserId = String(body.userId || caller.crmUser.id);
       const newPassword = String(body.newPassword || "");
-      const clearPin = Boolean(body.clearPin);
 
       const isSelf = targetUserId === caller.crmUser.id;
       const isCompanyAdmin = caller.crmUser.role === "admin";
@@ -64,9 +63,6 @@ Deno.serve(async (req) => {
         password_updated_at: new Date().toISOString(),
         must_change_password: false,
       };
-      if (clearPin) {
-        updatePayload.pin = null;
-      }
 
       const { data: updatedUser, error: updateErr } = await adminClient
         .from("crm_users")

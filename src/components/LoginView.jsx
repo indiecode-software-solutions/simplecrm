@@ -39,7 +39,7 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
     setIsLoading(true);
 
     try {
-      // Dual-mode authentication supporting hashed passwords and legacy PINs
+      // Password authentication via server Edge Function
       const result = await verifyUserCredentials(trimmedEmail, trimmedSecret);
 
       if (!result.success) {
@@ -51,7 +51,6 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
       setIsLoading(false);
       onLoginSuccess(result.user, {
         needsPasswordSetup: result.needsPasswordSetup,
-        isLegacyPin: result.isLegacyPin,
         company: result.company
       });
     } catch (err) {
@@ -141,8 +140,8 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
               <div className="input-wrapper">
                 <input
                   ref={passwordRef}
-                  id="login-passcode-input"
-                  name="passcode_token"
+                  id="login-password-input"
+                  name="password_token"
                   type={showPassword ? 'text' : 'password'}
                   className="input-field password-input"
                   placeholder="Enter password"
@@ -187,7 +186,7 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
             )}
 
             <div style={{ textAlign: 'center', marginTop: '32px', fontSize: '11px', color: '#94a3b8', letterSpacing: '0.04em', userSelect: 'none' }}>
-              {displayBrandName} v1.0.14 (Secure Auth)
+              {displayBrandName} v1.0.16 (Secure Auth)
             </div>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   countLabel,
   describeActivity,
@@ -930,12 +931,43 @@ function paginateBlocks(blocks, measurement) {
 export default function WorkReportDocument({ report, userId }) {
   const blocks = useMemo(() => buildReportModel(report, userId), [report, userId]);
   const measureRef = useRef(null);
+  const pagesWrapRef = useRef(null);
   const pageRefs = useRef([]);
   const thumbNavRef = useRef(null);
   const thumbRefs = useRef([]);
   const [pages, setPages] = useState([]);
   const [activePage, setActivePage] = useState(0);
   const [fontTick, setFontTick] = useState(0);
+  const [mobileScale, setMobileScale] = useState(1);
+
+  useEffect(() => {
+    const el = pagesWrapRef.current;
+    if (!el) return;
+    const recalc = () => {
+      const isMobile = typeof window !== 'undefined' && window.innerWidth <= 900;
+      if (!isMobile) {
+        setMobileScale(1);
+        return;
+      }
+      const w = el.clientWidth;
+      if (w > 0 && w < 794) {
+        setMobileScale(w / 794);
+      } else {
+        setMobileScale(1);
+      }
+    };
+    recalc();
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(recalc);
+      ro.observe(el);
+    }
+    window.addEventListener('resize', recalc);
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', recalc);
+    };
+  }, [pages.length]);
 
   useEffect(() => {
     let mounted = true;
@@ -958,35 +990,59 @@ export default function WorkReportDocument({ report, userId }) {
 
   useEffect(() => {
     if (!pages.length) return;
+    pageRefs.current.length = pages.length;
     const elements = pageRefs.current.filter(Boolean);
     if (!elements.length) return;
-    const scrollContainer = elements[0].closest('.admin-view-container');
-    const target = scrollContainer || window;
     let frame = null;
 
+    const getVisibleBounds = () => {
+      let top = 0;
+      let bottom = typeof window !== 'undefined' ? window.innerHeight : 800;
+      let node = elements[0]?.parentElement;
+      while (node && node !== document.body && node !== document.documentElement) {
+        const style = window.getComputedStyle(node);
+        const oy = style.overflowY;
+        if (oy === 'auto' || oy === 'scroll' || oy === 'hidden' || oy === 'clip') {
+          const r = node.getBoundingClientRect();
+          if (r.height > 0) {
+            top = Math.max(top, r.top);
+            bottom = Math.min(bottom, r.bottom);
+          }
+        }
+        node = node.parentElement;
+      }
+      if (bottom <= top) {
+        top = 0;
+        bottom = window.innerHeight;
+      }
+      return { top, bottom };
+    };
+
     const updateActivePage = () => {
-      const scrollRect = scrollContainer
-        ? scrollContainer.getBoundingClientRect()
-        : { top: 0, height: window.innerHeight };
-      // Use a probe line in the upper portion of the visible area so the
-      // page occupying most of the viewport is highlighted while scrolling.
-      const probeY = scrollRect.top + Math.min(180, scrollRect.height * 0.3);
+      const bounds = getVisibleBounds();
+      const focalY = bounds.top + Math.min(180, (bounds.bottom - bounds.top) * 0.35);
       let bestIdx = 0;
-      let bestScore = Infinity;
+      let bestOverlap = -1;
+      let bestDist = Infinity;
+
       elements.forEach((el, idx) => {
         const rect = el.getBoundingClientRect();
-        let score;
-        if (rect.top <= probeY && rect.bottom >= probeY) {
-          score = 0;
-        } else {
-          score = Math.min(Math.abs(rect.top - probeY), Math.abs(rect.bottom - probeY));
-        }
-        if (score < bestScore) {
-          bestScore = score;
+        const overlap = Math.max(0, Math.min(rect.bottom, bounds.bottom) - Math.max(rect.top, bounds.top));
+        const dist = (rect.top <= focalY && rect.bottom >= focalY)
+          ? 0
+          : Math.min(Math.abs(rect.top - focalY), Math.abs(rect.bottom - focalY));
+
+        if (
+          overlap > bestOverlap + 2 ||
+          (Math.abs(overlap - bestOverlap) <= 2 && dist < bestDist)
+        ) {
+          bestOverlap = overlap;
+          bestDist = dist;
           bestIdx = idx;
         }
       });
-      setActivePage(bestIdx);
+
+      setActivePage((prev) => (prev === bestIdx ? prev : bestIdx));
     };
 
     const onScroll = () => {
@@ -998,15 +1054,17 @@ export default function WorkReportDocument({ report, userId }) {
     };
 
     updateActivePage();
-    target.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll);
+    // Capture scroll events across any scrollable ancestor (.admin-view-container,
+    // .settings-content-pane, .dashboard-main-section, or document/window).
+    window.addEventListener('scroll', onScroll, { passive: true, capture: true });
+    window.addEventListener('resize', onScroll, { passive: true });
 
     return () => {
       if (frame) window.cancelAnimationFrame(frame);
-      target.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onScroll);
     };
-  }, [pages]);
+  }, [pages, mobileScale]);
 
   // Keep the active preview visible inside the preview panel. The preview
   // panel scrolls independently, so scrolling it never moves the report.
@@ -1055,23 +1113,66 @@ export default function WorkReportDocument({ report, userId }) {
 
       {totalPages > 0 && (
         <div className="report-workspace">
-          <div className="report-pages">
-            {pages.map((page, pageIndex) => (
-              <article
-                className={`report-page${pageIndex < 7 ? ' is-reveal' : ''}`}
-                key={pageIndex}
-                style={{ '--reveal-index': Math.min(pageIndex, 7) }}
-                ref={(el) => {
-                  pageRefs.current[pageIndex] = el;
-                }}
-              >
-                <div className="report-page-content">{renderPageItems(page)}</div>
-                <div className="report-page-footer">
-                  <span>{footerText(pageIndex)}</span>
-                </div>
-              </article>
-            ))}
+          <div className="report-pages" ref={pagesWrapRef}>
+            {pages.map((page, pageIndex) => {
+              const pageNode = (
+                <article
+                  className={`report-page${mobileScale === 1 && pageIndex < 7 ? ' is-reveal' : ''}`}
+                  style={mobileScale === 1 ? { '--reveal-index': Math.min(pageIndex, 7) } : undefined}
+                  ref={mobileScale === 1 ? (el) => { pageRefs.current[pageIndex] = el; } : undefined}
+                >
+                  <div className="report-page-content">{renderPageItems(page)}</div>
+                  <div className="report-page-footer">
+                    <span>{footerText(pageIndex)}</span>
+                  </div>
+                </article>
+              );
+
+              if (mobileScale < 1) {
+                return (
+                  <div
+                    key={pageIndex}
+                    className="report-page-scale-slot"
+                    style={{ width: '100%', height: `${Math.round(1123 * mobileScale)}px` }}
+                    ref={(el) => {
+                      pageRefs.current[pageIndex] = el;
+                    }}
+                  >
+                    <div
+                      className="report-page-scale-inner"
+                      style={{
+                        width: 794,
+                        height: 1123,
+                        transform: `scale(${mobileScale})`,
+                        transformOrigin: 'top left'
+                      }}
+                    >
+                      {pageNode}
+                    </div>
+                  </div>
+                );
+              }
+
+              return <React.Fragment key={pageIndex}>{pageNode}</React.Fragment>;
+            })}
           </div>
+
+          {totalPages > 1 && typeof document !== 'undefined' && createPortal(
+            <nav className="report-mobile-page-rail" aria-label="Scroll pages">
+              {pages.map((_, pageIndex) => (
+                <button
+                  key={pageIndex}
+                  type="button"
+                  className={`report-mobile-page-pip ${activePage === pageIndex ? 'is-active' : ''}`}
+                  onClick={() => scrollToPage(pageIndex)}
+                  aria-label={`Jump to page ${pageIndex + 1} of ${totalPages}`}
+                >
+                  {pageIndex + 1}
+                </button>
+              ))}
+            </nav>,
+            document.body
+          )}
 
           <aside className="report-page-nav" aria-label="Report pages" ref={thumbNavRef}>
             <div className="report-page-nav-track">

@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { getLeadScope, isUserAssignedToPipeline } from './permissions';
+import { getLeadScope, getWorkReportsScope, isUserAssignedToPipeline } from './permissions';
 
 const DEFAULT_TIMEZONE = 'Asia/Kolkata';
 
@@ -248,6 +248,7 @@ export async function fetchWorkReportData(currentUser, { reportType = 'daily_bas
 
   const meta = getReportTypeMeta(reportType);
   const isAdmin = currentUser?.role === 'admin';
+  const canViewAllReports = isAdmin || getWorkReportsScope(currentUser) === 'all';
   const period = getPeriodInfo(meta.granularity, dateStr);
   const now = new Date();
   const nowIso = now.toISOString();
@@ -259,7 +260,7 @@ export async function fetchWorkReportData(currentUser, { reportType = 'daily_bas
     supabase.from('leads').select('*').eq('company_id', companyId).order('created_at', { ascending: false }).limit(5000),
     supabase.from('follow_ups').select('*').eq('company_id', companyId).order('due_date', { ascending: true }).limit(2000),
     supabase.from('pipelines').select('*').eq('company_id', companyId),
-    isAdmin
+    canViewAllReports
       ? supabase
           .from('crm_users')
           .select('id, name, email, role, permissions, timezone')
@@ -286,14 +287,14 @@ export async function fetchWorkReportData(currentUser, { reportType = 'daily_bas
     : usersRes.data
       ? [usersRes.data]
       : [];
-  const teamMembers = isAdmin ? fetchedUsers : [fetchedUsers[0] || currentUser];
+  const teamMembers = canViewAllReports ? fetchedUsers : [fetchedUsers[0] || currentUser];
   const selfUser = fetchedUsers.find((u) => String(u.id) === String(userId)) || currentUser;
   const timeZone = safeTimeZone(selfUser?.timezone || currentUser?.timezone);
 
-  const scopeAll = isAdmin && (!targetUserId || targetUserId === 'all');
+  const scopeAll = canViewAllReports && (!targetUserId || targetUserId === 'all');
   let targetUser = null;
   if (!scopeAll) {
-    targetUser = isAdmin
+    targetUser = canViewAllReports
       ? teamMembers.find((u) => String(u.id) === String(targetUserId))
       : selfUser;
     if (!targetUser) {
@@ -608,8 +609,8 @@ export async function fetchWorkReportData(currentUser, { reportType = 'daily_bas
 
   const isTargetSelf = !scopeAll && String(targetUser?.id) === String(userId);
   const scopeLabel = scopeAll
-    ? 'Workspace-wide (Admin)'
-    : isAdmin
+    ? 'Workspace-wide (All Team)'
+    : canViewAllReports
       ? `Employee Report — ${targetUser?.name || 'Member'}`
       : 'Personal (Rep)';
   const preparedFor = scopeAll ? (currentUser?.name || 'Member') : (targetUser?.name || currentUser?.name || 'Member');

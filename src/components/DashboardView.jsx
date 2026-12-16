@@ -2346,7 +2346,9 @@ export default function DashboardView({
                       const settingsItems = [
                         { id: 'profile', label: 'Profile', icon: User },
                         { id: 'templates', label: 'Templates', icon: FileText },
-                        { id: 'daily-report', label: 'Work Reports', icon: FileChartPie },
+                        ...(hasPermission(user, 'work_reports', 'view')
+                          ? [{ id: 'daily-report', label: 'Work Reports', icon: FileChartPie }]
+                          : []),
                         { id: 'security', label: 'Security', icon: ShieldCheck }
                       ];
                       const activeSettingsIdx = settingsItems.findIndex((s) => s.id === settingsSubTab);
@@ -2842,26 +2844,21 @@ export default function DashboardView({
             onClick={() => setIsMobileMoreOpen(false)}
           />
           <div className="mobile-more-popover" role="menu">
-            <div className="mobile-more-header">Tools & More</div>
-            {canViewFollowUps && (
+            <div className="mobile-more-header">Workspace</div>
+            {canViewMessages && (
               <button
                 type="button"
-                className={`mobile-more-item ${activeTab === 'FollowUps' ? 'active' : ''}`}
+                className={`mobile-more-item ${activeTab === 'Messages' ? 'active' : ''}`}
                 onClick={() => {
                   setIsMobileMoreOpen(false);
-                  navigateTo('FollowUps');
+                  navigateTo('Messages');
                 }}
                 role="menuitem"
               >
                 <div className="mobile-more-icon-wrap">
-                  <CalendarClock size={18} strokeWidth={1.75} />
+                  <MessageSquare size={18} strokeWidth={1.75} />
                 </div>
-                <span>Follow-ups</span>
-                {dueFollowUpsCount > 0 && (
-                  <span className={`mobile-more-badge ${overdueFollowUpsCount > 0 ? 'urgent' : ''}`}>
-                    {dueFollowUpsCount > 99 ? '99+' : dueFollowUpsCount}
-                  </span>
-                )}
+                <span>Messages</span>
               </button>
             )}
             {toolsList.map((tool) => {
@@ -2901,6 +2898,24 @@ export default function DashboardView({
               <span>AI Assistant</span>
             </button>
 
+            {/* Simply Rewind */}
+            {rewindLive && (
+              <button
+                type="button"
+                className="mobile-more-item"
+                onClick={() => {
+                  setIsMobileMoreOpen(false);
+                  setIsWrappedOpen(true);
+                }}
+                role="menuitem"
+              >
+                <div className="mobile-more-icon-wrap">
+                  <TrendingUp size={18} strokeWidth={1.75} />
+                </div>
+                <span>Simply Rewind</span>
+              </button>
+            )}
+
             {/* Help & Support */}
             <button
               type="button"
@@ -2917,7 +2932,21 @@ export default function DashboardView({
               <span>Help & Support</span>
             </button>
 
-            {(canManageBilling || hasAdminAccess) && <div className="mobile-more-divider" />}
+            <div className="mobile-more-divider" />
+            <button
+              type="button"
+              className={`mobile-more-item ${activeTab === 'Settings' ? 'active' : ''}`}
+              onClick={() => {
+                setIsMobileMoreOpen(false);
+                navigateTo('Settings', settingsSubTab || 'profile');
+              }}
+              role="menuitem"
+            >
+              <div className="mobile-more-icon-wrap">
+                <Settings size={18} strokeWidth={1.75} />
+              </div>
+              <span>Settings</span>
+            </button>
             {canManageBilling && (
               <button
                 type="button"
@@ -2994,22 +3023,31 @@ export default function DashboardView({
           </button>
         )}
 
-        {/* 3. Messages */}
-        {canViewMessages && (
+        {/* 3. Follow-ups */}
+        {canViewFollowUps && (
           <button
             type="button"
-            aria-label="Messages"
+            aria-label="Follow-ups"
             disabled={isConversionMode}
             style={isConversionMode ? { opacity: 0.35 } : undefined}
-            className={`mobile-nav-cell ${activeTab === 'Messages' ? 'active' : ''}`}
+            className={`mobile-nav-cell ${activeTab === 'FollowUps' ? 'active' : ''}`}
             onClick={() => {
               setIsMobileActivityOpen(false);
               setIsMobileMoreOpen(false);
-              navigateTo('Messages');
+              navigateTo('FollowUps');
             }}
           >
             <div className="mobile-nav-icon-wrap">
-              <MessageSquare size={22} strokeWidth={1.75} fill={activeTab === 'Messages' ? 'currentColor' : 'none'} />
+              <CalendarClock
+                size={22}
+                strokeWidth={activeTab === 'FollowUps' ? 2.1 : 1.75}
+                className="is-outline-active"
+              />
+              {dueFollowUpsCount > 0 && (
+                <span className={`mobile-nav-badge ${overdueFollowUpsCount > 0 ? 'urgent' : ''}`}>
+                  {dueFollowUpsCount > 99 ? '99+' : dueFollowUpsCount}
+                </span>
+              )}
             </div>
           </button>
         )}
@@ -3032,12 +3070,12 @@ export default function DashboardView({
           </div>
         </button>
 
-        {/* 5. Tools / Three Dots / Admin */}
+        {/* 5. More / Workspace Menu */}
         {showMobileThreeDots ? (
           <button
             type="button"
-            aria-label="More Tools & Admin"
-            className={`mobile-nav-cell ${isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'FollowUps' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'active' : ''}`}
+            aria-label="Workspace Menu"
+            className={`mobile-nav-cell ${isMobileMoreOpen || activeTab === 'Settings' || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Messages' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'active' : ''}`}
             onClick={() => {
               haptic.selection();
               setIsMobileActivityOpen(false);
@@ -3045,7 +3083,7 @@ export default function DashboardView({
             }}
           >
             <div className="mobile-nav-icon-wrap">
-              <MoreHorizontal size={22} strokeWidth={1.75} fill={isMobileMoreOpen || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'FollowUps' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'currentColor' : 'none'} />
+              <MoreHorizontal size={22} strokeWidth={1.75} fill={isMobileMoreOpen || activeTab === 'Settings' || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Messages' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'currentColor' : 'none'} />
             </div>
           </button>
         ) : toolsList.length === 1 ? (

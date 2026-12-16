@@ -483,13 +483,13 @@
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
 .tab-pane-animated {
   animation: tabContentEnter 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: opacity, transform;
+  will-change: opacity;
   width: 100%;
   height: 100%;
   flex: 1;
@@ -1287,6 +1287,7 @@
   }
 
   .mobile-nav-icon-wrap {
+    position: relative;
     width: 50px;
     height: 38px;
     display: flex;
@@ -1316,6 +1317,35 @@
     transform: scale(1.06);
   }
 
+  .mobile-nav-cell.active .mobile-nav-icon-wrap svg.is-outline-active,
+  .mobile-nav-cell.active svg.is-outline-active {
+    fill: none !important;
+  }
+
+  .mobile-nav-badge {
+    position: absolute;
+    top: 2px;
+    right: 4px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #fef3c7;
+    color: #92400e;
+    border: 1.5px solid #ffffff;
+    line-height: 1;
+  }
+
+  .mobile-nav-badge.urgent {
+    background: #fee2e2;
+    color: #b91c1c;
+  }
+
   /* Popover Menu for 3-dots */
   .mobile-more-backdrop {
     display: block !important;
@@ -1332,7 +1362,10 @@
     position: fixed;
     bottom: calc(68px + env(safe-area-inset-bottom, 0px));
     right: 12px;
-    width: 210px;
+    width: 218px;
+    max-height: calc(100dvh - 104px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     background-color: #ffffff;
     border: 1px solid var(--color-gray-200);
     border-radius: 14px;
@@ -1604,10 +1637,25 @@
     padding: 6px 10px;
     height: 34px;
     gap: 5px;
+    max-width: 132px;
   }
 
   .user-display-name {
     font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .header-billing-btn {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 12px;
+    gap: 5px;
+  }
+
+  .header-trial-chip {
+    display: none;
   }
 
   .dashboard-main-section {

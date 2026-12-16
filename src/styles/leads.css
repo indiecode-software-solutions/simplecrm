@@ -5108,7 +5108,7 @@
     overflow-y: hidden !important;
     -webkit-overflow-scrolling: touch !important;
     overscroll-behavior-x: contain;
-    scroll-snap-type: x mandatory;
+    scroll-snap-type: x proximity;
     scrollbar-width: none;
     -ms-overflow-style: none;
   }
@@ -5538,7 +5538,10 @@
   }
 
   .lead-properties-close-btn {
-    display: none !important;
+    display: inline-flex !important;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
   }
 
   .lead-properties-body {

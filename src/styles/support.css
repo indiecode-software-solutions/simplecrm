@@ -83,6 +83,34 @@
   line-height: 1.25;
 }
 
+.support-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.support-modal-close-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: none;
+  background-color: var(--color-gray-100, #f0f0f0);
+  color: #111827;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.support-modal-close-btn:hover {
+  background-color: #e5e7eb;
+  color: #000000;
+}
+
 .support-header-phone {
   display: inline-flex;
   align-items: center;
@@ -359,4 +387,25 @@
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+@media (max-width: 520px) {
+  .support-modal-header {
+    padding: 14px 16px;
+    align-items: center;
+  }
+
+  .support-modal-title {
+    font-size: 15px;
+  }
+
+  .support-header-phone {
+    display: none;
+  }
+
+  .support-modal-footer {
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    gap: 8px;
+  }
 }

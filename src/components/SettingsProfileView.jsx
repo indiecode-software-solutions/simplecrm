@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Calendar, Camera, Check, ChevronDown, RotateCw, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import Skeleton from './common/Skeleton';
 import { fetchUserProfile, updateUserAvatar, updateUserProfile } from '../lib/userProfile';
+import { registerBackHandler } from '../lib/backButton';
 import '../styles/leads.css';
 
 const TIMEZONE_OPTIONS = [
@@ -84,6 +85,15 @@ export default function SettingsProfileView({ currentUser, companyName }) {
   const [cropOffset, setCropOffset] = useState({ x: 0, y: 0 });
   const [savingPhoto, setSavingPhoto] = useState(false);
   const dragStateRef = useRef(null);
+
+  useEffect(() => {
+    if (!cropSource || !cropMeta) return;
+    return registerBackHandler(() => {
+      setCropSource(null);
+      setCropMeta(null);
+      return true;
+    });
+  }, [cropSource, cropMeta]);
 
   useEffect(() => {
     if (!isTzOpen && !isBgOpen) return;

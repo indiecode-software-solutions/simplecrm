@@ -110,7 +110,7 @@ export default function App() {
       console.warn('Could not save session to localStorage:', e);
     }
 
-    // If active legacy user logged in with a PIN, or user must change temporary password on first login
+    // Prompt users who must change a temporary password or do not have a password configured yet
     const isPasswordMissing = !user.is_secured && !user.password_hash;
     if (authMeta.needsPasswordSetup || user.must_change_password || isPasswordMissing) {
       if (user.must_change_password) {
@@ -171,7 +171,7 @@ export default function App() {
     }
   }, [currentUser, currentPath, isPortalMode]);
 
-  // Prompt active users still using legacy PIN or users who must change temporary password on first login
+  // Prompt users who must change their temporary password or set an initial password
   useEffect(() => {
     if (currentUser) {
       const isPasswordMissing = !currentUser.is_secured && !currentUser.password_hash;

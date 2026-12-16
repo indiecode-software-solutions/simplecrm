@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   BarChart3,
   CalendarClock,
+  FileChartPie,
   Shield,
   Check,
   ChevronDown,
@@ -123,6 +124,11 @@ const ANALYTICS_SCOPE_OPTIONS = [
 const FOLLOWUPS_SCOPE_OPTIONS = [
   { value: 'self', label: 'Only Self' },
   { value: 'all', label: 'All Follow-ups' }
+];
+
+const WORK_REPORTS_SCOPE_OPTIONS = [
+  { value: 'self', label: 'Only Self' },
+  { value: 'all', label: 'All Team Members' }
 ];
 
 export default function PermissionsEditor({
@@ -377,6 +383,30 @@ export default function PermissionsEditor({
               items={[
                 { key: 'view', label: 'View', checked: perms.followups?.view !== false, onChange: (v) => updateSection('followups', { view: v }) },
                 { key: 'delete', label: 'Delete', checked: perms.followups?.delete !== false, onChange: (v) => updateSection('followups', { delete: v }) }
+              ]}
+            />
+          </div>
+        </div>
+
+        <div className="perm-section-row">
+          <div className="perm-col-module">
+            <FileChartPie size={15} strokeWidth={1.8} className="perm-section-icon" />
+            <span className="perm-section-name">Work Reports</span>
+          </div>
+          <div className="perm-col-scope">
+            <CustomSelect
+              value={perms.work_reports?.scope || 'self'}
+              onChange={(val) => updateSection('work_reports', { scope: val })}
+              options={WORK_REPORTS_SCOPE_OPTIONS}
+              disabled={isAdmin}
+              className="admin-scope-select"
+            />
+          </div>
+          <div className="perm-col-actions">
+            <PermissionActionsDropdown
+              disabled={isAdmin}
+              items={[
+                { key: 'view', label: 'View', checked: perms.work_reports?.view !== false, onChange: (v) => updateSection('work_reports', { view: v }) }
               ]}
             />
           </div>

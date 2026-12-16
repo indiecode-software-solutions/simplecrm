@@ -281,6 +281,80 @@
   }
 }
 
+/* Header Bar */
+.crm-ai-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid #f1f5f9;
+  background-color: #ffffff;
+  flex-shrink: 0;
+}
+
+.crm-ai-modal-header-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.crm-ai-modal-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.2;
+}
+
+.crm-ai-modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.crm-ai-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background-color: #ffffff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.crm-ai-clear-btn:hover {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+.crm-ai-close-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: none;
+  background-color: var(--color-gray-100, #f0f0f0);
+  color: #111827;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.crm-ai-close-btn:hover {
+  background-color: #e5e7eb;
+  color: #000000;
+}
+
 /* Modal Body — the detached white "model" card */
 .crm-ai-modal-body {
   position: relative;
@@ -1387,8 +1461,12 @@
     gap: 10px;
   }
 
+  .crm-ai-modal-header {
+    padding: 11px 14px;
+  }
+
   .crm-ai-modal-footer {
-    padding: 0;
+    padding: 0 12px 12px;
   }
 
   .crm-ai-input-island,

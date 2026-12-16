@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { X, Send, CheckCircle2, Loader2, MessageSquare, Paperclip, Phone } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId } from '../lib/tenant';
+import { registerBackHandler } from '../lib/backButton';
 import '../styles/support.css';
 
 const MAX_ATTACHMENTS = 4;
@@ -87,8 +88,15 @@ export default function SupportDrawer({
           onClose();
         }
       };
+      const unregisterBack = registerBackHandler(() => {
+        onClose();
+        return true;
+      });
       window.addEventListener('keydown', handleKeyDown);
-      return () => window.removeEventListener('keydown', handleKeyDown);
+      return () => {
+        unregisterBack();
+        window.removeEventListener('keydown', handleKeyDown);
+      };
     }
   }, [isOpen, onClose]);
 
@@ -250,9 +258,20 @@ export default function SupportDrawer({
               <h2 className="support-modal-title">Feedback & Support</h2>
             </div>
           </div>
-          <div className="support-header-phone" title="Developer Contact: +91 91563 67501">
-            <Phone size={13} strokeWidth={2} />
-            <span>+91 91563 67501</span>
+          <div className="support-header-actions">
+            <div className="support-header-phone" title="Developer Contact: +91 91563 67501">
+              <Phone size={13} strokeWidth={2} />
+              <span>+91 91563 67501</span>
+            </div>
+            <button
+              type="button"
+              className="support-modal-close-btn"
+              onClick={onClose}
+              aria-label="Close Feedback & Support"
+              title="Close"
+            >
+              <X size={16} strokeWidth={2} />
+            </button>
           </div>
         </div>
 

@@ -47,6 +47,34 @@
   border-bottom: 1px solid #f1f5f9;
 }
 
+.security-header-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.security-modal-close-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: none;
+  background-color: var(--color-gray-100, #f0f0f0);
+  color: #111827;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.security-modal-close-btn:hover {
+  background-color: #e5e7eb;
+  color: #000000;
+}
+
 .security-icon-badge {
   width: 44px;
   height: 44px;

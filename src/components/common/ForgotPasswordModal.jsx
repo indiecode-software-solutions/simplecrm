@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { KeyRound, Mail, ArrowLeft, CheckCircle2, Eye, EyeOff, ShieldAlert } from 'lucide-react';
+import { KeyRound, Mail, ArrowLeft, CheckCircle2, Eye, EyeOff, ShieldAlert, X } from 'lucide-react';
 import { requestPasswordResetCode, resetPasswordWithCode, validatePasswordStrength } from '../../lib/auth.js';
 import '../../styles/securityModal.css';
 
@@ -122,8 +122,18 @@ export default function ForgotPasswordModal({ isOpen, initialEmail = '', onClose
         aria-labelledby="forgot-password-title"
       >
         <div className="security-upgrade-header">
-          <div className="security-icon-badge">
-            <KeyRound size={22} strokeWidth={2} />
+          <div className="security-header-top">
+            <div className="security-icon-badge">
+              <KeyRound size={22} strokeWidth={2} />
+            </div>
+            <button
+              type="button"
+              className="security-modal-close-btn"
+              onClick={handleClose}
+              aria-label="Close"
+            >
+              <X size={16} strokeWidth={2} />
+            </button>
           </div>
           <div>
             <h2 id="forgot-password-title" className="security-upgrade-title">

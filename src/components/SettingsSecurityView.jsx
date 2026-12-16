@@ -121,7 +121,7 @@ export default function SettingsSecurityView({ currentUser, company }) {
         )}
 
         <form onSubmit={handleSubmit}>
-          <div className="lead-admin-panel lead-admin-panel-overflow">
+          <div className="lead-admin-panel lead-admin-panel-overflow security-admin-panel">
             <div
               className="lead-admin-list-head"
               style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 260px) 1fr' }}

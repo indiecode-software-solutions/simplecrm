@@ -837,6 +837,11 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
       {/* Top Toolbar: Title, Channel Switcher & Filters */}
       <header className="messages-toolbar">
         <div className="messages-toolbar-left">
+          <div className="messages-title-group">
+            <h2 className="messages-title">Messages</h2>
+            <span className="messages-count-badge">{filteredConversations.length}</span>
+          </div>
+
           {/* Minimal Channel Switcher */}
           <div className="messages-channel-segmented" role="tablist" aria-label="Filter by channel">
             {[

@@ -70,12 +70,11 @@ export default function AdminUsersView({
   });
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [showPins, setShowPins] = useState({}); // { [userId]: boolean }
   const [activeMobileUser, setActiveMobileUser] = useState(null);
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [isPinModalOpen, setIsPinModalOpen] = useState(false);
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [userToDelete, setUserToDelete] = useState(null);
   const [selectedUser, setSelectedUser] = useState(null);
@@ -94,7 +93,7 @@ export default function AdminUsersView({
   const [createdInviteInfo, setCreatedInviteInfo] = useState(null);
   const [copiedTempPwd, setCopiedTempPwd] = useState(false);
 
-  // Set / Reset Password state (replaces legacy Change PIN)
+  // Set / Reset Password state
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [formError, setFormError] = useState('');
@@ -130,13 +129,13 @@ export default function AdminUsersView({
 
 
   useEffect(() => {
-    if (isPinModalOpen) {
+    if (isPasswordModalOpen) {
       return registerBackHandler(() => {
-        setIsPinModalOpen(false);
+        setIsPasswordModalOpen(false);
         return true;
       });
     }
-  }, [isPinModalOpen]);
+  }, [isPasswordModalOpen]);
 
   useEffect(() => {
     if (isDeleteModalOpen) {
@@ -170,11 +169,10 @@ export default function AdminUsersView({
         if (isMounted && !error) {
           setUsers(data || []);
           try {
-            // Strip raw password hashes and PINs from localStorage cache
-            const safeCache = (data || []).map(({ password_hash, pin, ...u }) => ({
+            // Strip raw password hashes and unused auth columns from localStorage cache
+            const safeCache = (data || []).map(({ password_hash, pin: _pin, ...u }) => ({
               ...u,
-              has_password: Boolean(password_hash),
-              has_legacy_pin: Boolean(pin)
+              has_password: Boolean(password_hash)
             }));
             writeTenantCache('crm_cached_users', safeCache, companyId);
           } catch (e) {}
@@ -235,10 +233,9 @@ export default function AdminUsersView({
   useEffect(() => {
     if (users && users.length > 0 && activeCompanyId) {
       try {
-        const safeCache = users.map(({ password_hash, pin, ...u }) => ({
+        const safeCache = users.map(({ password_hash, pin: _pin, ...u }) => ({
           ...u,
-          has_password: Boolean(password_hash),
-          has_legacy_pin: Boolean(pin)
+          has_password: Boolean(password_hash)
         }));
         writeTenantCache('crm_cached_users', safeCache, activeCompanyId);
       } catch (e) {}
@@ -255,10 +252,6 @@ export default function AdminUsersView({
         (u.role || '').toLowerCase().includes(q)
     );
   }, [users, searchQuery]);
-
-  const toggleShowPin = (userId) => {
-    setShowPins((prev) => ({ ...prev, [userId]: !prev[userId] }));
-  };
 
   // Handle Add User (automated human temporary password + invitation dispatch)
   const handleAddUser = async (e) => {
@@ -362,7 +355,7 @@ export default function AdminUsersView({
     }
   };
 
-  // Handle Set / Reset Password (upgrades legacy PIN or updates password)
+  // Handle Set / Reset Password
   const handleSetPassword = async (e) => {
     e.preventDefault();
     setFormError('');
@@ -398,7 +391,7 @@ export default function AdminUsersView({
             : u
         )
       );
-      setIsPinModalOpen(false);
+      setIsPasswordModalOpen(false);
       setNewPassword('');
       setShowNewPassword(false);
     } catch (err) {
@@ -955,7 +948,7 @@ export default function AdminUsersView({
                                 setSelectedUser(user);
                                 setNewPassword('');
                                 setFormError('');
-                                setIsPinModalOpen(true);
+                                setIsPasswordModalOpen(true);
                               }}
                               aria-label="Set or reset password"
                             >
@@ -1335,10 +1328,10 @@ export default function AdminUsersView({
       )}
 
       {/* 2. Modal: Set or Reset Password */}
-      {isPinModalOpen && selectedUser && createPortal(
-        <div className="admin-modal-backdrop" onClick={() => setIsPinModalOpen(false)}>
+      {isPasswordModalOpen && selectedUser && createPortal(
+        <div className="admin-modal-backdrop" onClick={() => setIsPasswordModalOpen(false)}>
           <div
-            className="admin-modal-card admin-modal-pin"
+            className="admin-modal-card admin-modal-password"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
@@ -1355,7 +1348,7 @@ export default function AdminUsersView({
               <button
                 type="button"
                 className="admin-modal-close-btn"
-                onClick={() => setIsPinModalOpen(false)}
+                onClick={() => setIsPasswordModalOpen(false)}
                 aria-label="Close"
               >
                 <X size={16} strokeWidth={1.8} />
@@ -1416,22 +1409,13 @@ export default function AdminUsersView({
                     </button>
                   </div>
                 </div>
-
-                {!selectedUser.password_hash && selectedUser.pin && (
-                  <div className="admin-password-note">
-                    <span className="admin-password-note-title">Legacy PIN account</span>
-                    <span className="admin-password-note-text">
-                      This member currently signs in with a 4-digit PIN. Saving a password will upgrade their account.
-                    </span>
-                  </div>
-                )}
               </div>
 
               <div className="admin-modal-footer">
                 <button
                   type="button"
                   className="btn-minimal"
-                  onClick={() => setIsPinModalOpen(false)}
+                  onClick={() => setIsPasswordModalOpen(false)}
                   disabled={isSubmitting}
                 >
                   Cancel
@@ -1638,11 +1622,11 @@ export default function AdminUsersView({
                   </div>
                 )}
 
-                <div className="admin-delete-pin-group">
-                  <label htmlFor="delete-secret-input" className="admin-delete-pin-label">
+                <div className="admin-delete-password-group">
+                  <label htmlFor="delete-secret-input" className="admin-delete-password-label">
                     Enter your admin password to confirm
                   </label>
-                  <div className="admin-delete-pin-wrapper">
+                  <div className="admin-delete-password-wrapper">
                     <input
                       id="delete-secret-input"
                       type="password"
@@ -1653,16 +1637,16 @@ export default function AdminUsersView({
                         setDeleteSecret(e.target.value);
                         if (deleteSecretError) setDeleteSecretError('');
                       }}
-                      className={`admin-delete-pin-input ${deleteSecretError ? 'has-error' : ''}`}
+                      className={`admin-delete-password-input ${deleteSecretError ? 'has-error' : ''}`}
                       style={{ width: '220px', fontFamily: 'inherit', fontSize: '14px' }}
                       disabled={isSubmitting}
                       autoComplete="current-password"
                     />
                   </div>
                   {deleteSecretError ? (
-                    <span className="admin-delete-pin-error">{deleteSecretError}</span>
+                    <span className="admin-delete-password-error">{deleteSecretError}</span>
                   ) : (
-                    <span className="admin-delete-pin-hint">Enter your admin credentials to authorize permanent deletion</span>
+                    <span className="admin-delete-password-hint">Enter your admin credentials to authorize permanent deletion</span>
                   )}
                 </div>
               </div>
@@ -1763,7 +1747,7 @@ export default function AdminUsersView({
                         setSelectedUser(currentUserData);
                         setNewPassword('');
                         setFormError('');
-                        setIsPinModalOpen(true);
+                        setIsPasswordModalOpen(true);
                         setActiveMobileUser(null);
                       }}
                     >

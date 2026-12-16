@@ -402,53 +402,6 @@ white-space: nowrap;
 
 /* Role */
 
-/* Security */
-
-.admin-pin-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  padding: 4px 8px;
-  border-radius: 6px;
-  width: 90px;
-  box-sizing: border-box;
-  transition: all 0.15s ease;
-}
-
-.admin-pin-pill:hover {
-  border-color: #cbd5e1;
-  background: #f1f5f9;
-}
-
-.admin-pin-text {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 13px;
-  font-weight: 500;
-color: #0f172a;
-  cursor: pointer;
-  user-select: none;
-}
-
-.admin-pin-toggle-btn {
-  background: transparent;
-  border: none;
-  padding: 2px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #94a3b8;
-  cursor: pointer;
-  border-radius: 4px;
-  transition: color 0.15s ease;
-}
-
-.admin-pin-toggle-btn:hover {
-  color: #0f172a;
-}
-
 /* Access */
 .admin-col-perm {
   display: flex;
@@ -763,12 +716,6 @@ line-height: 1.2;
   color: #64748b;
 }
 
-.pin-input-helper {
-  font-size: 11px;
-  color: #64748b;
-  margin-top: 4px;
-}
-
 /* Settings Panels (Company, Security, Stages) */
 .settings-panel-container {
   padding: 28px 32px;
@@ -1045,11 +992,11 @@ line-height: 1.2;
   animation: adminModalScaleUp 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.admin-modal-card.admin-modal-pin {
+.admin-modal-card.admin-modal-password {
   max-width: 460px;
 }
 
-.admin-modal-card.admin-modal-pin .admin-modal-body {
+.admin-modal-card.admin-modal-password .admin-modal-body {
   padding: 20px 24px;
   gap: 16px;
 }
@@ -3663,49 +3610,6 @@ line-height: 1.2;
 }
 
 
-/* PIN Display Focus in Modal */
-.admin-pin-display-wrapper {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 16px 0;
-}
-
-.admin-pin-large-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: #475569;
-}
-
-.admin-pin-large-input {
-  width: 180px;
-  height: 56px;
-  text-align: center;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 30px;
-  font-weight: 500;
-color: #0f172a;
-  background-color: #f8fafc;
-  border: 1.5px solid #cbd5e1;
-  border-radius: 10px;
-  outline: none;
-  transition: all 0.15s ease;
-  padding-left: 0.35em;
-}
-
-.admin-pin-large-input:focus {
-  border-color: #0f172a;
-  background-color: #ffffff;
-  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.08);
-}
-
-.admin-pin-large-helper {
-  font-size: 12px;
-  color: #64748b;
-  text-align: center;
-}
-
 /* Role Segmented Switch */
 .admin-modal-role-row {
   display: flex;
@@ -4078,27 +3982,27 @@ color: #0f172a;
   white-space: nowrap;
 }
 
-/* Delete Modal PIN Verification */
-.admin-delete-pin-group {
+/* Delete Modal Password Verification */
+.admin-delete-password-group {
   margin-top: 4px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.admin-delete-pin-label {
+.admin-delete-password-label {
   font-size: 13px;
   font-weight: 500;
   color: #0f172a;
 }
 
-.admin-delete-pin-wrapper {
+.admin-delete-password-wrapper {
   display: flex;
   justify-content: center;
   width: 100%;
 }
 
-.admin-delete-pin-input {
+.admin-delete-password-input {
   width: 100%;
   max-width: 180px;
   height: 42px;
@@ -4115,29 +4019,29 @@ font-family: inherit;
   transition: all 0.15s ease;
 }
 
-.admin-delete-pin-input:focus {
+.admin-delete-password-input:focus {
   border-color: #0f172a;
   box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.08);
 }
 
-.admin-delete-pin-input.has-error {
+.admin-delete-password-input.has-error {
   border-color: #ef4444;
   background-color: #fef2f2;
   color: #b91c1c;
 }
 
-.admin-delete-pin-input.has-error:focus {
+.admin-delete-password-input.has-error:focus {
   box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15);
 }
 
-.admin-delete-pin-error {
+.admin-delete-password-error {
   font-size: 12px;
   font-weight: 500;
   color: #ef4444;
   text-align: center;
 }
 
-.admin-delete-pin-hint {
+.admin-delete-password-hint {
   font-size: 12px;
   color: #64748b;
   text-align: center;
@@ -4807,7 +4711,8 @@ user-select: none;
    Admin Mobile Responsive Styles (<= 900px)
    ========================================================================== */
 @media (min-width: 901px) {
-  .admin-mobile-sheet-backdrop {
+  .admin-mobile-sheet-backdrop,
+  .report-mobile-page-rail {
     display: none;
   }
 }
@@ -4825,7 +4730,8 @@ user-select: none;
   }
 
   /* 2. Settings Subnav: Styled Just Like Bottom Navbar (Equal Cells, Frosted Glass, Icon Scaling) */
-  .settings-subnav-pane {
+  .settings-subnav-pane,
+  .settings-subnav-pane.settings-subnav-collapsed {
     display: flex !important;
     align-items: center !important;
     position: sticky !important;
@@ -4848,11 +4754,16 @@ user-select: none;
     overflow: hidden !important;
   }
 
+  .settings-subnav-pane.settings-subnav-collapsed [data-tooltip]::before,
+  .settings-subnav-pane.settings-subnav-collapsed [data-tooltip]::after {
+    display: none !important;
+  }
+
   .settings-subnav-list {
     display: flex !important;
     flex-direction: row !important;
     align-items: stretch !important;
-    justify-content: space-around !important;
+    justify-content: flex-start !important;
     width: 100% !important;
     height: 100% !important;
     margin: 0 !important;
@@ -4865,18 +4776,24 @@ user-select: none;
     gap: 0 !important;
   }
 
+  .settings-subnav-list .nav-hover-pill,
+  .settings-subnav-list .nav-active-pill {
+    display: none !important;
+  }
+
   .settings-subnav-list::-webkit-scrollbar {
     display: none !important;
   }
 
   .settings-subnav-list li {
-    flex: 1 1 0 !important;
-    min-width: 60px !important;
+    flex: 1 0 auto !important;
+    min-width: max-content !important;
     display: flex !important;
     height: 100% !important;
   }
 
-  .settings-subnav-btn {
+  .settings-subnav-btn,
+  .settings-subnav-pane.settings-subnav-collapsed .settings-subnav-btn {
     flex: 1 !important;
     width: 100% !important;
     height: 100% !important;
@@ -4885,7 +4802,7 @@ user-select: none;
     align-items: center !important;
     justify-content: center !important;
     gap: 3px !important;
-    padding: 4px 2px !important;
+    padding: 4px 12px !important;
     margin: 0 !important;
     border-radius: 0 !important;
     border: none !important;
@@ -4911,8 +4828,8 @@ user-select: none;
   }
 
   .settings-subnav-btn svg {
-    width: 20px !important;
-    height: 20px !important;
+    width: 19px !important;
+    height: 19px !important;
     color: #71717a !important;
     stroke-width: 1.75 !important;
     transition: color 0.2s ease, transform 0.2s ease !important;
@@ -4920,17 +4837,19 @@ user-select: none;
 
   .settings-subnav-btn.active svg {
     color: #09090b !important;
-    transform: scale(1.08) !important;
+    transform: scale(1.06) !important;
   }
 
-  .settings-subnav-btn span {
-    font-size: 12px !important;
+  .settings-subnav-btn span,
+  .settings-subnav-pane.settings-subnav-collapsed .settings-subnav-btn span {
+    display: block !important;
+    font-size: 11px !important;
     font-weight: 500 !important;
     line-height: 1.1 !important;
     white-space: nowrap !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
-    max-width: 94% !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    max-width: none !important;
     color: inherit !important;
     transition: color 0.2s ease, font-weight 0.2s ease !important;
   }
@@ -4947,16 +4866,17 @@ user-select: none;
     height: auto !important;
     width: 100% !important;
     max-width: 100% !important;
+    background-color: var(--bg-main, ghostwhite) !important;
     overflow-y: auto !important;
     overflow-x: hidden !important;
     -webkit-overflow-scrolling: touch !important;
-    padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px)) !important;
+    padding-bottom: 0 !important;
     box-sizing: border-box !important;
   }
 
   /* 4. Users View Inner Container */
   .admin-view-inner {
-    padding: 20px 14px 56px 14px !important;
+    padding: 20px 14px calc(74px + env(safe-area-inset-bottom, 0px)) 14px !important;
     gap: 18px !important;
     width: 100% !important;
     max-width: 100% !important;
@@ -5122,8 +5042,7 @@ user-select: none;
     border-radius: 9999px !important;
   }
 
-  /* Hide raw PIN, raw permissions pill, and inline action cluster on mobile row */
-  .admin-col-pin,
+  /* Hide raw permissions pill and inline action cluster on mobile row */
   .admin-col-perm,
   .admin-col-actions {
     display: none !important;
@@ -5284,19 +5203,6 @@ user-select: none;
 color: #64748b;
   }
 
-  .admin-sheet-pin-display {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .admin-sheet-pin-value {
-    font-size: 16px;
-    font-weight: 700;
-color: #0f172a;
-    font-family: inherit;
-  }
-
   .admin-sheet-perm-status {
     font-size: 13.5px;
     font-weight: 500;
@@ -5384,7 +5290,7 @@ color: #0f172a;
   }
 
   .admin-modal-card.admin-modal-perms,
-  .admin-modal-card.admin-modal-pin,
+  .admin-modal-card.admin-modal-password,
   .admin-modal-card.admin-modal-delete {
     width: 100% !important;
     max-width: 100% !important;
@@ -5681,6 +5587,213 @@ color: #0f172a;
     align-items: center !important;
     gap: 5px !important;
     box-sizing: border-box !important;
+  }
+
+  /* 9. Work Reports Mobile (Scaled-out A4 Document + Full-Fit Date Strip + Left Scroll Pagination) */
+  .report-print-btn {
+    display: none !important;
+  }
+
+  .report-mail-schedule-btn {
+    top: auto !important;
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px)) !important;
+    right: 16px !important;
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.2) !important;
+  }
+
+  .report-controls {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+  }
+
+  .report-controls-group {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .report-controls-date-group {
+    justify-content: space-between !important;
+    gap: 6px !important;
+  }
+
+  .report-date-strip {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    padding: 3px !important;
+    gap: 2px !important;
+    overflow: hidden !important;
+  }
+
+  .report-date-strip .report-nav-btn {
+    width: 28px !important;
+    height: 38px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .report-calendar-wrap .report-nav-btn {
+    width: 38px !important;
+    height: 38px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .report-strip-track {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    display: grid !important;
+    grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+    gap: var(--report-day-gap) !important;
+  }
+
+  .report-day-btn {
+    width: 100% !important;
+    height: 38px !important;
+  }
+
+  .report-day-weekday {
+    font-size: 9px !important;
+    letter-spacing: -0.02em;
+  }
+
+  .report-day-number {
+    font-size: 12.5px !important;
+  }
+
+  .report-active-box {
+    width: calc((100% - 6 * var(--report-day-gap)) / 7) !important;
+    height: 38px !important;
+  }
+
+  .report-period-nav {
+    flex: 1 1 auto !important;
+    justify-content: space-between !important;
+    min-width: 0 !important;
+  }
+
+  .report-period-label {
+    min-width: 0 !important;
+    flex: 1 1 auto !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+
+  .report-controls-filter-group {
+    display: flex !important;
+    gap: 8px !important;
+  }
+
+  .report-controls .report-custom-select.report-type-select,
+  .report-controls .report-custom-select.report-assignee-select {
+    flex: 1 1 0 !important;
+    width: auto !important;
+    min-width: 0 !important;
+  }
+
+  .report-page-nav {
+    display: none !important;
+  }
+
+  .report-workspace {
+    display: block !important;
+    width: 100% !important;
+  }
+
+  .report-pages {
+    width: 100% !important;
+    align-items: stretch !important;
+    gap: 14px !important;
+  }
+
+  .report-page-scale-slot {
+    overflow: hidden;
+  }
+
+  .report-cinematic-sweep-wrap {
+    height: 100% !important;
+  }
+
+  .report-mobile-page-rail {
+    position: fixed;
+    left: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 900;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 3px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+  }
+
+  .report-mobile-page-pip {
+    width: 21px;
+    height: 21px;
+    border-radius: 999px;
+    border: none;
+    background: transparent;
+    color: #64748b;
+    font-size: 10px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .report-mobile-page-pip.is-active {
+    background: #0f172a;
+    color: #ffffff;
+  }
+
+  /* 10. Templates Floating Drop-up CTA Mobile */
+  .templates-channel-tabs {
+    width: 100% !important;
+  }
+
+  .templates-new-cta-wrap {
+    position: fixed !important;
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
+    right: 16px !important;
+    z-index: 900 !important;
+  }
+
+  .templates-new-cta-wrap .admin-add-user-btn {
+    height: 42px !important;
+    border-radius: 10px !important;
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22) !important;
+  }
+
+  .templates-new-menu {
+    top: auto !important;
+    bottom: calc(100% + 8px) !important;
+    right: 0 !important;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18) !important;
+  }
+
+  /* 11. Security Single-Line Field Row */
+  .security-admin-panel .lead-admin-list-head,
+  .security-admin-panel .lead-admin-row {
+    grid-template-columns: minmax(145px, 1fr) auto !important;
+  }
+
+  .security-admin-panel:has(.profile-inline-input) .lead-admin-row {
+    grid-template-columns: 132px 1fr !important;
+  }
+
+  .security-admin-panel .lead-admin-field {
+    white-space: nowrap !important;
   }
 }
 

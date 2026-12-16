@@ -4,6 +4,8 @@ import { Calendar, Check, ChevronLeft, ChevronRight, Mail, Printer, Send, X } fr
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import CustomSelect from './common/CustomSelect';
+import { hasPermission } from '../lib/permissions';
+import { registerBackHandler } from '../lib/backButton';
 import Skeleton from './common/Skeleton';
 import WorkReportDocument from './WorkReportDocument';
 import {
@@ -49,6 +51,33 @@ function WorkReportSkeleton({ reportType }) {
   const meta = getReportTypeMeta(reportType);
   const docTitle = meta?.title || 'DAILY WORK REPORT';
   const isPerformance = meta?.mode === 'performance';
+  const skelWrapRef = useRef(null);
+  const [mobileScale, setMobileScale] = useState(1);
+
+  useEffect(() => {
+    const el = skelWrapRef.current;
+    if (!el) return;
+    const recalc = () => {
+      const isMobile = typeof window !== 'undefined' && window.innerWidth <= 900;
+      if (!isMobile) {
+        setMobileScale(1);
+        return;
+      }
+      const w = el.clientWidth;
+      setMobileScale(w > 0 && w < 794 ? w / 794 : 1);
+    };
+    recalc();
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(recalc);
+      ro.observe(el);
+    }
+    window.addEventListener('resize', recalc);
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', recalc);
+    };
+  }, []);
 
   const metricLabels = [
     'NEW LEADS',
@@ -61,9 +90,7 @@ function WorkReportSkeleton({ reportType }) {
     'STAGE MOVES'
   ];
 
-  return (
-    <div className="report-workspace" aria-busy="true" aria-label="Loading work report">
-      <div className="report-pages">
+  const pageEl = (
         <article className="report-page">
           <div className="report-page-content">
             <h1 className="report-doc-title">{docTitle}</h1>
@@ -248,6 +275,31 @@ function WorkReportSkeleton({ reportType }) {
             <span>{docTitle} - Page 1</span>
           </div>
         </article>
+  );
+
+  return (
+    <div className="report-workspace" aria-busy="true" aria-label="Loading work report">
+      <div className="report-pages" ref={skelWrapRef}>
+        {mobileScale < 1 ? (
+          <div
+            className="report-page-scale-slot"
+            style={{ width: '100%', height: `${Math.round(1123 * mobileScale)}px` }}
+          >
+            <div
+              className="report-page-scale-inner"
+              style={{
+                width: 794,
+                height: 1123,
+                transform: `scale(${mobileScale})`,
+                transformOrigin: 'top left'
+              }}
+            >
+              {pageEl}
+            </div>
+          </div>
+        ) : (
+          pageEl
+        )}
       </div>
 
       <aside className="report-page-nav" aria-hidden="true">
@@ -282,6 +334,7 @@ function WorkReportSkeleton({ reportType }) {
 export default function SettingsDailyReportView({ currentUser }) {
   const userId = currentUser?.id;
   const companyId = currentUser?.company_id || currentUser?.companyId;
+  const canViewAllReports = hasPermission(currentUser, 'work_reports', 'all');
   const [profileTimeZone, setProfileTimeZone] = useState(() => currentUser?.timezone || 'Asia/Kolkata');
   const todayStr = useMemo(() => getDateStrInTimeZone(new Date(), profileTimeZone), [profileTimeZone]);
 
@@ -423,6 +476,14 @@ export default function SettingsDailyReportView({ currentUser }) {
   const [emailModalError, setEmailModalError] = useState('');
 
   useEffect(() => {
+    if (!isEmailModalOpen) return;
+    return registerBackHandler(() => {
+      setIsEmailModalOpen(false);
+      return true;
+    });
+  }, [isEmailModalOpen]);
+
+  useEffect(() => {
     if (!isEmailModalOpen || !userId) return;
     let active = true;
     setEmailModalError('');
@@ -456,7 +517,7 @@ export default function SettingsDailyReportView({ currentUser }) {
       const saved = await updateWorkReportSchedules(userId, {
         enabled: scheduleEnabled,
         types: scheduledTypes,
-        scope: currentUser?.role === 'admin' ? scheduleScope : 'personal'
+        scope: canViewAllReports ? scheduleScope : 'personal'
       });
       setScheduleEnabled(Boolean(saved?.enabled));
       setScheduledTypes(Array.isArray(saved?.types) ? saved.types : scheduledTypes);
@@ -476,7 +537,7 @@ export default function SettingsDailyReportView({ currentUser }) {
     setEmailModalError('');
     setActiveEmailSent(false);
     try {
-      const pageEls = Array.from(document.querySelectorAll('.report-pages > .report-page'));
+      const pageEls = Array.from(document.querySelectorAll('.report-pages .report-page'));
       if (pageEls.length === 0) {
         throw new Error('Report pages are not ready yet.');
       }
@@ -492,8 +553,8 @@ export default function SettingsDailyReportView({ currentUser }) {
           backgroundColor: '#ffffff',
           width: 794,
           height: 1123,
-          windowWidth: 794,
-          windowHeight: 1123,
+          windowWidth: 1024,
+          windowHeight: 1200,
           scrollX: 0,
           scrollY: 0,
           onclone: (clonedDoc, clonedPage) => {
@@ -506,6 +567,8 @@ export default function SettingsDailyReportView({ currentUser }) {
             stage.style.padding = '0';
             stage.style.width = '794px';
             clonedPage.classList.remove('is-reveal');
+            clonedPage.style.width = '794px';
+            clonedPage.style.height = '1123px';
             clonedPage.style.animation = 'none';
             clonedPage.style.transition = 'none';
             clonedPage.style.transform = 'none';
@@ -586,7 +649,7 @@ export default function SettingsDailyReportView({ currentUser }) {
                       className="report-active-box"
                       aria-hidden="true"
                       style={{
-                        transform: `translateX(calc(${lastActiveDayIdxRef.current} * (var(--report-day-w) + var(--report-day-gap))))`,
+                        transform: `translateX(calc(${lastActiveDayIdxRef.current} * (100% + var(--report-day-gap))))`,
                         opacity: activeIdx >= 0 ? 1 : 0
                       }}
                     />
@@ -687,7 +750,7 @@ export default function SettingsDailyReportView({ currentUser }) {
               options={reportTypeOptions}
             />
 
-            {currentUser?.role === 'admin' && (
+            {canViewAllReports && (
               <CustomSelect
                 className="report-custom-select report-assignee-select"
                 menuClassName="report-custom-select-menu"
@@ -822,7 +885,7 @@ export default function SettingsDailyReportView({ currentUser }) {
                     </button>
                   </div>
 
-                  {scheduleEnabled && currentUser?.role === 'admin' && (
+                  {scheduleEnabled && canViewAllReports && (
                     <div className="report-mail-cadence-row">
                       <div className="report-mail-cadence-label">
                         <span className="report-mail-cadence-name">Scope</span>

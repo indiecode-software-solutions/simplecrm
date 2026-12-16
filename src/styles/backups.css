@@ -690,7 +690,7 @@
   .backups-mobile-overview-view {
     display: flex !important;
     flex-direction: column !important;
-    padding: 16px 14px 48px 14px !important;
+    padding: 16px 14px calc(74px + env(safe-area-inset-bottom, 0px)) 14px !important;
     gap: 16px !important;
     width: 100% !important;
     box-sizing: border-box !important;

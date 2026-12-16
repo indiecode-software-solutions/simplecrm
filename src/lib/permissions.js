@@ -34,6 +34,10 @@ export const DEFAULT_MEMBER_PERMISSIONS = {
     view: true,
     delete: true
   },
+  work_reports: {
+    scope: 'self', // 'self' | 'all'
+    view: true
+  },
   admin: {
     manage_users: false,
     manage_routing: false,
@@ -74,6 +78,10 @@ export const DEFAULT_ADMIN_PERMISSIONS = {
     scope: 'all',
     view: true,
     delete: true
+  },
+  work_reports: {
+    scope: 'all',
+    view: true
   },
   admin: {
     manage_users: true,
@@ -119,9 +127,10 @@ export function normalizePermissions(user) {
   const hasGranularPipeline = raw.pipeline && typeof raw.pipeline === 'object';
   const hasGranularDashboard = raw.dashboard && typeof raw.dashboard === 'object';
   const hasGranularFollowups = raw.followups && typeof raw.followups === 'object';
+  const hasGranularWorkReports = raw.work_reports && typeof raw.work_reports === 'object';
   const hasGranularAdmin = raw.admin && typeof raw.admin === 'object';
 
-  if (hasGranularLeads || hasGranularMessages || hasGranularPipeline || hasGranularDashboard || hasGranularFollowups || hasGranularAdmin) {
+  if (hasGranularLeads || hasGranularMessages || hasGranularPipeline || hasGranularDashboard || hasGranularFollowups || hasGranularWorkReports || hasGranularAdmin) {
     return {
       leads: {
         scope: raw.leads?.scope === 'all' ? 'all' : 'assigned',
@@ -155,6 +164,10 @@ export function normalizePermissions(user) {
         delete: raw.followups?.delete !== undefined
           ? raw.followups.delete === true
           : (raw.followups?.delete_all !== undefined ? raw.followups.delete_all === true : true)
+      },
+      work_reports: {
+        scope: raw.work_reports?.scope === 'all' ? 'all' : 'self',
+        view: raw.work_reports?.view !== false
       },
       admin: {
         manage_users: raw.admin?.manage_users === true || raw.manage_users === true,
@@ -197,6 +210,10 @@ export function normalizePermissions(user) {
       scope: 'self',
       view: true,
       delete: true
+    },
+    work_reports: {
+      scope: 'self',
+      view: true
     },
     admin: {
       manage_users: raw.manage_users === true,
@@ -256,6 +273,11 @@ export function hasPermission(user, section, action) {
     return perms.followups?.[action] !== false;
   }
 
+  if (section === 'work_reports') {
+    if (action === 'all' || action === 'all_data') return perms.work_reports?.scope === 'all';
+    return perms.work_reports?.[action] !== false;
+  }
+
   if (section === 'admin') {
     return perms.admin?.[action] === true;
   }
@@ -311,6 +333,16 @@ export function getFollowUpScope(user) {
   if (user.role === 'admin') return 'all';
   const perms = normalizePermissions(user);
   return perms.followups?.scope || 'self';
+}
+
+/**
+ * Get work reports visibility scope: 'self' or 'all'
+ */
+export function getWorkReportsScope(user) {
+  if (!user) return 'self';
+  if (user.role === 'admin') return 'all';
+  const perms = normalizePermissions(user);
+  return perms.work_reports?.scope || 'self';
 }
 
 /**

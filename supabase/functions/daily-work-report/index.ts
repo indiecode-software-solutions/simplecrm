@@ -170,7 +170,8 @@ Deno.serve(async (req) => {
       const reportType = VALID_REPORT_TYPES.has(body?.reportType) ? body.reportType : "daily_basic";
       const local = getLocalNowParts(user.timezone);
       const scopeAll =
-        user.role === "admin" && (body?.scope || user.report_schedule_scope || "all") !== "personal";
+        (user.role === "admin" || user?.permissions?.work_reports?.scope === "all") &&
+        (body?.scope || user.report_schedule_scope || "all") !== "personal";
 
       const payload = await buildWorkReportPayload(supabase, {
         user,
@@ -269,7 +270,8 @@ Deno.serve(async (req) => {
           if (dueTypes.length === 0) continue;
 
           const scopeAll =
-            user.role === "admin" && (user.report_schedule_scope || "all") !== "personal";
+            (user.role === "admin" || user?.permissions?.work_reports?.scope === "all") &&
+            (user.report_schedule_scope || "all") !== "personal";
 
           const attachments: Array<{ filename: string; content: string }> = [];
           const summaryLabels: string[] = [];

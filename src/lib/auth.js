@@ -364,14 +364,14 @@ export function generateRandomPassword(length = 12) {
 }
 
 /**
- * Dual-Mode User Credential Verification via server Edge Function `auth-login`.
- * Supports PBKDF2 hashed passwords and legacy 4-digit PINs with zero password resets,
- * mints a tenant-scoped Supabase JWT session, and attaches it to REST + Realtime.
+ * User Credential Verification via server Edge Function `auth-login`.
+ * Supports PBKDF2 hashed passwords, mints a tenant-scoped Supabase JWT session,
+ * and attaches it to REST + Realtime.
  *
  * @param {string} email - User's email
- * @param {string} secretInput - Password or legacy 4-digit PIN
+ * @param {string} secretInput - User's password
  * @param {object} [options] - Optional configuration ({ attachSession?: boolean })
- * @returns {Promise<{ success: boolean, user?: object, company?: object, isLegacyPin?: boolean, needsPasswordSetup?: boolean, error?: string }>}
+ * @returns {Promise<{ success: boolean, user?: object, company?: object, needsPasswordSetup?: boolean, error?: string }>}
  */
 export async function verifyUserCredentials(email, secretInput, options = {}) {
   const trimmedEmail = (email || '').trim().toLowerCase();
@@ -414,7 +414,6 @@ export async function verifyUserCredentials(email, secretInput, options = {}) {
       user: data.user,
       company: data.company || null,
       session: data.session || null,
-      isLegacyPin: Boolean(data.isLegacyPin),
       needsPasswordSetup: Boolean(data.needsPasswordSetup)
     };
   } catch (err) {
@@ -463,10 +462,9 @@ export async function fetchAuthenticatedProfile() {
  *
  * @param {string} userId - User UUID
  * @param {string} newPassword - New plain text password
- * @param {boolean} [clearPin=false] - Whether to nullify the legacy PIN column
  * @returns {Promise<{ success: boolean, user?: object, error?: string }>}
  */
-export async function setUserPassword(userId, newPassword, clearPin = false) {
+export async function setUserPassword(userId, newPassword) {
   const strength = validatePasswordStrength(newPassword);
   if (!strength.isValid) {
     return { success: false, error: strength.message };
@@ -481,8 +479,7 @@ export async function setUserPassword(userId, newPassword, clearPin = false) {
       body: {
         action: 'set_password',
         userId,
-        newPassword,
-        clearPin
+        newPassword
       }
     });
 

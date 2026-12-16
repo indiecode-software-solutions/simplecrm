@@ -1467,7 +1467,7 @@
    ========================================================================== */
 @media (max-width: 768px) {
   .csv-view-inner {
-    padding: 20px 14px 56px 14px;
+    padding: 20px 14px calc(74px + env(safe-area-inset-bottom, 0px)) 14px;
     gap: 16px;
   }
 

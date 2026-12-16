@@ -156,6 +156,7 @@ export default function SettingsTemplatesView({ currentUser }) {
             <div
               role="tablist"
               aria-label="Template channel"
+              className="templates-channel-tabs"
               style={{
                 position: 'relative',
                 display: 'inline-grid',
@@ -262,7 +263,7 @@ export default function SettingsTemplatesView({ currentUser }) {
               </button>
             </div>
 
-            <div style={{ position: 'relative' }} ref={newMenuRef}>
+            <div className="templates-new-cta-wrap" style={{ position: 'relative' }} ref={newMenuRef}>
               <button
                 type="button"
                 className="admin-add-user-btn"
@@ -278,6 +279,7 @@ export default function SettingsTemplatesView({ currentUser }) {
               {isNewMenuOpen && (
                 <div
                   role="menu"
+                  className="templates-new-menu"
                   style={{
                     position: 'absolute',
                     top: 'calc(100% + 6px)',

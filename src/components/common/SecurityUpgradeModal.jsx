@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ShieldCheck, Eye, EyeOff, Lock, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, Eye, EyeOff, Lock, CheckCircle2, X } from 'lucide-react';
 import { setUserPassword, validatePasswordStrength } from '../../lib/auth.js';
 import '../../styles/securityModal.css';
 
@@ -77,8 +77,20 @@ export default function SecurityUpgradeModal({ isOpen, user, onClose, onSuccess 
         aria-labelledby="security-upgrade-title"
       >
         <div className="security-upgrade-header">
-          <div className="security-icon-badge">
-            <ShieldCheck size={24} strokeWidth={2} />
+          <div className="security-header-top">
+            <div className="security-icon-badge">
+              <ShieldCheck size={24} strokeWidth={2} />
+            </div>
+            {!isMandatory && (
+              <button
+                type="button"
+                className="security-modal-close-btn"
+                onClick={handleSkip}
+                aria-label="Close"
+              >
+                <X size={16} strokeWidth={2} />
+              </button>
+            )}
           </div>
           <div>
             <h2 id="security-upgrade-title" className="security-upgrade-title">
@@ -87,7 +99,7 @@ export default function SecurityUpgradeModal({ isOpen, user, onClose, onSuccess 
             <p className="security-upgrade-subtitle">
               {isMandatory
                 ? 'Welcome! You signed in with a temporary initial password. Please choose your permanent password to continue.'
-                : 'Your account is currently using a 4-digit PIN. Set a secure password to protect customer leads and CRM access.'}
+                : 'Set a secure password to protect customer leads and CRM access.'}
             </p>
           </div>
         </div>

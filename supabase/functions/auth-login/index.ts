@@ -54,14 +54,14 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Action 2: Email + Password or Legacy 4-digit PIN authentication
+    // Action 2: Email + Password authentication
     const trimmedEmail = String(body.email || "").trim().toLowerCase();
     const trimmedSecret = String(body.secret || "").trim();
 
     if (!trimmedEmail || !trimmedSecret) {
       return jsonResponse({
         success: false,
-        error: "Please enter both your work account and password or PIN.",
+        error: "Please enter both your work account and password.",
       });
     }
 
@@ -86,33 +86,22 @@ Deno.serve(async (req) => {
       });
     }
 
-    let isLegacyPin = false;
-    let needsPasswordSetup = false;
-
-    if (user.password_hash) {
-      const isValid = await verifyPbkdf2(trimmedSecret, user.password_hash);
-      if (!isValid) {
-        if (user.pin && String(user.pin).trim() === trimmedSecret) {
-          return jsonResponse({
-            success: false,
-            error: "Your account has been upgraded to a password. Please enter your new password instead of your old PIN.",
-          });
-        }
-        return jsonResponse({
-          success: false,
-          error: "Incorrect password. Please verify and try again.",
-        });
-      }
-      needsPasswordSetup = Boolean(user.must_change_password);
-    } else if (user.pin && String(user.pin).trim() === trimmedSecret) {
-      isLegacyPin = true;
-      needsPasswordSetup = true;
-    } else {
+    if (!user.password_hash) {
       return jsonResponse({
         success: false,
-        error: "Incorrect password or 4-digit PIN.",
+        error: "Password not configured for this account. Use Forgot password or contact your administrator.",
       });
     }
+
+    const isValid = await verifyPbkdf2(trimmedSecret, user.password_hash);
+    if (!isValid) {
+      return jsonResponse({
+        success: false,
+        error: "Incorrect password. Please verify and try again.",
+      });
+    }
+
+    const needsPasswordSetup = Boolean(user.must_change_password);
 
     const { data: company } = await adminClient
       .from("companies")
@@ -137,7 +126,6 @@ Deno.serve(async (req) => {
             expires_at: session.expires_at,
           }
         : null,
-      isLegacyPin,
       needsPasswordSetup,
     });
   } catch (err: any) {

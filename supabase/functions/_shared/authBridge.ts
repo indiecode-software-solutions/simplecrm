@@ -131,7 +131,6 @@ export function sanitizeCrmUser(user: Record<string, any>) {
     password_updated_at: user.password_updated_at ?? null,
     must_change_password: Boolean(user.must_change_password),
     is_secured: Boolean(user.password_hash && String(user.password_hash).trim() !== ""),
-    masked_pin: user.pin ? "••••" : null,
   };
 }
 
