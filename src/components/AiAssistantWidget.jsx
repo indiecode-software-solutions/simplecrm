@@ -438,9 +438,7 @@ export default function AiAssistantWidget({
   // Open Lead Details directly from chat table
   const handleOpenLeadDetail = (leadRow) => {
     const raw = leadRow?.rawLead || leadRow;
-    const isCold = raw?.pipeline_type === 'cold' ||
-      pipelinesList.some((p) => p.id === raw?.pipeline_id && p.pipeline_type === 'cold');
-    const targetTab = isCold ? 'Prospecting' : 'Leads';
+    const targetTab = 'Leads';
     closeModal();
     if (onNavigate) onNavigate(targetTab);
     setTimeout(() => {
@@ -479,14 +477,7 @@ export default function AiAssistantWidget({
           title="AI Co-Pilot (⌘K)"
         >
           <div className="card">
-            <div className="background-blur-balls">
-              <div className="balls">
-                <span className="ball rosa"></span>
-                <span className="ball violet"></span>
-                <span className="ball green"></span>
-                <span className="ball cyan"></span>
-              </div>
-            </div>
+            <div className="background-blur-balls" />
 
             <div className="content-card">
               <div className="background-blur-card">
@@ -720,20 +711,19 @@ export default function AiAssistantWidget({
                             {voice.isListening ? <Square size={13} fill="currentColor" /> : <Mic size={15} strokeWidth={2} />}
                           </button>
                         )}
+                        <button
+                          type="button"
+                          className="crm-ai-send-btn crm-ai-send-btn-labeled"
+                          onClick={() => handleSendMessage()}
+                          disabled={!inputQuery.trim() || isTyping}
+                          aria-label="Send message"
+                        >
+                          <Send size={14} strokeWidth={2} />
+                          <span>Send</span>
+                        </button>
                       </div>
                     </div>
                   </div>
-
-                  <button
-                    type="button"
-                    className="crm-ai-send-btn crm-ai-send-btn-labeled"
-                    onClick={() => handleSendMessage()}
-                    disabled={!inputQuery.trim() || isTyping}
-                    aria-label="Send message"
-                  >
-                    <Send size={15} strokeWidth={2} />
-                    <span>Send</span>
-                  </button>
                 </div>
               </div>
             </div>

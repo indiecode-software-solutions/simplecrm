@@ -575,6 +575,15 @@ export async function sendEmailViaResend({
 
     if (!error && data) {
       dispatchedViaEdge = true;
+      if (data.skipped) {
+        console.log(`[Resend Email Skipped — Duplicate Guard] To: ${to} | Reason: ${data.reason || 'duplicate'}`);
+        return {
+          success: true,
+          skipped: true,
+          duplicate: true,
+          error: null
+        };
+      }
       if (data.success) {
         status = 'sent';
         console.log(`[Resend Email Sent via Edge Function] To: ${to} | ID: ${data.id}`);
@@ -584,10 +593,24 @@ export async function sendEmailViaResend({
         console.error(`[Resend Email Failed via Edge Function] To: ${to} | Error:`, errorMessage);
       }
     } else if (error) {
-      console.warn('[Send Email Edge Function Note]:', error.message, '- attempting direct fallback');
+      console.warn('[Send Email Edge Function Note]:', error.message);
+      if (isAutomated) {
+        // Never blindly fall back to a second direct Resend POST for automated emails
+        // (an Edge Function timeout or network drop could otherwise send a duplicate email).
+        return {
+          success: false,
+          error: error.message || 'Email Edge Function request failed'
+        };
+      }
     }
   } catch (edgeErr) {
-    console.warn('[Send Email Edge Function Exception]:', edgeErr, '- attempting direct fallback');
+    console.warn('[Send Email Edge Function Exception]:', edgeErr);
+    if (isAutomated) {
+      return {
+        success: false,
+        error: edgeErr?.message || 'Email Edge Function exception'
+      };
+    }
   }
 
   // 2. Fallback: If edge function was unreachable and local dev proxy is available

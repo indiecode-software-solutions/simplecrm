@@ -21,7 +21,8 @@ import {
   ChevronDown,
   ChevronUp,
   ArrowLeft,
-  Menu
+  Menu,
+  MoreVertical
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId } from '../lib/tenant';
@@ -29,6 +30,7 @@ import { fetchWhatsAppMessages } from '../lib/whatsapp';
 import { fetchEmailLogs, fetchEmailTemplates, sendEmailViaResend, renderEmailVariables } from '../lib/email';
 import { getMessagesScope, isLeadAssignedToUser, hasPermission } from '../lib/permissions';
 import CustomSelect from './common/CustomSelect';
+import LeadDetailsModal from './common/LeadDetailsModal';
 import Skeleton from './common/Skeleton';
 import { haptic } from '../lib/haptics';
 import { registerBackHandler } from '../lib/backButton';
@@ -147,12 +149,43 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
   const [selectedChannelFilter, setSelectedChannelFilter] = useState('all'); // 'all' | 'whatsapp' | 'email'
   const [isChannelDropdownOpen, setIsChannelDropdownOpen] = useState(false);
   const channelDropdownRef = useRef(null);
+  const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
+  const headerMenuRef = useRef(null);
 
-  // Close channel dropdown when clicking outside
+  // On-the-spot Lead Details Modal state
+  const [showLeadModal, setShowLeadModal] = useState(false);
+  const [leadModalData, setLeadModalData] = useState(null);
+
+  const handleOpenLeadModal = async (leadId) => {
+    if (!leadId) return;
+    const cachedLead = leadsList.find((l) => l.id === leadId) || null;
+    if (cachedLead) {
+      setLeadModalData(cachedLead);
+      setShowLeadModal(true);
+    }
+    try {
+      const { data } = await supabase
+        .from('leads')
+        .select('*')
+        .eq('id', leadId)
+        .single();
+      if (data) {
+        setLeadModalData(data);
+        setShowLeadModal(true);
+      }
+    } catch {
+      // fallback to cachedLead if already set
+    }
+  };
+
+  // Close dropdowns when clicking outside
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (channelDropdownRef.current && !channelDropdownRef.current.contains(e.target)) {
         setIsChannelDropdownOpen(false);
+      }
+      if (headerMenuRef.current && !headerMenuRef.current.contains(e.target)) {
+        setIsHeaderMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -801,94 +834,31 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
 
   return (
     <div className={`messages-view-container ${isMobileChatOpen ? 'is-mobile-chat-open' : ''}`}>
-      {/* Top Toolbar: Search, Channel Selector, & Pipeline Filters */}
+      {/* Top Toolbar: Title, Channel Switcher & Filters */}
       <header className="messages-toolbar">
         <div className="messages-toolbar-left">
-          <div className="messages-title-group">
-            <h2 className="messages-title">Messages</h2>
-            {isLoading ? (
-              <Skeleton width="34px" height="20px" borderRadius="999px" />
-            ) : (
-              <span className="messages-count-badge" title="Total active conversations">
-                {filteredConversations.length}
-              </span>
-            )}
-          </div>
-
-          {/* Omnichannel Channel Selector Dropdown */}
-          {(() => {
-            const channelOptions = [
-              { id: 'all', label: 'All', icon: Inbox, count: channelCounts.all },
-              { id: 'whatsapp', label: 'WhatsApp', icon: MessageSquare, count: channelCounts.whatsapp, colorClass: 'whatsapp' },
-              { id: 'email', label: 'Email', icon: Mail, count: channelCounts.email, colorClass: 'email' }
-            ];
-            const activeChannel = channelOptions.find((c) => c.id === selectedChannelFilter) || channelOptions[0];
-            const ActiveChannelIcon = activeChannel.icon;
-
-            return (
-              <div className="messages-channel-dropdown-wrap" ref={channelDropdownRef}>
+          {/* Minimal Channel Switcher */}
+          <div className="messages-channel-segmented" role="tablist" aria-label="Filter by channel">
+            {[
+              { id: 'all', label: 'All', count: channelCounts.all },
+              { id: 'whatsapp', label: 'WhatsApp', count: channelCounts.whatsapp },
+              { id: 'email', label: 'Email', count: channelCounts.email }
+            ].map((opt) => {
+              const isSelected = selectedChannelFilter === opt.id;
+              return (
                 <button
+                  key={opt.id}
                   type="button"
-                  className={`messages-channel-select-trigger ${isChannelDropdownOpen ? 'active' : ''}`}
-                  onClick={() => setIsChannelDropdownOpen(!isChannelDropdownOpen)}
-                  title="Filter conversations by channel"
-                  aria-haspopup="listbox"
-                  aria-expanded={isChannelDropdownOpen}
+                  role="tab"
+                  aria-selected={isSelected}
+                  className={`messages-channel-seg-btn ${isSelected ? 'is-active' : ''}`}
+                  onClick={() => setSelectedChannelFilter(opt.id)}
                 >
-                  <ActiveChannelIcon size={14} className={`messages-channel-trigger-icon ${activeChannel.colorClass || ''}`} />
-                  <span className="messages-channel-current-name">{activeChannel.label}</span>
-                  <span className="messages-channel-count-badge">{activeChannel.count}</span>
-                  <ChevronDown
-                    size={14}
-                    strokeWidth={2}
-                    className={`messages-channel-chevron ${isChannelDropdownOpen ? 'open' : ''}`}
-                  />
+                  <span>{opt.label}</span>
+                  <span className="messages-channel-seg-count">{opt.count}</span>
                 </button>
-
-                {isChannelDropdownOpen && (
-                  <div className="messages-channel-dropdown-menu" role="listbox">
-                    {channelOptions.map((opt) => {
-                      const OptIcon = opt.icon;
-                      const isSelected = selectedChannelFilter === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="option"
-                          aria-selected={isSelected}
-                          className={`messages-channel-dropdown-item ${isSelected ? 'selected' : ''}`}
-                          onClick={() => {
-                            setSelectedChannelFilter(opt.id);
-                            setIsChannelDropdownOpen(false);
-                          }}
-                        >
-                          <div className="messages-channel-item-left">
-                            <OptIcon size={14} className={`messages-channel-item-icon ${opt.colorClass || ''}`} />
-                            <span>{opt.label}</span>
-                          </div>
-                          <div className="messages-channel-item-right">
-                            <span className="messages-channel-item-count">{opt.count}</span>
-                            {isSelected && <Check size={14} strokeWidth={2} />}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
-          {/* Search Box */}
-          <div className="messages-search-box">
-            <Search size={14} className="messages-search-icon" />
-            <input
-              type="text"
-              placeholder="Search contact"
-              className="messages-search-input"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
+              );
+            })}
           </div>
         </div>
 
@@ -915,6 +885,28 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
               onChange={setSelectedStageId}
               options={stageFilterOptions}
               placeholder="Select Stage"
+            />
+          </div>
+
+          <div className="messages-filter-item messages-filter-date">
+            <CustomSelect
+              value={selectedDateFilter}
+              onChange={(val) => {
+                setSelectedDateFilter(val);
+                if (val !== 'custom') {
+                  setCustomStartDate('');
+                  setCustomEndDate('');
+                }
+              }}
+              options={[
+                { value: 'all', label: 'All Dates' },
+                { value: 'today', label: 'Today' },
+                { value: 'yesterday', label: 'Yesterday' },
+                { value: 'last7', label: 'Last 7 Days' },
+                { value: 'last30', label: 'Last 30 Days' },
+                { value: 'custom', label: 'Custom Range...' }
+              ]}
+              placeholder="All Dates"
             />
           </div>
         </div>
@@ -1124,39 +1116,34 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
 
         {/* Left Column: Contact Roster */}
         <aside className="messages-contacts-panel" aria-label="Contacts Roster">
-          {/* Sidebar Date Filter Header */}
-          <div className="messages-sidebar-header">
-            <div className="messages-sidebar-header-left">
-              <Calendar size={13} className="messages-sidebar-header-icon" />
-              <span className="messages-sidebar-header-title">Date</span>
-            </div>
-
-            <div className="messages-sidebar-header-right">
-              <CustomSelect
-                value={selectedDateFilter}
-                onChange={(val) => {
-                  setSelectedDateFilter(val);
-                  if (val !== 'custom') {
-                    setCustomStartDate('');
-                    setCustomEndDate('');
-                  }
-                }}
-                options={[
-                  { value: 'all', label: 'All Dates' },
-                  { value: 'today', label: 'Today' },
-                  { value: 'yesterday', label: 'Yesterday' },
-                  { value: 'last7', label: 'Last 7 Days' },
-                  { value: 'last30', label: 'Last 30 Days' },
-                  { value: 'custom', label: 'Custom Range...' }
-                ]}
-                className="messages-sidebar-select-wrap"
+          {/* Sidebar Search Header */}
+          <div className="messages-sidebar-search-bar">
+            <div className="messages-search-box">
+              <Search size={16} className="messages-search-icon" />
+              <input
+                type="text"
+                placeholder="Search contacts..."
+                className="messages-search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="messages-search-clear-btn"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                >
+                  <X size={13} />
+                </button>
+              )}
             </div>
           </div>
 
           {/* Optional Custom Date Range Inputs */}
           {selectedDateFilter === 'custom' && (
             <div className="messages-sidebar-custom-date-row">
+              <Calendar size={12} className="messages-sidebar-header-icon" />
               <input
                 type="date"
                 className="messages-custom-date-input"
@@ -1179,8 +1166,8 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
             <ul className="messages-contacts-list messages-skeleton-list" aria-label="Loading contacts">
               {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
                 <li key={i} className="messages-contact-item messages-skeleton-item">
-                  <div className="messages-avatar" style={{ background: 'transparent' }}>
-                    <Skeleton circle width="40px" height="40px" />
+                  <div className="messages-avatar" style={{ background: 'transparent', border: 'none' }}>
+                    <Skeleton width="38px" height="38px" borderRadius="8px" />
                   </div>
                   <div className="messages-contact-details">
                     <div className="messages-contact-row-top" style={{ marginBottom: '6px' }}>
@@ -1268,20 +1255,14 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                         </span>
                         <div className="messages-contact-channel-icons">
                           {conv.channels.has('whatsapp') && (
-                            <MessageSquare
-                              size={13}
-                              className="messages-card-channel-icon whatsapp"
-                              strokeWidth={2.2}
-                              title="WhatsApp message sent"
-                            />
+                            <span className="messages-channel-mini-tag whatsapp" title="WhatsApp message sent">
+                              <MessageSquare size={11} strokeWidth={2.2} />
+                            </span>
                           )}
                           {conv.channels.has('email') && (
-                            <Mail
-                              size={13}
-                              className="messages-card-channel-icon email"
-                              strokeWidth={2.2}
-                              title="Email sent"
-                            />
+                            <span className="messages-channel-mini-tag email" title="Email sent">
+                              <Mail size={11} strokeWidth={2.2} />
+                            </span>
                           )}
                         </div>
                       </div>
@@ -1336,6 +1317,71 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                     </div>
                   </div>
                 </div>
+
+                {/* Desktop Header Actions Dropdown */}
+                {((activeConversation.leadId && onNavigateToLead) || activeConversation.phone || activeConversation.email) && (
+                  <div className="messages-chat-header-actions" ref={headerMenuRef}>
+                    <button
+                      type="button"
+                      className={`btn-messages-header-menu-trigger ${isHeaderMenuOpen ? 'is-open' : ''}`}
+                      onClick={() => setIsHeaderMenuOpen((prev) => !prev)}
+                      aria-haspopup="menu"
+                      aria-expanded={isHeaderMenuOpen}
+                      aria-label="Conversation actions"
+                      title="Actions"
+                    >
+                      <MoreVertical size={16} strokeWidth={2} />
+                    </button>
+
+                    {isHeaderMenuOpen && (
+                      <div className="messages-header-dropdown-menu" role="menu">
+                        {activeConversation.leadId && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="messages-header-dropdown-item"
+                            onClick={() => {
+                              setIsHeaderMenuOpen(false);
+                              handleOpenLeadModal(activeConversation.leadId);
+                            }}
+                          >
+                            <User size={14} strokeWidth={2} />
+                            <span>View Lead</span>
+                          </button>
+                        )}
+
+                        {activeConversation.phone && (
+                          <a
+                            href={`https://wa.me/${String(activeConversation.phone).replace(/\D/g, '')}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            role="menuitem"
+                            className="messages-header-dropdown-item"
+                            onClick={() => setIsHeaderMenuOpen(false)}
+                          >
+                            <ExternalLink size={14} strokeWidth={2} />
+                            <span>WhatsApp</span>
+                          </a>
+                        )}
+
+                        {activeConversation.email && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="messages-header-dropdown-item"
+                            onClick={() => {
+                              setIsHeaderMenuOpen(false);
+                              handleOpenSendEmailModal(activeConversation);
+                            }}
+                          >
+                            <Mail size={14} strokeWidth={2} />
+                            <span>Send Email</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Chat Thread */}
@@ -1349,147 +1395,126 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                     <p>Automated WhatsApp messages and Resend emails will be logged here as they are dispatched.</p>
                   </div>
                 ) : (
-                  activeMessages.map((msg, index) => {
-                    const showDateDivider =
-                      index === 0 ||
-                      new Date(msg.createdAt).toDateString() !==
-                      new Date(activeMessages[index - 1].createdAt).toDateString();
+                  <div className="messages-thread-inner">
+                    {activeMessages.map((msg, index) => {
+                      const showDateDivider =
+                        index === 0 ||
+                        new Date(msg.createdAt).toDateString() !==
+                        new Date(activeMessages[index - 1].createdAt).toDateString();
 
-                    return (
-                      <div key={msg.id || index} className="messages-bubble-wrapper">
-                        {showDateDivider && (
-                          <div className="messages-date-divider">
-                            <span className="messages-date-pill">
-                              {formatDateDivider(msg.createdAt)}
-                            </span>
-                          </div>
-                        )}
+                      const isExpanded = expandedEmailIds.has(msg.id || index);
 
-                        {/* WhatsApp Message Bubble */}
-                        {msg.channel === 'whatsapp' ? (
-                          <div className="messages-bubble-row">
-                            <div className={`messages-bubble ${msg.isAutomated ? 'is-automated' : ''}`}>
-                              {msg.isAutomated && (
+                      return (
+                        <div key={msg.id || index} className="messages-bubble-wrapper">
+                          {showDateDivider && (
+                            <div className="messages-date-divider">
+                              <span className="messages-date-pill">
+                                {formatDateDivider(msg.createdAt)}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* WhatsApp Message Card */}
+                          {msg.channel === 'whatsapp' ? (
+                            <div className="messages-bubble-row">
+                              <div className="messages-bubble">
                                 <div className="messages-bubble-badge-row">
-                                  <span className="messages-bubble-auto-tag">
-                                    <Zap size={11} strokeWidth={2.5} />
-                                    Automated WhatsApp
+                                  <span className="messages-bubble-template-name">
+                                    {msg.templateName || (msg.isAutomated ? 'WhatsApp Automation' : 'WhatsApp')}
                                   </span>
-                                  {msg.templateName && (
-                                    <span className="messages-bubble-template-name">
-                                      {msg.templateName}
+                                  <span className="messages-bubble-time">
+                                    {formatMessageTime(msg.createdAt)}
+                                  </span>
+                                </div>
+
+                                <div className="messages-bubble-text">
+                                  {msg.body || `[Template: ${msg.templateName}]`}
+                                </div>
+
+                                <div className="messages-card-delivery-footer">
+                                  {msg.status === 'failed' ? (
+                                    <span className="messages-delivery-icon failed" title="Failed to send">
+                                      <X size={13} strokeWidth={2.4} />
+                                    </span>
+                                  ) : (
+                                    <span className="messages-delivery-icon sent" title="Sent via WhatsApp Cloud API">
+                                      <CheckCheck size={14} strokeWidth={2.3} />
                                     </span>
                                   )}
                                 </div>
-                              )}
-
-                              <div className="messages-bubble-text">
-                                {msg.body || `[Template: ${msg.templateName}]`}
-                              </div>
-
-                              <div className="messages-bubble-footer">
-                                <span className="messages-bubble-time">
-                                  {formatMessageTime(msg.createdAt)}
-                                </span>
-                                <span className="messages-bubble-ticks" title="Sent via WhatsApp Cloud API">
-                                  <CheckCheck size={14} strokeWidth={2.5} />
-                                </span>
                               </div>
                             </div>
-                          </div>
-                        ) : (
-                          /* Email Card (Collapsible Preview) */
-                          <div className="messages-bubble-row email">
-                            <div
-                              className={`messages-email-card ${expandedEmailIds.has(msg.id || index) ? 'is-expanded' : 'is-collapsed'}`}
-                              onClick={() => toggleEmailExpand(msg.id || index)}
-                              role="button"
-                              tabIndex={0}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  toggleEmailExpand(msg.id || index);
-                                }
-                              }}
-                            >
-                              <div className="messages-email-header">
-                                <div className="messages-email-header-left">
-                                  <span className="messages-email-badge">
-                                    <Mail size={12} strokeWidth={2.2} />
-                                    <span>Email</span>
+                          ) : (
+                            /* Email Card (Collapsible Preview) */
+                            <div className="messages-bubble-row email">
+                              <div
+                                className={`messages-email-card ${isExpanded ? 'is-expanded' : 'is-collapsed'}`}
+                                onClick={() => toggleEmailExpand(msg.id || index)}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    toggleEmailExpand(msg.id || index);
+                                  }
+                                }}
+                              >
+                                <div className="messages-email-header">
+                                  <span className="messages-email-template-pill">
+                                    {msg.templateName || 'Email'}
                                   </span>
-                                  {msg.templateName && (
-                                    <span className="messages-email-template-pill">
-                                      {msg.templateName}
-                                    </span>
-                                  )}
-                                  {msg.status === 'sent' && (
-                                    <span className="messages-email-status sent" title="Delivered via Resend">
-                                      <Check size={11} strokeWidth={2.5} /> Sent
-                                    </span>
-                                  )}
-                                  {msg.status === 'failed' && (
-                                    <span className="messages-email-status failed">
-                                      <AlertCircle size={11} strokeWidth={2.5} /> Failed
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="messages-email-header-right">
                                   <span className="messages-email-time">
                                     {formatMessageTime(msg.createdAt)}
                                   </span>
-                                  <span
-                                    className="messages-email-chevron-btn"
-                                    title={expandedEmailIds.has(msg.id || index) ? "Collapse message" : "Expand message"}
-                                  >
-                                    {expandedEmailIds.has(msg.id || index) ? (
-                                      <ChevronUp size={14} />
-                                    ) : (
-                                      <ChevronDown size={14} />
-                                    )}
+                                </div>
+
+                                <div className="messages-email-subject-row">
+                                  <span className="messages-email-subject">
+                                    {msg.subject || '(No subject line)'}
                                   </span>
                                 </div>
-                              </div>
 
-                              <div className="messages-email-subject-row">
-                                <span className="messages-email-subject">
-                                  {msg.subject || '(No subject line)'}
-                                </span>
-                                {!expandedEmailIds.has(msg.id || index) && (
-                                  <span className="messages-email-expand-hint">
-                                    Click to view
-                                  </span>
+                                {isExpanded && (
+                                  <div
+                                    className="messages-email-body"
+                                    onClick={(e) => e.stopPropagation()}
+                                    dangerouslySetInnerHTML={{
+                                      __html: msg.body.startsWith('<')
+                                        ? msg.body
+                                        : msg.body.split('\n\n').map(p => `<p>${p.replace(/\n/g, '<br/>')}</p>`).join('')
+                                    }}
+                                  />
                                 )}
-                              </div>
 
-                              {expandedEmailIds.has(msg.id || index) && (
-                                <div
-                                  className="messages-email-body"
-                                  onClick={(e) => e.stopPropagation()}
-                                  dangerouslySetInnerHTML={{
-                                    __html: msg.body.startsWith('<')
-                                      ? msg.body
-                                      : msg.body.split('\n\n').map(p => `<p>${p.replace(/\n/g, '<br/>')}</p>`).join('')
-                                  }}
-                                />
-                              )}
+                                <div className="messages-card-delivery-footer">
+                                  {msg.status === 'failed' ? (
+                                    <span className="messages-delivery-icon failed" title="Failed to send">
+                                      <X size={13} strokeWidth={2.4} />
+                                    </span>
+                                  ) : (
+                                    <span className="messages-delivery-icon sent" title="Sent">
+                                      <Check size={13.5} strokeWidth={2.4} />
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
                             </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
                 <div ref={chatEndRef} />
               </div>
 
               {/* Chat Panel Footer Actions */}
               <div className="messages-chat-footer">
-                {activeConversation.leadId && onNavigateToLead && (
+                {activeConversation.leadId && (
                   <button
                     type="button"
                     className="btn-messages-footer-action btn-view-lead"
-                    onClick={() => onNavigateToLead(activeConversation.leadId)}
+                    onClick={() => handleOpenLeadModal(activeConversation.leadId)}
                   >
                     <User size={14} strokeWidth={2} />
                     <span>View Lead</span>
@@ -1537,6 +1562,24 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
           )}
         </section>
       </div>
+      {/* On-the-spot Lead Details Modal (shared component) */}
+      <LeadDetailsModal
+        isOpen={showLeadModal}
+        lead={leadModalData}
+        onClose={() => setShowLeadModal(false)}
+        currentUser={currentUser}
+        leads={leadsList}
+        pipelinesList={pipelines}
+        onLeadUpdated={(updated) => {
+          setLeadModalData(updated);
+          setLeadsList((prev) => prev.map((l) => (l.id === updated.id ? { ...l, ...updated } : l)));
+        }}
+        onLeadDeleted={(deletedId) => {
+          setLeadsList((prev) => prev.filter((l) => l.id !== deletedId));
+          setShowLeadModal(false);
+        }}
+      />
+
       {/* Quick Send Email Modal */}
       {showSendEmailModal && activeConversation && (
         <div className="messages-modal-backdrop" onClick={() => !isSendingEmail && setShowSendEmailModal(false)}>

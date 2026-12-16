@@ -5,6 +5,7 @@ import {
   isServiceRoleRequest,
   jsonResponse,
 } from "../_shared/authBridge.ts";
+import { claimAutomationDispatchLock } from "../_shared/stageAutomations.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -150,6 +151,33 @@ Deno.serve(async (req) => {
 
     if (toRecipients.length === 0) {
       return jsonResponse({ success: false, error: "Missing recipient email ('to')." }, 400);
+    }
+
+    const isAutomated = body.is_automated !== false;
+    if (isAutomated && companyId) {
+      const lock = await claimAutomationDispatchLock(adminClient, {
+        companyId,
+        channel: "email",
+        leadId: typeof body.lead_id === "string" ? body.lead_id : null,
+        stageId: typeof body.stage_id === "string" ? body.stage_id : null,
+        templateKey:
+          (typeof body.template_name === "string" && body.template_name.trim()) ||
+          (typeof body.subject === "string" && body.subject.trim()) ||
+          "automated_email",
+        recipient: toRecipients[0],
+      });
+
+      if (!lock.allowed) {
+        console.log(
+          `[send-email Edge Function] Skipping duplicate automated email for company=${companyId} lead=${body.lead_id || toRecipients[0]} stage=${body.stage_id || "any"} (${lock.reason})`
+        );
+        return jsonResponse({
+          success: true,
+          skipped: true,
+          duplicate: true,
+          reason: lock.reason,
+        });
+      }
     }
 
     const senderHeader =

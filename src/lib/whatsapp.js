@@ -342,6 +342,56 @@ export async function sendWhatsAppMessage({
     ];
   }
 
+  // Atomic deduplication guard for automated WhatsApp dispatches
+  if (isAutomated) {
+    const companyId = getActiveCompanyId();
+    const isUuid = leadId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(leadId);
+    const safeLeadId = isUuid ? leadId : null;
+    if (companyId) {
+      try {
+        let histQuery = supabase
+          .from('whatsapp_messages')
+          .select('id')
+          .eq('company_id', companyId)
+          .eq('is_automated', true)
+          .eq('template_name', template)
+          .limit(1);
+        if (safeLeadId) {
+          histQuery = histQuery.eq('lead_id', safeLeadId);
+        } else {
+          histQuery = histQuery
+            .eq('phone', cleanPhone)
+            .gte('created_at', new Date(Date.now() - 10 * 60 * 1000).toISOString());
+        }
+        if (stageId) histQuery = histQuery.eq('stage_id', stageId);
+        const { data: existingWa } = await histQuery;
+        if (Array.isArray(existingWa) && existingWa.length > 0) {
+          console.log(`[WhatsApp Skipped — Duplicate Guard] Already logged for lead=${safeLeadId || cleanPhone}, template=${template}`);
+          return { success: true, skipped: true, duplicate: true };
+        }
+      } catch (e) { }
+
+      try {
+        const dedupKey = `whatsapp:${(safeLeadId || cleanPhone).toLowerCase()}:${String(stageId || 'any').toLowerCase()}:${String(template || 'default').toLowerCase()}`;
+        const { error: lockErr } = await supabase
+          .from('automation_dispatch_locks')
+          .insert([{
+            company_id: companyId,
+            dedup_key: dedupKey,
+            lead_id: safeLeadId,
+            stage_id: stageId || null,
+            channel: 'whatsapp',
+            template_key: template,
+            recipient: cleanPhone
+          }]);
+        if (lockErr && (lockErr.code === '23505' || String(lockErr.message || '').toLowerCase().includes('duplicate key'))) {
+          console.log(`[WhatsApp Skipped — Atomic Lock] Already claimed for ${dedupKey}`);
+          return { success: true, skipped: true, duplicate: true };
+        }
+      } catch (e) { }
+    }
+  }
+
   const response = await fetch(`https://graph.facebook.com/v20.0/${phoneId}/messages`, {
     method: 'POST',
     headers: {

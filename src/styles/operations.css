@@ -653,22 +653,31 @@
 }
 
 .ops-clean-modal-close {
-  background: transparent;
-  border: none;
-  color: #94a3b8;
-  cursor: pointer;
-  width: 32px;
-  height: 32px;
-  border-radius: 7px;
-  display: flex;
+  width: 38px;
+  height: 38px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.15s ease;
+  border-radius: 8px;
+  border: none;
+  background: var(--color-gray-100, #f0f0f0);
+  color: #6b7280;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.ops-clean-modal-close svg {
+  transition: transform 0.2s ease;
 }
 
 .ops-clean-modal-close:hover {
-  color: #0f172a;
-  background-color: #f1f5f9;
+  color: #111827;
+}
+
+.ops-clean-modal-close:hover svg {
+  transform: rotate(90deg);
 }
 
 .ops-clean-modal-body {

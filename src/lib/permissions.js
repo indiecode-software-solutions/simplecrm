@@ -428,7 +428,7 @@ export function isUserAssignedToPipeline(pipe, user, leads = [], pipelineForms =
       if (leadPipeId) {
         return leadPipeId === pipe.id;
       }
-      return pipe.is_default;
+      return Boolean(pipe.is_default && pipe.pipeline_type !== 'cold');
     });
 
     if (hasAssignedLead) return true;

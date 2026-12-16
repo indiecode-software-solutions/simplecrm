@@ -571,6 +571,9 @@ export default function MetaIntegrationView({ currentUser }) {
 
   // Channel Tab State ('facebook' | 'whatsapp' | 'email' | 'website' | 'pixel')
   const [activeChannel, setActiveChannel] = useState('facebook');
+  const [hoveredChannelIdx, setHoveredChannelIdx] = useState(null);
+  const [channelHoverPosIdx, setChannelHoverPosIdx] = useState(0);
+  const [canSlideChannelHover, setCanSlideChannelHover] = useState(false);
   const [visitedChannels, setVisitedChannels] = useState(() => ({
     facebook: true,
     whatsapp: false,
@@ -2613,23 +2616,60 @@ export default function MetaIntegrationView({ currentUser }) {
       <div className="meta-desktop-full-view">
         {/* Left Vertical Channels Sidebar (Desktop) */}
         <aside className="meta-sidebar-pane" aria-label="Integration Channels">
-          <ul className="meta-sidebar-list">
-            {INTEGRATION_CHANNELS.map((ch) => {
-              const isActive = activeChannel === ch.id;
-              return (
-                <li key={ch.id}>
-                  <button
-                    type="button"
-                    className={`meta-sidebar-btn ${isActive ? 'active' : ''}`}
-                    onClick={() => setActiveChannel(ch.id)}
-                  >
-                    {ch.icon}
-                    <span>{ch.label}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          {(() => {
+            const activeChIdx = INTEGRATION_CHANNELS.findIndex((c) => c.id === activeChannel);
+            return (
+              <ul
+                className="meta-sidebar-list"
+                onMouseLeave={() => {
+                  setHoveredChannelIdx(null);
+                  setCanSlideChannelHover(false);
+                }}
+              >
+                <li
+                  className={`nav-hover-pill ${canSlideChannelHover ? '' : 'is-idle'}`}
+                  aria-hidden="true"
+                  style={{
+                    transform: `translateY(${channelHoverPosIdx * 56}px)`,
+                    opacity: hoveredChannelIdx !== null && hoveredChannelIdx !== activeChIdx ? 1 : 0
+                  }}
+                />
+                <li
+                  className="nav-active-pill"
+                  aria-hidden="true"
+                  style={{
+                    transform: `translateY(${Math.max(0, activeChIdx) * 56}px)`,
+                    opacity: activeChIdx >= 0 ? 1 : 0
+                  }}
+                />
+                {INTEGRATION_CHANNELS.map((ch, idx) => {
+                  const isActive = activeChannel === ch.id;
+                  return (
+                    <li key={ch.id}>
+                      <button
+                        type="button"
+                        className={`meta-sidebar-btn ${isActive ? 'active' : ''}`}
+                        onMouseEnter={() => {
+                          setChannelHoverPosIdx(idx);
+                          if (hoveredChannelIdx === null) {
+                            setCanSlideChannelHover(false);
+                            setHoveredChannelIdx(idx);
+                            setTimeout(() => setCanSlideChannelHover(true), 20);
+                          } else {
+                            setHoveredChannelIdx(idx);
+                          }
+                        }}
+                        onClick={() => setActiveChannel(ch.id)}
+                      >
+                        {ch.icon}
+                        <span>{ch.label}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            );
+          })()}
         </aside>
 
         {/* Channels Content Pane */}

@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Video } from 'lucide-react';
+import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Video, Maximize2, Minimize2 } from 'lucide-react';
 import LeadInlineAiPrep from './LeadInlineAiPrep';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
@@ -14,6 +14,7 @@ import { sendMetaCapiEvent } from '../lib/metaCapi';
 import ScheduleFollowUpModal from './common/ScheduleFollowUpModal';
 import CustomSelect from './common/CustomSelect';
 import CustomDateTimePicker from './common/CustomDateTimePicker';
+import LeadDetailsModal from './common/LeadDetailsModal';
 import Skeleton from './common/Skeleton';
 import ExportReportModal from './ExportReportModal';
 import { getPipelineFields, getLeadFieldValue } from '../lib/pipelineFields';
@@ -220,7 +221,7 @@ const buildColumnLeadsQuery = ({
       .map((f) => `"${escapePostgrestQuoted(f.form_id)}"`);
     const quotedPipe = `"${escapePostgrestQuoted(activePipelineId)}"`;
 
-    if (activePipeline?.is_default) {
+    if (activePipeline?.is_default && pipelineType !== 'cold') {
       query = query.or(`pipeline_id.eq.${quotedPipe},pipeline_id.is.null`);
     } else if (mappedFormsForActive.length > 0) {
       query = query.or(
@@ -284,16 +285,13 @@ const buildColumnLeadsQuery = ({
   return query.order('created_at', { ascending: false });
 };
 
-export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, pipelineType = 'sales', viewMode = 'leads' }) {
+export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, pipelineType = 'sales', viewMode = 'leads', isMaximized = false, onToggleMaximize = null }) {
   const isFollowUpsView = viewMode === 'followups';
   const activeCompanyId = getActiveCompanyId() || currentUser?.company_id || null;
   const activePipelineIdKey = pipelineType === 'cold' ? 'crm_active_cold_pipeline_id' : 'crm_active_pipeline_id';
   const cachedPipelinesKey = pipelineType === 'cold' ? 'crm_cached_pipelines_cold' : 'crm_cached_pipelines';
   const pipelineColumnsKey = pipelineType === 'cold' ? 'crm_cold_pipeline_columns' : 'crm_pipeline_columns';
   const cachedLeadsKey = pipelineType === 'cold' ? 'crm_cached_cold_leads' : 'crm_cached_leads';
-
-  const entitySingular = pipelineType === 'cold' ? 'Prospect' : 'Lead';
-  const entityPlural = pipelineType === 'cold' ? 'Prospects' : 'Leads';
 
   const [leads, setLeads] = useState(() => {
     const parsed = readTenantCache(cachedLeadsKey, [], activeCompanyId);
@@ -558,6 +556,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
   // New Lead Custom Fields State
   const [newLeadCustomFields, setNewLeadCustomFields] = useState({});
+  const [newLeadExtraFields, setNewLeadExtraFields] = useState([]);
 
   // Active Tab inside Lead Details Modal ('details' | 'activity')
   const [leadDetailTab, setLeadDetailTab] = useState('details');
@@ -999,9 +998,22 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
   // Listen for open lead detail event from notification drawer or elsewhere
   useEffect(() => {
-    const handleOpenDetail = (e) => {
+    const handleOpenDetail = async (e) => {
       const { leadId, lead } = e.detail || {};
-      const target = lead || leads.find((l) => l.id === leadId);
+      let target = lead || leads.find((l) => l.id === leadId);
+      if (!target && leadId && activeCompanyId) {
+        try {
+          const { data } = await supabase
+            .from('leads')
+            .select('*')
+            .eq('id', leadId)
+            .eq('company_id', activeCompanyId)
+            .maybeSingle();
+          if (data) target = data;
+        } catch {
+          // ignore fetch failure
+        }
+      }
       if (target) {
         morphOriginRectRef.current = null;
         setMorphHasOrigin(false);
@@ -1012,7 +1024,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
     window.addEventListener('crm-open-lead-detail', handleOpenDetail);
     return () => window.removeEventListener('crm-open-lead-detail', handleOpenDetail);
-  }, [leads]);
+  }, [leads, activeCompanyId]);
 
   // Sync leads and active selectedLead immediately when AI Co-Pilot applies stage/note/assignee edits
   useEffect(() => {
@@ -1591,11 +1603,42 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const [pipelinesList, setPipelinesList] = useState(() => {
     const parsed = readTenantCache(cachedPipelinesKey, [], activeCompanyId);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed.filter((p) => (pipelineType === 'cold' ? p.pipeline_type === 'cold' : (!p.pipeline_type || p.pipeline_type === 'sales')));
+      const list = pipelineType === 'cold'
+        ? parsed.filter((p) => p.pipeline_type === 'cold')
+        : parsed;
+      return [...list].sort((a, b) => {
+        const aCold = a.pipeline_type === 'cold' ? 1 : 0;
+        const bCold = b.pipeline_type === 'cold' ? 1 : 0;
+        if (aCold !== bCold) return aCold - bCold;
+        return (b.is_default ? 1 : 0) - (a.is_default ? 1 : 0);
+      });
     }
     return [];
   });
   const [activePipelineId, setActivePipelineId] = useState(() => readTenantString(activePipelineIdKey, null, activeCompanyId));
+
+  // Sync saved custom field template labels when switching pipelines
+  useEffect(() => {
+    if (!activeCompanyId) return;
+    const key = `crm_lead_extra_field_labels_${activePipelineId || 'default'}`;
+    const saved = readTenantCache(key, [], activeCompanyId);
+    if (Array.isArray(saved) && saved.length > 0) {
+      setNewLeadExtraFields(
+        saved.map((label, idx) => ({ id: `saved-${idx}-${Date.now()}`, label: String(label || ''), value: '' }))
+      );
+    } else {
+      setNewLeadExtraFields([]);
+    }
+  }, [activePipelineId, activeCompanyId]);
+
+  // Persist custom field label template whenever labels change
+  useEffect(() => {
+    if (!activeCompanyId) return;
+    const labels = Array.from(
+      new Set(newLeadExtraFields.map((r) => (r.label || '').trim()).filter(Boolean))
+    );
+    writeTenantCache(`crm_lead_extra_field_labels_${activePipelineId || 'default'}`, labels, activeCompanyId);
+  }, [newLeadExtraFields, activePipelineId, activeCompanyId]);
   const [isPipelineDropdownOpen, setIsPipelineDropdownOpen] = useState(false);
   const [pipelineForms, setPipelineForms] = useState([]);
   const pipelineDropdownRef = useRef(null);
@@ -1612,8 +1655,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     );
 
     if (assigned.length > 0) return assigned;
-    // Fallback if no specific pipeline matched: default pipeline
-    const fallback = pipelinesList.find((p) => p.is_default) || pipelinesList[0];
+    // Fallback if no specific pipeline matched: default sales pipeline
+    const fallback =
+      pipelinesList.find((p) => p.is_default && p.pipeline_type !== 'cold') ||
+      pipelinesList.find((p) => p.pipeline_type !== 'cold') ||
+      pipelinesList[0];
     return fallback ? [fallback] : [];
   }, [pipelinesList, currentUser, canViewAllLeads, leads, memberPipelineHintLeads, pipelineForms]);
 
@@ -1621,9 +1667,14 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     return visiblePipelines.find((p) => p.id === activePipelineId) || visiblePipelines[0] || pipelinesList.find((p) => p.id === activePipelineId) || pipelinesList[0];
   }, [visiblePipelines, pipelinesList, activePipelineId]);
 
+  const isColdPipeline = activePipeline?.pipeline_type === 'cold';
+  const effectivePipelineType = isColdPipeline ? 'cold' : 'sales';
+  const entitySingular = isColdPipeline ? 'Prospect' : 'Lead';
+  const entityPlural = isColdPipeline ? 'Prospects' : 'Leads';
+
   const activePipelineFields = useMemo(() => {
-    return getPipelineFields(activePipeline, pipelineType);
-  }, [activePipeline, pipelineType]);
+    return getPipelineFields(activePipeline, effectivePipelineType);
+  }, [activePipeline, effectivePipelineType]);
 
   const cardFields = useMemo(() => {
     return activePipelineFields.filter((f) => f.show_on_card && f.key !== 'name');
@@ -1654,14 +1705,16 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
           setPipelineForms(formsData);
         }
 
-        const matchesType = (p) => {
-          if (pipelineType === 'cold') {
-            return p.pipeline_type === 'cold';
-          }
-          return !p.pipeline_type || p.pipeline_type === 'sales';
-        };
-
-        const targetPipelines = (data || []).filter(matchesType);
+        const rawList = data || [];
+        const baseList = pipelineType === 'cold'
+          ? rawList.filter((p) => p.pipeline_type === 'cold')
+          : rawList;
+        const targetPipelines = [...baseList].sort((a, b) => {
+          const aCold = a.pipeline_type === 'cold' ? 1 : 0;
+          const bCold = b.pipeline_type === 'cold' ? 1 : 0;
+          if (aCold !== bCold) return aCold - bCold;
+          return (b.is_default ? 1 : 0) - (a.is_default ? 1 : 0);
+        });
 
         if (!error && isMounted) {
           pipelinesLoadedRef.current = true;
@@ -1670,7 +1723,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
           if (targetPipelines.length > 0) {
             const savedId = readTenantString(activePipelineIdKey, null, companyId);
-            const targetPipe = targetPipelines.find((p) => p.id === (activePipelineId || savedId)) || targetPipelines.find((p) => p.is_default) || targetPipelines[0];
+            const targetPipe =
+              targetPipelines.find((p) => p.id === (activePipelineId || savedId)) ||
+              targetPipelines.find((p) => p.is_default && p.pipeline_type !== 'cold') ||
+              targetPipelines.find((p) => p.pipeline_type !== 'cold') ||
+              targetPipelines[0];
 
             if (targetPipe) {
               setActivePipelineId(targetPipe.id);
@@ -1760,7 +1817,10 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     if (visiblePipelines.length > 0) {
       const isCurrentValid = visiblePipelines.some((p) => p.id === activePipelineId);
       if (!isCurrentValid) {
-        const nextPipe = visiblePipelines.find((p) => p.is_default) || visiblePipelines[0];
+        const nextPipe =
+          visiblePipelines.find((p) => p.is_default && p.pipeline_type !== 'cold') ||
+          visiblePipelines.find((p) => p.pipeline_type !== 'cold') ||
+          visiblePipelines[0];
         if (nextPipe) {
           handleSelectPipeline(nextPipe.id);
         }
@@ -1956,7 +2016,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         if (isWaActive) {
           promises.push((async () => {
             try {
-              await sendWhatsAppMessage({
+              const waRes = await sendWhatsAppMessage({
                 to: lead.phone,
                 leadName: lead.name,
                 templateName: auto.template_name,
@@ -1965,6 +2025,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 stageId: targetStageId,
                 isAutomated: true
               });
+
+              if (waRes?.skipped) {
+                updateItem('whatsapp', 'sent');
+                return;
+              }
 
               recordActivity({
                 type: 'whatsapp_sent',
@@ -2014,6 +2079,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                   stageId: targetStageId,
                   isAutomated: true
                 });
+
+                if (res?.skipped) {
+                  updateItem('email', 'sent');
+                  return;
+                }
 
                 if (res.success) {
                   recordActivity({
@@ -2411,7 +2481,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               column: col,
               allColumns: columns,
               companyId,
-              pipelineType,
+              pipelineType: effectivePipelineType,
               activePipelineId,
               activePipeline,
               pipelineForms,
@@ -2481,7 +2551,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     };
   }, [
     activeCompanyId,
-    pipelineType,
+    effectivePipelineType,
     cachedLeadsKey,
     activePipelineId,
     Boolean(activePipeline?.is_default),
@@ -2555,7 +2625,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         column: col,
         allColumns: columns,
         companyId: activeCompanyId,
-        pipelineType,
+        pipelineType: effectivePipelineType,
         activePipelineId,
         activePipeline,
         pipelineForms,
@@ -2637,7 +2707,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     filterType,
     columns,
     columnPagination,
-    pipelineType,
+    effectivePipelineType,
     activePipelineId,
     activePipeline,
     pipelineForms,
@@ -2701,15 +2771,17 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
             });
             if (!alreadyInState) {
               const newPipeId = payload.new?.pipeline_id;
-              const matchesPipe = !ctx.activePipelineId || newPipeId === ctx.activePipelineId || (!newPipeId && ctx.activePipeline?.is_default);
+              const matchesPipe = !ctx.activePipelineId || newPipeId === ctx.activePipelineId || (!newPipeId && ctx.activePipeline?.is_default && ctx.activePipeline?.pipeline_type !== 'cold');
               if (matchesPipe) {
                 const bucket = resolveColumnBucketId(payload.new?.stage, cols);
                 ctx.adjustColumnPaginationCounts?.({ [bucket]: 1 });
               }
             }
-            if (payload.new?.stage) {
-              triggerStageAutomation(payload.new, payload.new.stage);
-            }
+            // Note: Do NOT trigger stage automations from the Realtime INSERT listener.
+            // Server-side webhooks (meta-webhook, website-webhook) already dispatch entry-stage
+            // automations once with an atomic lock, and manual lead creation dispatches directly
+            // from the creating client. Firing from Realtime INSERT caused every open browser tab
+            // across all team members to send duplicate emails and WhatsApp messages.
           } else if (payload.eventType === 'DELETE') {
             const removedLead = (ctx.leads || []).find((l) => l.id === payload.old.id);
             setLeads((prev) => prev.filter((l) => l.id !== payload.old.id));
@@ -2759,7 +2831,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const filteredLeads = useMemo(() => {
     return leads.filter((lead) => {
       // Multi-Pipeline Filter
-      if (pipelineType === 'cold') {
+      if (isColdPipeline) {
         if (!activePipelineId || lead.pipeline_id !== activePipelineId) return false;
       } else {
         if (activePipelineId) {
@@ -2776,7 +2848,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
           } else {
             // If lead does not have a pipeline_id and its form is not mapped,
             // only show in the designated default pipeline
-            const defaultPipeline = pipelinesList.find((p) => p.is_default);
+            const defaultPipeline = pipelinesList.find((p) => p.is_default && p.pipeline_type !== 'cold');
             if (!defaultPipeline || activePipelineId !== defaultPipeline.id) return false;
           }
         }
@@ -2850,7 +2922,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
       return true;
     });
-  }, [leads, activePipelineId, pipelineForms, pipelinesList, filterType, selectedFilterUser, searchQuery, currentUser, canViewAllLeads, dateFilter, customStartDate, customEndDate, pipelineType]);
+  }, [leads, activePipelineId, pipelineForms, pipelinesList, filterType, selectedFilterUser, searchQuery, currentUser, canViewAllLeads, dateFilter, customStartDate, customEndDate, isColdPipeline]);
 
   const handleExportCSV = () => {
     setIsExportModalOpen(true);
@@ -2992,6 +3064,15 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       defaultAssignee = currentUser.name.toLowerCase().split(' ')[0];
     }
 
+    const mergedExtra = { ...newLeadCustomFields };
+    newLeadExtraFields.forEach((item) => {
+      const k = (item.label || '').trim();
+      const v = (item.value || '').trim();
+      if (k && v) {
+        mergedExtra[k] = v;
+      }
+    });
+
     const leadPayload = {
       company_id: companyId,
       name: newLeadName.trim(),
@@ -3001,7 +3082,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       stage: newLeadStage,
       assigned_to: defaultAssignee,
       pipeline_id: activePipelineId || null,
-      custom_fields: newLeadCustomFields
+      custom_fields: mergedExtra
     };
 
     // Optimistic ID for instant UI feedback
@@ -3014,6 +3095,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     setNewLeadPhone('');
     setNewLeadEmail('');
     setNewLeadCustomFields({});
+    setNewLeadExtraFields((prev) =>
+      prev
+        .filter((r) => (r.label || '').trim())
+        .map((r) => ({ ...r, value: '' }))
+    );
     setIsModalOpen(false);
 
     try {
@@ -3317,13 +3403,18 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
     if (isShift) {
       if (e?.preventDefault) e.preventDefault();
-      if (lastSelectedLeadId && filteredLeads.some((l) => l.id === lastSelectedLeadId)) {
-        const lastIdx = filteredLeads.findIndex((l) => l.id === lastSelectedLeadId);
-        const currIdx = filteredLeads.findIndex((l) => l.id === lead.id);
+      const lastLead = lastSelectedLeadId ? filteredLeads.find((l) => l.id === lastSelectedLeadId) : null;
+      const lastColId = lastLead ? resolveColumnBucketId(lastLead.stage, columns) : null;
+      const currColId = resolveColumnBucketId(lead.stage, columns);
+
+      if (lastLead && lastColId && currColId && lastColId === currColId) {
+        const colLeads = filteredLeads.filter((l) => resolveColumnBucketId(l.stage, columns) === currColId);
+        const lastIdx = colLeads.findIndex((l) => l.id === lastLead.id);
+        const currIdx = colLeads.findIndex((l) => l.id === lead.id);
         if (lastIdx !== -1 && currIdx !== -1) {
           const start = Math.min(lastIdx, currIdx);
           const end = Math.max(lastIdx, currIdx);
-          const rangeIds = filteredLeads.slice(start, end + 1).map((l) => l.id);
+          const rangeIds = colLeads.slice(start, end + 1).map((l) => l.id);
           setSelectedLeadIds((prev) => {
             const next = new Set(prev);
             rangeIds.forEach((id) => next.add(id));
@@ -3678,7 +3769,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
           title={isFollowUpCol || isMobileScreen ? undefined : "Drag to move card to another column"}
         >
           <div className="lead-card-title-group">
-            <span className="lead-card-name" title={lead.name}>{lead.name}</span>
+            <span className="lead-card-name">{lead.name}</span>
             {lead.custom_fields?.icp_score && (
               <span
                 className={`lead-card-icp-pill is-${lead.custom_fields.icp_tier || (lead.custom_fields.icp_score >= 85 ? 'hot' : 'warm')}`}
@@ -4139,67 +4230,91 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       <div className="leads-toolbar">
         <div className="leads-filters-group">
           {/* Multi-Pipeline Switcher */}
-          {!isFollowUpsView && visiblePipelines.length > 1 ? (
-            <div className="leads-filter-dropdown-wrap" ref={pipelineDropdownRef}>
-              <button
-                type="button"
-                className={`lead-filter-dropdown-btn ${isPipelineDropdownOpen ? 'active' : ''}`}
-                onClick={() => setIsPipelineDropdownOpen((prev) => !prev)}
-                title={`Switch ${pipelineType === 'cold' ? 'Cold Pipeline' : 'Sales Pipeline'}`}
-                style={{ borderColor: '#cbd5e1' }}
-              >
-                {pipelineType === 'cold' ? (
-                  <Compass size={13} strokeWidth={2} style={{ color: '#2563eb' }} />
-                ) : (
-                  <GitFork size={13} strokeWidth={2} style={{ color: '#2563eb' }} />
-                )}
-                <span style={{ fontWeight: 600, color: '#0f172a' }}>
-                  {visiblePipelines.find((p) => p.id === activePipelineId)?.name || (pipelineType === 'cold' ? 'Cold Pipeline' : 'Pipeline')}
-                </span>
-                <ChevronDown size={14} strokeWidth={2} className={`filter-chevron ${isPipelineDropdownOpen ? 'open' : ''}`} />
-              </button>
+          {!isFollowUpsView && visiblePipelines.length > 1 ? (() => {
+            const salesPipes = visiblePipelines.filter((p) => p.pipeline_type !== 'cold');
+            const discoveryPipes = visiblePipelines.filter((p) => p.pipeline_type === 'cold');
+            return (
+              <div className="leads-filter-dropdown-wrap" ref={pipelineDropdownRef}>
+                <button
+                  type="button"
+                  className={`lead-filter-dropdown-btn ${isPipelineDropdownOpen ? 'active' : ''}`}
+                  onClick={() => setIsPipelineDropdownOpen((prev) => !prev)}
+                  title={isColdPipeline ? 'Switch Discovery Pipeline' : 'Switch Pipeline'}
+                  style={{ borderColor: '#cbd5e1' }}
+                >
+                  {isColdPipeline ? (
+                    <Compass size={13} strokeWidth={2} style={{ color: '#0f172a' }} />
+                  ) : (
+                    <GitFork size={13} strokeWidth={2} style={{ color: '#0f172a' }} />
+                  )}
+                  <span style={{ fontWeight: 600, color: '#0f172a' }}>
+                    {activePipeline?.name || (isColdPipeline ? 'Discovery Pipeline' : 'Pipeline')}
+                  </span>
+                  <ChevronDown size={14} strokeWidth={2} className={`filter-chevron ${isPipelineDropdownOpen ? 'open' : ''}`} />
+                </button>
 
-              {isPipelineDropdownOpen && (
-                <div className="lead-filter-dropdown-menu" role="listbox" style={{ minWidth: '160px' }}>
-                  {visiblePipelines.map((pipe) => {
-                    const isSelected = activePipelineId === pipe.id;
-                    return (
-                      <button
-                        key={pipe.id}
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        className={`lead-filter-dropdown-item ${isSelected ? 'selected' : ''}`}
-                        onClick={() => handleSelectPipeline(pipe.id)}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          {pipelineType === 'cold' ? (
-                            <Compass size={13} style={{ color: isSelected ? '#ffffff' : '#64748b' }} />
-                          ) : (
+                {isPipelineDropdownOpen && (
+                  <div className="lead-filter-dropdown-menu" role="listbox" style={{ minWidth: '195px' }}>
+                    {salesPipes.map((pipe) => {
+                      const isSelected = activePipelineId === pipe.id;
+                      return (
+                        <button
+                          key={pipe.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          className={`lead-filter-dropdown-item ${isSelected ? 'selected' : ''}`}
+                          onClick={() => handleSelectPipeline(pipe.id)}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <GitFork size={13} style={{ color: isSelected ? '#ffffff' : '#64748b' }} />
-                          )}
-                          <span>{pipe.name}</span>
-                        </div>
-                        {isSelected && <Check size={13} strokeWidth={2.5} />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ) : !isFollowUpsView && visiblePipelines.length === 1 ? (
+                            <span>{pipe.name}</span>
+                          </div>
+                          {isSelected && <Check size={13} strokeWidth={2.5} />}
+                        </button>
+                      );
+                    })}
+
+                    {salesPipes.length > 0 && discoveryPipes.length > 0 && (
+                      <div className="lead-pipeline-dropdown-divider" role="separator" />
+                    )}
+
+                    {discoveryPipes.map((pipe) => {
+                      const isSelected = activePipelineId === pipe.id;
+                      return (
+                        <button
+                          key={pipe.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          className={`lead-filter-dropdown-item ${isSelected ? 'selected' : ''}`}
+                          onClick={() => handleSelectPipeline(pipe.id)}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <Compass size={13} style={{ color: isSelected ? '#ffffff' : '#64748b' }} />
+                            <span>{pipe.name}</span>
+                          </div>
+                          {isSelected && <Check size={13} strokeWidth={2.5} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })() : !isFollowUpsView && visiblePipelines.length === 1 ? (
             <div
               className="lead-filter-dropdown-btn"
               style={{ borderColor: '#e2e8f0', cursor: 'default', background: '#f8fafc' }}
-              title={pipelineType === 'cold' ? 'Assigned Cold Pipeline' : 'Assigned Pipeline'}
+              title={isColdPipeline ? 'Assigned Discovery Pipeline' : 'Assigned Pipeline'}
             >
-              {pipelineType === 'cold' ? (
-                <Compass size={13} strokeWidth={2} style={{ color: '#2563eb' }} />
+              {isColdPipeline ? (
+                <Compass size={13} strokeWidth={2} style={{ color: '#0f172a' }} />
               ) : (
-                <GitFork size={13} strokeWidth={2} style={{ color: '#2563eb' }} />
+                <GitFork size={13} strokeWidth={2} style={{ color: '#0f172a' }} />
               )}
               <span style={{ fontWeight: 600, color: '#0f172a' }}>
-                {visiblePipelines[0]?.name || (pipelineType === 'cold' ? 'Cold Pipeline' : 'Pipeline')}
+                {visiblePipelines[0]?.name || (isColdPipeline ? 'Discovery Pipeline' : 'Pipeline')}
               </span>
             </div>
           ) : null}
@@ -4583,6 +4698,24 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 <span>New {entitySingular}</span>
               </button>
             )
+          )}
+
+          {/* Maximize / Exit full-screen focus mode */}
+          {typeof onToggleMaximize === 'function' && (
+            <button
+              type="button"
+              className="lead-export-btn lead-maximize-btn"
+              onClick={onToggleMaximize}
+              aria-label={isMaximized ? 'Exit full screen' : 'Maximize leads to full screen'}
+              aria-pressed={isMaximized}
+            >
+              {isMaximized ? (
+                <Minimize2 size={14} strokeWidth={1.8} />
+              ) : (
+                <Maximize2 size={14} strokeWidth={1.8} />
+              )}
+              <span>{isMaximized ? 'Exit full screen (Esc)' : 'Full screen'}</span>
+            </button>
           )}
         </div>
 
@@ -5008,7 +5141,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                         </svg>
                         <div className="lead-card-header-handle" style={{ cursor: 'default' }}>
                           <div className="lead-card-title-group">
-                            <span className="lead-card-name" title={draggedLead.name}>{draggedLead.name}</span>
+                            <span className="lead-card-name">{draggedLead.name}</span>
                           </div>
                           {resolveAssignee(draggedLead.assigned_to || draggedLead.assignedTo) && (
                             <div className="lead-card-assign-wrap" style={{ pointerEvents: 'none' }}>
@@ -5156,25 +5289,31 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         {isModalOpen && (
           <div className="lead-modal-backdrop" onClick={() => setIsModalOpen(false)}>
             <div
-              className="lead-modal-container"
+              className="lead-modal-container lead-properties-modal"
               onClick={(e) => e.stopPropagation()}
               role="dialog"
               aria-modal="true"
             >
-              <div className="lead-modal-header">
-                <h2 className="lead-modal-title">Create New {entitySingular}</h2>
-                <button
-                  type="button"
-                  className="lead-modal-close-btn"
-                  onClick={() => setIsModalOpen(false)}
-                  aria-label="Close"
-                >
-                  <X size={18} strokeWidth={1.5} />
-                </button>
+              <div className="lead-modal-header lead-properties-header">
+                <div className="lead-properties-header-content">
+                  <div className="lead-properties-header-left">
+                    <h2 className="lead-properties-modal-title">Create New {entitySingular}</h2>
+                  </div>
+                  <div className="lead-properties-header-right">
+                    <button
+                      type="button"
+                      className="lead-properties-close-btn"
+                      onClick={() => setIsModalOpen(false)}
+                      aria-label="Close"
+                    >
+                      <X size={18} strokeWidth={2} />
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              <form onSubmit={handleCreateLead}>
-                <div className="lead-modal-body">
+              <form onSubmit={handleCreateLead} className="lead-create-modal-form">
+                <div className="lead-properties-body">
                   {duplicateLeadWarning && (
                     <div className="lead-duplicate-warning-banner">
                       <AlertCircle size={16} className="lead-duplicate-warning-icon" />
@@ -5207,94 +5346,174 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                     </div>
                   )}
 
-                  <div className="lead-field-group">
-                    <label className="lead-field-label">Contact Name</label>
-                    <input
-                      type="text"
-                      className="lead-field-input"
-                      placeholder="e.g. Rahul Sharma"
-                      value={newLeadName}
-                      onChange={(e) => {
-                        setNewLeadName(e.target.value);
-                        setDuplicateLeadWarning(null);
-                      }}
-                      autoFocus
-                      required
-                    />
-                  </div>
-
-                  <div className="lead-field-group">
-                    <label className="lead-field-label">Phone Number</label>
-                    <input
-                      type="tel"
-                      className="lead-field-input"
-                      placeholder="e.g. +91 98201 44582"
-                      value={newLeadPhone}
-                      onChange={(e) => setNewLeadPhone(e.target.value)}
-                      onBlur={handlePhoneBlur}
-                    />
-                  </div>
-
-                  <div className="lead-field-group">
-                    <label className="lead-field-label">Email Address</label>
-                    <input
-                      type="email"
-                      className="lead-field-input"
-                      placeholder="e.g. rahul.sharma@company.in"
-                      value={newLeadEmail}
-                      onChange={(e) => setNewLeadEmail(e.target.value)}
-                      onBlur={handleEmailBlur}
-                    />
-                  </div>
-
-                  <div className="lead-field-group">
-                    <label className="lead-field-label">Initial Stage</label>
-                    <select
-                      className="lead-field-input"
-                      value={newLeadStage}
-                      onChange={(e) => setNewLeadStage(e.target.value)}
-                    >
-                      {columns.map((col) => (
-                        <option key={col.id} value={col.id}>
-                          {col.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Dynamically Render Configured Pipeline Fields */}
-                  {activePipelineFields.filter((f) => !['name', 'phone', 'email'].includes(f.key)).length > 0 && (
-                    <div style={{ marginTop: '4px', paddingTop: '10px', borderTop: '1px solid #f1f5f9' }}>
-                      <div className="lead-prop-section-title" style={{ marginBottom: '10px' }}>
-                        Additional Details
+                  <div className="lead-admin-panel lead-admin-panel-overflow" style={{ marginBottom: '14px' }}>
+                    <div className="lead-admin-list-head" aria-hidden="true">
+                      <span className="lead-admin-list-head-cell">Property</span>
+                      <span className="lead-admin-list-head-cell">Details</span>
+                    </div>
+                    <div className="lead-admin-rows">
+                      <div className="lead-admin-row">
+                        <div className="lead-admin-field">Full Name</div>
+                        <div className="lead-admin-val">
+                          <input
+                            type="text"
+                            className="lead-prop-custom-input"
+                            placeholder="e.g. Rahul Sharma"
+                            value={newLeadName}
+                            onChange={(e) => {
+                              setNewLeadName(e.target.value);
+                              setDuplicateLeadWarning(null);
+                            }}
+                            autoFocus
+                            required
+                          />
+                        </div>
                       </div>
+
+                      <div className="lead-admin-row">
+                        <div className="lead-admin-field">Phone Number</div>
+                        <div className="lead-admin-val">
+                          <input
+                            type="tel"
+                            className="lead-prop-custom-input"
+                            placeholder="e.g. +91 98201 44582"
+                            value={newLeadPhone}
+                            onChange={(e) => setNewLeadPhone(e.target.value)}
+                            onBlur={handlePhoneBlur}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="lead-admin-row">
+                        <div className="lead-admin-field">Email Address</div>
+                        <div className="lead-admin-val">
+                          <input
+                            type="email"
+                            className="lead-prop-custom-input"
+                            placeholder="e.g. rahul.sharma@company.in"
+                            value={newLeadEmail}
+                            onChange={(e) => setNewLeadEmail(e.target.value)}
+                            onBlur={handleEmailBlur}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="lead-admin-row">
+                        <div className="lead-admin-field">Initial Stage</div>
+                        <div className="lead-admin-val">
+                          <div className="lead-admin-select-slot">
+                            <CustomSelect
+                              className="lead-admin-select"
+                              value={newLeadStage}
+                              onChange={setNewLeadStage}
+                              options={columns.map((col) => ({
+                                value: col.id,
+                                label: col.label
+                              }))}
+                              placeholder="Select stage..."
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Additional Details Panel */}
+                  <div className="lead-admin-panel">
+                    <div className="lead-admin-panel-head">
+                      <span className="lead-admin-panel-title">Additional Details</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setNewLeadExtraFields((prev) => [
+                            ...prev,
+                            { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, label: '', value: '' }
+                          ])
+                        }
+                        className="lead-admin-head-link"
+                        style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}
+                      >
+                        <Plus size={13} strokeWidth={2} />
+                        <span>Add Field</span>
+                      </button>
+                    </div>
+                    <div className="lead-admin-rows">
                       {activePipelineFields
                         .filter((f) => !['name', 'phone', 'email'].includes(f.key))
                         .map((field) => {
                           const targetKey = field.mapped_question || field.key;
                           return (
-                            <div key={field.key} className="lead-field-group">
-                              <label className="lead-field-label">{field.label}</label>
-                              <input
-                                type="text"
-                                className="lead-field-input"
-                                placeholder={`Enter ${field.label.toLowerCase()}...`}
-                                value={newLeadCustomFields[targetKey] || ''}
-                                onChange={(e) =>
-                                  setNewLeadCustomFields({
-                                    ...newLeadCustomFields,
-                                    [targetKey]: e.target.value
-                                  })
-                                }
-                              />
+                            <div key={field.key} className="lead-admin-row">
+                              <div className="lead-admin-field">{field.label}</div>
+                              <div className="lead-admin-val">
+                                <input
+                                  type="text"
+                                  className="lead-prop-custom-input"
+                                  placeholder={`Enter ${field.label.toLowerCase()}...`}
+                                  value={newLeadCustomFields[targetKey] || ''}
+                                  onChange={(e) =>
+                                    setNewLeadCustomFields({
+                                      ...newLeadCustomFields,
+                                      [targetKey]: e.target.value
+                                    })
+                                  }
+                                />
+                              </div>
                             </div>
                           );
                         })}
+                      {newLeadExtraFields.map((item) => (
+                        <div key={item.id} className="lead-admin-row">
+                          <div className="lead-admin-field" style={{ paddingRight: '8px' }}>
+                            <input
+                              type="text"
+                              className="lead-prop-custom-input"
+                              placeholder="Field name..."
+                              value={item.label}
+                              onChange={(e) =>
+                                setNewLeadExtraFields((prev) =>
+                                  prev.map((row) => (row.id === item.id ? { ...row, label: e.target.value } : row))
+                                )
+                              }
+                            />
+                          </div>
+                          <div className="lead-admin-val" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <input
+                              type="text"
+                              className="lead-prop-custom-input"
+                              placeholder="Value..."
+                              value={item.value}
+                              onChange={(e) =>
+                                setNewLeadExtraFields((prev) =>
+                                  prev.map((row) => (row.id === item.id ? { ...row, value: e.target.value } : row))
+                                )
+                              }
+                              style={{ flex: 1 }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setNewLeadExtraFields((prev) => prev.filter((row) => row.id !== item.id))
+                              }
+                              title="Remove field"
+                              aria-label="Remove field"
+                              className="lead-extra-field-remove-btn"
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                      {activePipelineFields.filter((f) => !['name', 'phone', 'email'].includes(f.key)).length === 0 && newLeadExtraFields.length === 0 && (
+                        <div style={{ padding: '14px 16px', fontSize: '12.5px', color: '#94a3b8' }}>
+                          No additional fields yet. Click <strong>+ Add Field</strong> to add custom properties.
+                        </div>
+                      )}
                     </div>
-                  )}
+                  </div>
                 </div>
 
-                <div className="lead-modal-footer">
+                <div className="lead-modal-footer lead-properties-footer">
                   <button
                     type="button"
                     className="lead-modal-cancel-btn"
@@ -5317,978 +5536,37 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         )}
 
         {/* Full Lead Details & Form Questionnaire Modal */}
-        {/* Centered Lead Details Properties Table Modal */}
-        {isDetailOpen && selectedLead && createPortal(
-          <div
-            ref={detailBackdropRef}
-            className="lead-modal-backdrop lead-properties-backdrop"
-            onClick={() => closeDetailModal()}
-          >
-            <div
-              ref={detailModalRef}
-              className={`lead-modal-container lead-properties-modal ${morphHasOrigin ? 'has-card-origin' : ''} ${isDetailClosing ? 'is-morph-closing' : ''} ${isInlineFollowUpOpen ? 'is-followup-mode' : ''} ${isInlineAiPrepOpen ? 'is-aiprep-mode' : ''}`}
-              onClick={(e) => e.stopPropagation()}
-              role="dialog"
-              aria-modal="true"
-            >
-              {/* Grab handle for mobile bottom sheet */}
-              <div className="lead-modal-sheet-handle" />
-
-              {/* Modal Header */}
-              <div className="lead-modal-header lead-properties-header">
-                <div className="lead-properties-header-content">
-                  <div className="lead-properties-header-left">
-                    {(isInlineFollowUpOpen || isInlineMeetOpen || isInlineAiPrepOpen) ? (
-                      <h3
-                        className="lead-properties-modal-title"
-                        title={
-                          isInlineFollowUpOpen
-                            ? 'Schedule Follow-up'
-                            : isInlineMeetOpen
-                            ? 'Schedule Google Meet'
-                            : 'AI Call Prep'
-                        }
-                      >
-                        {isInlineFollowUpOpen
-                          ? 'Schedule Follow-up'
-                          : isInlineMeetOpen
-                          ? 'Schedule Google Meet'
-                          : 'AI Call Prep'}
-                      </h3>
-                    ) : (
-                      <div className="lead-properties-header-actions">
-                        {selectedLead.phone && (
-                          <a
-                            href={`https://wa.me/${selectedLead.phone.replace(/[^0-9]/g, '')}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="lead-prop-action-btn"
-                            title="Open in WhatsApp"
-                            aria-label="Open in WhatsApp"
-                          >
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21" />
-                              <path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1" />
-                            </svg>
-                            <span>WhatsApp</span>
-                          </a>
-                        )}
-                        {selectedLead.email && (
-                          <a
-                            href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(selectedLead.email.trim())}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="lead-prop-action-btn"
-                            title="Compose in Gmail"
-                            aria-label="Compose in Gmail"
-                          >
-                            <Mail size={15} strokeWidth={1.85} />
-                            <span>Email</span>
-                          </a>
-                        )}
-                        {(!selectedLeadFollowUp || selectedLeadFollowUp.status === 'completed') && filterType !== 'followups' && (
-                          <button
-                            type="button"
-                            className="lead-prop-action-btn"
-                            onClick={() => switchDetailFollowUpMode(true)}
-                            title="Schedule Follow-up"
-                            aria-label="Schedule Follow-up"
-                          >
-                            <CalendarClock size={15} strokeWidth={1.85} />
-                            <span>Follow-up</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="lead-prop-action-btn"
-                          onClick={() => switchDetailMeetMode(true)}
-                          title="Schedule Google Meet"
-                          aria-label="Schedule Google Meet"
-                        >
-                          <Video size={15} strokeWidth={1.85} />
-                          <span>Meet</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="lead-prop-action-btn"
-                          onClick={() => switchDetailAiPrepMode(true)}
-                          title="AI Call Prep & Co-Pilot"
-                          aria-label="AI Call Prep & Co-Pilot"
-                        >
-                          <span className="lead-ai-mini-orb" aria-hidden="true">
-                            <span className="lead-ai-mini-eyes">
-                              <span className="lead-ai-mini-eye" />
-                              <span className="lead-ai-mini-eye" />
-                            </span>
-                          </span>
-                          <span>Ask AI</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  <div className="lead-properties-header-right">
-                    <button
-                      type="button"
-                      className="lead-properties-close-btn"
-                      onClick={() => closeDetailModal()}
-                      aria-label="Close"
-                      title="Close"
-                    >
-                      <X size={18} strokeWidth={2} />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Morphing Modal Body: Schedule Follow-up vs AI Call Prep vs Properties vs Activity Timeline */}
-              {isInlineFollowUpOpen ? (
-                <form className="lead-properties-followup-form" onSubmit={handleInlineFollowUpSubmit}>
-                  <div className="lead-properties-body lead-morph-view">
-                    <div className="lead-admin-panel">
-                      <div className="lead-admin-panel-head">
-                        <span className="lead-admin-panel-title">New Follow-Up</span>
-                        <span className="lead-admin-panel-lead-chip" title={selectedLead.name}>
-                          {selectedLead.name || 'Prospect'}
-                        </span>
-                      </div>
-                      {inlineFollowUpError && (
-                        <div className="lead-inline-followup-error">
-                          <AlertCircle size={14} />
-                          <span>{inlineFollowUpError}</span>
-                        </div>
-                      )}
-                      <div className="lead-admin-rows">
-                        <div className="lead-admin-row">
-                          <div className="lead-admin-field">
-                            Title <span className="lead-inline-required">*</span>
-                          </div>
-                          <div className="lead-admin-val">
-                            <input
-                              type="text"
-                              className="lead-prop-custom-input lead-inline-full-input"
-                              placeholder="Follow-up title (e.g. Call back about demo)"
-                              value={inlineFollowUpTitle}
-                              onChange={(e) => {
-                                setInlineFollowUpTitle(e.target.value);
-                                if (inlineFollowUpError) setInlineFollowUpError('');
-                              }}
-                              autoFocus
-                            />
-                          </div>
-                        </div>
-
-                        <div className="lead-admin-row">
-                          <div className="lead-admin-field">
-                            Due Date <span className="lead-inline-required">*</span>
-                          </div>
-                          <div className="lead-admin-val">
-                            <CustomDateTimePicker
-                              value={inlineFollowUpDue}
-                              onChange={(val) => {
-                                setInlineFollowUpDue(val);
-                                if (inlineFollowUpError) setInlineFollowUpError('');
-                              }}
-                              placeholder="Select date & time..."
-                              disabled={isSubmittingInlineFollowUp}
-                            />
-                          </div>
-                        </div>
-
-                        <div className="lead-admin-row">
-                          <div className="lead-admin-field is-top">Remarks</div>
-                          <div className="lead-admin-val">
-                            <textarea
-                              className="lead-prop-notes-area"
-                              placeholder="Optional notes or discussion agenda..."
-                              value={inlineFollowUpDesc}
-                              onChange={(e) => setInlineFollowUpDesc(e.target.value)}
-                              rows={3}
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="lead-modal-footer lead-properties-footer">
-                    <button
-                      type="button"
-                      className="lead-modal-cancel-btn"
-                      onClick={() => switchDetailFollowUpMode(false)}
-                      disabled={isSubmittingInlineFollowUp}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="lead-modal-submit-btn"
-                      disabled={isSubmittingInlineFollowUp}
-                    >
-                      {isSubmittingInlineFollowUp ? 'Scheduling...' : 'Schedule Follow-up'}
-                    </button>
-                  </div>
-                </form>
-              ) : isInlineMeetOpen ? (
-                <form className="lead-properties-followup-form" onSubmit={handleInlineMeetSubmit}>
-                  <div className="lead-properties-body lead-morph-view">
-                    <div className="lead-admin-panel">
-                      <div className="lead-admin-panel-head">
-                        <span className="lead-admin-panel-title">Google Meet Details</span>
-                        <span className="lead-admin-panel-lead-chip" title={selectedLead.name}>
-                          {selectedLead.name || 'Prospect'}
-                        </span>
-                      </div>
-                      {inlineMeetError && (
-                        <div className="lead-inline-followup-error">
-                          <AlertCircle size={14} />
-                          <span>{inlineMeetError}</span>
-                        </div>
-                      )}
-                      <div className="lead-admin-rows">
-                        <div className="lead-admin-row">
-                          <div className="lead-admin-field">
-                            Title <span className="lead-inline-required">*</span>
-                          </div>
-                          <div className="lead-admin-val">
-                            <input
-                              type="text"
-                              className="lead-prop-custom-input lead-inline-full-input"
-                              placeholder="e.g. Demo / Discovery Call"
-                              value={inlineMeetTitle}
-                              onChange={(e) => {
-                                setInlineMeetTitle(e.target.value);
-                                if (inlineMeetError) setInlineMeetError('');
-                              }}
-                              autoFocus
-                            />
-                          </div>
-                        </div>
-
-                        <div className="lead-admin-row">
-                          <div className="lead-admin-field">
-                            Date &amp; Time <span className="lead-inline-required">*</span>
-                          </div>
-                          <div className="lead-admin-val">
-                            <CustomDateTimePicker
-                              value={inlineMeetDue}
-                              onChange={(nextVal) => {
-                                setInlineMeetDue(nextVal);
-                                if (inlineMeetError) setInlineMeetError('');
-                              }}
-                              disabled={isSubmittingInlineMeet}
-                            />
-                          </div>
-                        </div>
-
-                        <div className="lead-admin-row">
-                          <div className="lead-admin-field">Duration</div>
-                          <div className="lead-admin-val">
-                            <select
-                              className="lead-prop-custom-input"
-                              value={inlineMeetDuration}
-                              onChange={(e) => setInlineMeetDuration(Number(e.target.value))}
-                              disabled={isSubmittingInlineMeet}
-                            >
-                              <option value={15}>15 minutes</option>
-                              <option value={30}>30 minutes</option>
-                              <option value={45}>45 minutes</option>
-                              <option value={60}>60 minutes</option>
-                            </select>
-                          </div>
-                        </div>
-
-                        <div className="lead-admin-row">
-                          <div className="lead-admin-field is-top">Agenda</div>
-                          <div className="lead-admin-val">
-                            <textarea
-                              className="lead-prop-notes-area"
-                              placeholder="Optional meeting notes or agenda..."
-                              value={inlineMeetNotes}
-                              onChange={(e) => setInlineMeetNotes(e.target.value)}
-                              rows={2}
-                            />
-                          </div>
-                        </div>
-
-                        <div className="lead-admin-row">
-                          <div className="lead-admin-field">Follow-up</div>
-                          <div className="lead-admin-val">
-                            {selectedLeadFollowUp && selectedLeadFollowUp.status !== 'completed' ? (
-                              <span style={{ fontSize: 12.5, color: '#64748b' }}>
-                                Active follow-up already exists: <strong style={{ color: '#0f172a' }}>{selectedLeadFollowUp.title}</strong>
-                              </span>
-                            ) : (
-                              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#334155', cursor: 'pointer' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={inlineMeetSaveFollowUp}
-                                  onChange={(e) => setInlineMeetSaveFollowUp(e.target.checked)}
-                                />
-                                <span>Also add to my Follow-ups board</span>
-                              </label>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="lead-modal-footer lead-properties-footer">
-                    <button
-                      type="button"
-                      className="lead-modal-cancel-btn"
-                      onClick={() => switchDetailMeetMode(false)}
-                      disabled={isSubmittingInlineMeet}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="lead-modal-submit-btn"
-                      disabled={isSubmittingInlineMeet}
-                    >
-                      {isSubmittingInlineMeet ? 'Opening...' : 'Open in Google Calendar'}
-                    </button>
-                  </div>
-                </form>
-              ) : isInlineAiPrepOpen ? (
-                <LeadInlineAiPrep
-                  lead={selectedLead}
-                  leads={leads}
-                  pipelinesList={pipelinesList}
-                  usersList={teamMembers}
-                  activities={leadActivities}
-                  followUps={followUps}
-                  currentUser={currentUser}
-                  onBack={() => switchDetailAiPrepMode(false)}
-                  onClose={() => closeDetailModal()}
-                  onRefreshFollowUps={() => {
-                    fetchFollowUps().then((data) => setFollowUps(data));
-                  }}
-                />
-              ) : (
-                <>
-                  {leadDetailTab === 'details' ? (
-                    <div className="lead-properties-body lead-morph-view">
-                  {selectedLeadFollowUp && (() => {
-                    const modalFuUrgency = selectedLeadFollowUp.status === 'completed'
-                      ? 'done'
-                      : getFollowUpUrgency(selectedLeadFollowUp.due_date);
-                    const modalLateLabel = modalFuUrgency === 'overdue'
-                      ? formatFollowUpLateLabel(selectedLeadFollowUp.due_date)
-                      : '';
-                    return (
-                    <div className="lead-admin-panel">
-                      <div className="lead-admin-panel-head">
-                        <span className="lead-admin-panel-title">Follow-Up Scheduled</span>
-                        <div className="lead-modal-followup-head-actions">
-                          {modalLateLabel && (
-                            <span className="lead-card-followup-late-pill">{modalLateLabel}</span>
-                          )}
-                          <span className={`lead-modal-followup-card-badge badge-${modalFuUrgency}`}>
-                            {selectedLeadFollowUp.status === 'completed'
-                              ? 'Completed'
-                              : formatFollowUpTime(selectedLeadFollowUp.due_date)}
-                          </span>
-                          {selectedLeadFollowUp.status !== 'completed' && (
-                            <button
-                              type="button"
-                              className="lead-modal-reschedule-btn"
-                              onClick={() => openRescheduleModal(selectedLeadFollowUp, selectedLead)}
-                              title="Reschedule follow-up"
-                            >
-                              <CalendarClock size={12} strokeWidth={2.2} />
-                              <span>Reschedule</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      <div className="lead-admin-note-block">
-                        <div className="lead-modal-followup-card-title-group" style={{ marginBottom: 6 }}>
-                          <Clock size={14} strokeWidth={2} className="lead-modal-followup-card-icon" />
-                          <span className="lead-modal-followup-card-title">
-                            {selectedLeadFollowUp.title || 'Follow-up Remarks'}
-                          </span>
-                        </div>
-                        {selectedLeadFollowUp.description ? (
-                          <div className="lead-modal-followup-card-desc">
-                            {selectedLeadFollowUp.description}
-                          </div>
-                        ) : (
-                          <div className="lead-modal-followup-card-desc empty">
-                            No additional remarks provided.
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    );
-                  })()}
-
-                  {/* Local Business & Google Maps Location Panel */}
-                  {selectedLead.custom_fields && (selectedLead.custom_fields.is_local_business || selectedLead.custom_fields.google_maps_url || selectedLead.custom_fields.address || selectedLead.custom_fields.rating) && (
-                    <div className="lead-admin-panel">
-                      <div className="lead-admin-panel-head">
-                        <span className="lead-admin-panel-title">Location &amp; Business</span>
-                        {selectedLead.custom_fields.google_maps_url && (
-                          <a
-                            href={selectedLead.custom_fields.google_maps_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="lead-admin-head-link"
-                            title="Open location on Google Maps"
-                          >
-                            <span>Open in Maps</span>
-                            <ArrowUpRight size={12} />
-                          </a>
-                        )}
-                      </div>
-                      <div className="lead-admin-note-block" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        <div className="lead-local-address-wrap">
-                          <MapPin size={14} strokeWidth={2} className="lead-local-map-icon" />
-                          <span className="lead-local-address-text" title={selectedLead.custom_fields.address || selectedLead.city || 'Google Maps Listing'}>
-                            {selectedLead.custom_fields.address || `${selectedLead.city || 'Local Business'}, ${selectedLead.custom_fields.country || ''}`.trim() || 'Google Maps Listing'}
-                          </span>
-                        </div>
-                        {(selectedLead.custom_fields.category || selectedLead.custom_fields.rating) && (
-                          <div className="lead-local-meta-row">
-                            {selectedLead.custom_fields.category && (
-                              <span className="lead-local-category-tag">
-                                {selectedLead.custom_fields.category}
-                              </span>
-                            )}
-                            {selectedLead.custom_fields.rating && (
-                              <span className="lead-local-rating-text">
-                                <span style={{ color: '#eab308' }}>★</span>
-                                <span style={{ fontWeight: 600, color: '#111827' }}>{selectedLead.custom_fields.rating}</span>
-                                {selectedLead.custom_fields.review_count && (
-                                  <span style={{ color: '#6b7280' }}>({selectedLead.custom_fields.review_count} reviews)</span>
-                                )}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="lead-admin-panel lead-admin-panel-overflow">
-                    <div className="lead-admin-list-head" aria-hidden="true">
-                      <span className="lead-admin-list-head-cell">Property</span>
-                      <span className="lead-admin-list-head-cell">Details</span>
-                    </div>
-                    <div className="lead-admin-rows">
-                      <div className="lead-admin-row">
-                        <div className="lead-admin-field">Full Name</div>
-                        <div className="lead-admin-val">{selectedLead.name || '—'}</div>
-                      </div>
-
-                      <div className="lead-admin-row">
-                        <div className="lead-admin-field">Phone Number</div>
-                        <div className="lead-admin-val">
-                          <div className="lead-prop-copy-wrap">
-                            <span className="lead-prop-tabular">{formatPhoneNumber(selectedLead.phone) || '—'}</span>
-                            {selectedLead.phone && (
-                              <button
-                                type="button"
-                                className="lead-prop-copy-btn"
-                                onClick={() => copyToClipboard(selectedLead.phone, 'phone')}
-                                title="Copy Phone"
-                              >
-                                {copiedField === 'phone' ? (
-                                  <Check size={13} strokeWidth={2.2} className="copied-check" />
-                                ) : (
-                                  <Copy size={13} strokeWidth={1.8} />
-                                )}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="lead-admin-row">
-                        <div className="lead-admin-field">Email Address</div>
-                        <div className="lead-admin-val">
-                          <div className="lead-prop-copy-wrap">
-                            <span>{selectedLead.email || '—'}</span>
-                            {selectedLead.email && (
-                              <button
-                                type="button"
-                                className="lead-prop-copy-btn"
-                                onClick={() => copyToClipboard(selectedLead.email, 'email')}
-                                title="Copy Email"
-                              >
-                                {copiedField === 'email' ? (
-                                  <Check size={13} strokeWidth={2.2} className="copied-check" />
-                                ) : (
-                                  <Copy size={13} strokeWidth={1.8} />
-                                )}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="lead-admin-row">
-                        <div className="lead-admin-field">City / Location</div>
-                        <div className="lead-admin-val">
-                          {selectedLead.city || getLeadFieldValue(selectedLead, { key: 'city', mapped_question: 'city' }) || '—'}
-                        </div>
-                      </div>
-
-                      <div className="lead-admin-row">
-                        <div className="lead-admin-field">Pipeline Stage</div>
-                        <div className="lead-admin-val">
-                          <div className="lead-admin-select-slot">
-                            <CustomSelect
-                              className="lead-admin-select"
-                              value={selectedLead.stage}
-                              onChange={(val) => handleUpdateLeadStage(selectedLead.id, val)}
-                              disabled={!canEditLead}
-                              options={columns.map((col) => ({
-                                value: col.id,
-                                label: col.label
-                              }))}
-                              placeholder="Select stage..."
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      {isAdmin && (
-                        <div className="lead-admin-row">
-                          <div className="lead-admin-field">Assigned To</div>
-                          <div className="lead-admin-val">
-                            <div className="lead-admin-select-slot">
-                              <CustomSelect
-                                className="lead-admin-select"
-                                value={selectedLead.assigned_to || selectedLead.assignedTo || 'unassigned'}
-                                onChange={(val) => handleAssignLead(selectedLead.id, val)}
-                                options={[
-                                  { value: 'unassigned', label: 'Unassigned' },
-                                  ...teamMembers.map((m) => ({
-                                    value: m.name,
-                                    label: m.name,
-                                    sublabel: m.role
-                                  }))
-                                ]}
-                                placeholder="Assign representative..."
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="lead-admin-row">
-                        <div className="lead-admin-field">Lead Source</div>
-                        <div className="lead-admin-val">{selectedLead.form_name || selectedLead.source || 'Meta Ad Campaign'}</div>
-                      </div>
-
-                      <div className="lead-admin-row">
-                        <div className="lead-admin-field">Created Date</div>
-                        <div className="lead-admin-val lead-prop-tabular">
-                          {formatDate(selectedLead.date || selectedLead.created_at)}
-                          {formatTime(selectedLead.created_at || selectedLead.date) ? ` at ${formatTime(selectedLead.created_at || selectedLead.date)}` : ''}
-                        </div>
-                      </div>
-
-                      {activePipelineFields
-                        .filter((f) => !['name', 'phone', 'email', 'city'].includes(f.key?.toLowerCase()))
-                        .map((field) => {
-                          const currentVal = getLeadFieldValue(selectedLead, field);
-                          const targetKey = field.mapped_question || field.key;
-
-                          return (
-                            <div key={field.key} className="lead-admin-row">
-                              <div className="lead-admin-field">{field.label}</div>
-                              <div className="lead-admin-val">
-                                {canEditLead ? (
-                                  <input
-                                    type="text"
-                                    className="lead-prop-custom-input"
-                                    placeholder={`Enter ${field.label.toLowerCase()}...`}
-                                    value={currentVal || ''}
-                                    onChange={(e) => handleUpdateCustomProperty(selectedLead.id, targetKey, e.target.value)}
-                                  />
-                                ) : (
-                                  currentVal || '—'
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-
-                      <div className="lead-admin-row">
-                        <div className="lead-admin-field is-top">Internal Notes</div>
-                        <div className="lead-admin-val">
-                          <textarea
-                            className="lead-prop-notes-area"
-                            placeholder="Write meeting takeaways, qualification notes, follow-up timeline..."
-                            value={selectedLead.notes || ''}
-                            onChange={(e) => handleUpdateLeadNotes(selectedLead.id, e.target.value)}
-                            rows={3}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Unmapped / Form Submission / Discovery Data */}
-                  {(() => {
-                    const definedKeys = new Set();
-                    activePipelineFields.forEach((f) => {
-                      if (f.key) definedKeys.add(f.key);
-                      if (f.mapped_question) definedKeys.add(f.mapped_question);
-                      if (f.label) definedKeys.add(f.label);
-                    });
-                    definedKeys.add('name');
-                    definedKeys.add('phone');
-                    definedKeys.add('email');
-                    definedKeys.add('city');
-                    definedKeys.add('City');
-                    definedKeys.add('notes');
-
-                    const CUSTOM_FIELD_LABELS = {
-                      thread_url: 'Original Post / Thread URL',
-                      website: 'Website / Link',
-                      scraped_snippet: 'Discovered Context / Snippet',
-                      discovery_query: 'Targeting Query',
-                      discovery_source: 'Discovery Channel',
-                      linkedin: 'LinkedIn Profile',
-                      company: 'Company Name',
-                      company_size: 'Company Size',
-                      industry: 'Industry',
-                      domain: 'Source Domain'
-                    };
-
-                    // Internal keys to suppress: system flags or exact duplicates of table 1 fields
-                    const SYSTEM_SUPPRESSED_KEYS = new Set([
-                      'scraped_at',       // Already represented by Created Date in table 1
-                      'is_live_scraped',  // Internal boolean
-                      'target_mode',      // Internal configuration flag
-                      'requirement',      // Duplicate of interest ("Inquiry & Need")
-                      'location',         // Duplicate of city ("City / Location")
-                      'source',           // Duplicate of form_name ("Lead Source")
-                      'domain',           // Duplicate/subsumed by thread_url or website
-                      'date',             // Already in Created Date
-                      'created_at',       // Already in Created Date
-                      'form_id',          // Internal ID
-                      'form_name',        // Already in Lead Source
-                      'leadgen_id',       // Internal ID
-                      'assigned_to',      // Already in Assigned To
-                      'assignedTo',       // Already in Assigned To
-                      'stage',            // Already in Pipeline Stage
-                      'address',          // Rendered in Google Maps & Local Presence Card
-                      'rating',           // Rendered in Google Maps & Local Presence Card
-                      'review_count',     // Rendered in Google Maps & Local Presence Card
-                      'category',         // Rendered in Google Maps & Local Presence Card
-                      'google_maps_url',  // Rendered in Google Maps & Local Presence Card
-                      'is_local_business',// Internal flag
-                      'icp_score',        // Rendered in AI Prospect Intelligence Card
-                      'icp_tier',         // Rendered in AI Prospect Intelligence Card
-                      'icp_reasoning',    // Rendered in AI Prospect Intelligence Card
-                      'ai_icebreaker',    // Rendered in AI Prospect Intelligence Card
-                      'identified_pain_point', // Rendered in AI Prospect Intelligence Card
-                      'suggested_value_prop',  // Rendered in AI Prospect Intelligence Card
-                      'engine',           // Internal discovery engine identifier
-                      'verified_email',   // Shown in email badge
-                      'mail_provider',    // Shown in email badge
-                      'phone_type',       // Shown in phone badge
-                      'is_valid_email',   // Internal flag
-                      'source_domain',    // Internal flag
-                      'form_key',         // Pixel internal metadata
-                      'tracking_id',      // Pixel internal metadata
-                      'pixel_id',         // Pixel internal metadata
-                      'form_name',        // Already shown in Lead Source
-                      'site_domain',      // Internal domain metadata
-                      'page_url',         // Internal page metadata
-                      'submission_count', // Internal submission counter
-                      'last_submitted_at',// Internal timestamp
-                      'submissions_history', // Internal history array/object
-                      'reassigned_meta'   // Internal reassignment banner metadata
-                    ]);
-
-                    const cf = selectedLead.custom_fields || {};
-                    const unmappedEntries = [];
-
-                    for (const [k, v] of Object.entries(cf)) {
-                      if (v === null || v === undefined || v === '') continue;
-                      if (typeof v === 'object' && !Array.isArray(v)) continue;
-                      if (definedKeys.has(k)) continue;
-                      if (SYSTEM_SUPPRESSED_KEYS.has(k)) continue;
-
-                      // Deduplicate thread_url and website if identical
-                      if (k === 'website' && cf.thread_url && cf.thread_url === v) continue;
-                      if (k === 'designation' && (v === cf.persona || definedKeys.has('persona'))) continue;
-                      if (k === 'company' && (!v || v === 'Personal Inquiry')) continue;
-
-                      const displayQuestion = CUSTOM_FIELD_LABELS[k] || k.replace(/_+/g, ' ').trim().replace(/^\w/, (c) => c.toUpperCase());
-                      unmappedEntries.push({ key: k, label: displayQuestion, value: v });
-                    }
-
-                    if (unmappedEntries.length === 0) return null;
-
-                    const isCold = activePipeline?.pipeline_type === 'cold' || pipelineType === 'cold';
-                    const sectionTitle = isCold ? 'Discovery & Source Context' : 'Form Submission Data';
-
-                    return (
-                      <div className="lead-admin-panel">
-                        <div className="lead-admin-panel-head">
-                          <span className="lead-admin-panel-title">{sectionTitle}</span>
-                          <span className="lead-admin-panel-count">
-                            {unmappedEntries.length}
-                          </span>
-                        </div>
-                        <div className="lead-admin-rows">
-                          {unmappedEntries.map(({ key, label, value }) => {
-                            // Humanize answer if ISO date string
-                            let displayAnswer = value;
-                            if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(value)) {
-                              const dDate = formatDate(value);
-                              const dTime = formatTime(value);
-                              displayAnswer = dTime ? `${dDate} at ${dTime}` : dDate;
-                            } else if (Array.isArray(value)) {
-                              displayAnswer = value.join(', ');
-                            } else if (typeof value === 'string' && (key === 'discovery_source')) {
-                              displayAnswer = value.charAt(0).toUpperCase() + value.slice(1);
-                            } else {
-                              displayAnswer = String(value);
-                            }
-
-                            // If URL, make it a nice clickable link
-                            const isUrl = typeof value === 'string' && /^https?:\/\//i.test(value);
-
-                            return (
-                              <div key={key} className="lead-admin-row">
-                                <div className="lead-admin-field">{label}</div>
-                                <div className="lead-admin-val">
-                                  {isUrl ? (
-                                    <a
-                                      href={value}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      style={{
-                                        color: '#111827',
-                                        textDecoration: 'underline',
-                                        wordBreak: 'break-all',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: 4
-                                      }}
-                                    >
-                                      <span>{displayAnswer}</span>
-                                      <ArrowUpRight size={13} style={{ flexShrink: 0 }} />
-                                    </a>
-                                  ) : (
-                                    displayAnswer
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </div>
-              ) : (
-                <div className="lead-properties-body">
-                  <div className="lead-admin-panel">
-                    <div className="lead-admin-panel-head">
-                      <span className="lead-admin-panel-title">Activity Timeline</span>
-                      <span className="lead-admin-panel-count">
-                        {leadActivities.length}
-                      </span>
-                    </div>
-                    <div className="lead-audit-table-wrap">
-                      {isLoadingActivities ? (
-                        <div className="lead-activity-tab-loading">
-                          <Clock size={16} className="spinning" />
-                          <span>Loading audit records...</span>
-                        </div>
-                      ) : leadActivities.length === 0 ? (
-                        <div className="lead-activity-tab-empty">
-                          <Ghost size={32} strokeWidth={1.2} />
-                          <p>No activity records logged yet for this lead.</p>
-                        </div>
-                      ) : (
-                        <table className="lead-audit-table">
-                      <thead>
-                        <tr>
-                          <th className="audit-col-time">Time</th>
-                          <th className="audit-col-event">Event</th>
-                          <th className="audit-col-details">Details</th>
-                          <th className="audit-col-user">User / Source</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {leadActivities.map((act, index) => {
-                          const isArrival =
-                            act.type === 'lead_created' || act.type === 'arrival' || act.type === 'lead_received';
-                          const isAssignment = act.type === 'assignment';
-                          const isStageChange = act.type === 'stage_change';
-                          const isWhatsApp = act.type === 'whatsapp_sent';
-                          const isEmail = act.type === 'email_sent';
-
-                          const fromLabel =
-                            columns.find((c) => c.id === act.from_stage)?.label || act.from_stage || 'Initial';
-                          const toLabel =
-                            columns.find((c) => c.id === act.to_stage)?.label || act.to_stage || 'Stage';
-
-                          return (
-                            <tr key={act.id || index}>
-                              <td className="audit-cell-time">
-                                {formatActivityTimestamp(act.created_at)}
-                              </td>
-                              <td className="audit-cell-event">
-                                <span
-                                  className={`audit-pill ${isWhatsApp
-                                    ? 'audit-pill-arrival'
-                                    : isEmail
-                                      ? 'audit-pill-stage'
-                                      : isStageChange
-                                        ? 'audit-pill-stage'
-                                        : isAssignment
-                                          ? 'audit-pill-assign'
-                                          : isArrival
-                                            ? 'audit-pill-arrival'
-                                            : 'audit-pill-default'
-                                    }`}
-                                  style={
-                                    isWhatsApp
-                                      ? { background: '#dcfce7', color: '#15803d' }
-                                      : isEmail
-                                        ? { background: '#e0f2fe', color: '#0369a1' }
-                                        : undefined
-                                  }
-                                >
-                                  {isWhatsApp
-                                    ? 'WhatsApp'
-                                    : isEmail
-                                      ? 'Email'
-                                      : isStageChange
-                                        ? 'Stage Change'
-                                        : isAssignment
-                                          ? 'Assignment'
-                                          : isArrival
-                                            ? 'Lead Ingested'
-                                            : 'Update'}
-                                </span>
-                              </td>
-                              <td className="audit-cell-details">
-                                {isWhatsApp && (
-                                  <span className="audit-text-main" style={{ color: '#166534', fontWeight: 500 }}>
-                                    {act.details || 'Automated WhatsApp template sent'}
-                                  </span>
-                                )}
-                                {isEmail && (
-                                  <span className="audit-text-main" style={{ color: '#0369a1', fontWeight: 500 }}>
-                                    {act.details || 'Automated Email sent'}
-                                  </span>
-                                )}
-                                {isStageChange && (
-                                  <div className="audit-stage-transition">
-                                    <span className="audit-stage-tag">{fromLabel}</span>
-                                    <span className="audit-stage-arrow">→</span>
-                                    <span className="audit-stage-tag active">{toLabel}</span>
-                                  </div>
-                                )}
-                                {isAssignment && (
-                                  <span className="audit-text-main">
-                                    Assigned to <strong>{act.assigned_to === 'unassigned' ? 'Unassigned' : act.assigned_to}</strong>
-                                  </span>
-                                )}
-                                {isArrival && (
-                                  <div className="audit-arrival-info">
-                                    <span>{act.source || selectedLead.form_name || selectedLead.source || 'Meta Ad Campaign'}</span>
-                                    {selectedLead.custom_fields && Object.keys(selectedLead.custom_fields).length > 0 && (
-                                      <span className="audit-field-count">
-                                        ({Object.keys(selectedLead.custom_fields).length} form answers)
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                                {!isWhatsApp && !isEmail && !isStageChange && !isAssignment && !isArrival && (
-                                  <span>{act.details || 'Lead modified'}</span>
-                                )}
-                              </td>
-                              <td className="audit-cell-user">
-                                {act.user_name || (isArrival ? 'System (Webhook)' : isAssignment ? 'Lead Routing' : 'Admin')}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="lead-modal-footer lead-properties-footer">
-                <div className="lead-properties-footer-left">
-                  <div className="lead-footer-segmented-toggle">
-                    <button
-                      type="button"
-                      className={`lead-footer-toggle-btn ${leadDetailTab === 'details' ? 'active' : ''}`}
-                      onClick={() => setLeadDetailTab('details')}
-                    >
-                      Properties
-                    </button>
-                    <button
-                      type="button"
-                      className={`lead-footer-toggle-btn ${leadDetailTab === 'activity' ? 'active' : ''}`}
-                      onClick={() => setLeadDetailTab('activity')}
-                    >
-                      <span>Activity</span>
-                      {leadActivities.length > 0 && (
-                        <span className="lead-footer-toggle-badge">{leadActivities.length}</span>
-                      )}
-                    </button>
-                  </div>
-                  {filterType === 'followups' ? (
-                    selectedLeadFollowUp && canDeleteFollowUp(currentUser, selectedLeadFollowUp, selectedLead) && (
-                      <button
-                        type="button"
-                        className="lead-detail-delete-btn"
-                        onClick={() =>
-                          setFollowUpToDelete({
-                            lead: selectedLead,
-                            followUp: selectedLeadFollowUp
-                          })
-                        }
-                        title="Remove follow-up"
-                      >
-                        <Trash2 size={13} strokeWidth={2} />
-                        <span>Delete Follow-up</span>
-                      </button>
-                    )
-                  ) : (
-                    canDeleteLead && (
-                      <button
-                        type="button"
-                        className="lead-detail-delete-btn"
-                        onClick={() => setLeadToDelete(selectedLead)}
-                        title="Delete lead permanently"
-                      >
-                        <Trash2 size={13} strokeWidth={2} />
-                        <span>Delete Lead</span>
-                      </button>
-                    )
-                  )}
-                </div>
-                <button
-                  type="button"
-                  className="lead-modal-submit-btn"
-                  onClick={() => closeDetailModal()}
-                >
-                  Done
-                </button>
-              </div>
-                </>
-              )}
-            </div>
-          </div>,
-          document.body
-        )}
+        {/* Centered Lead Details Properties Table Modal (Shared Component) */}
+        <LeadDetailsModal
+          isOpen={isDetailOpen}
+          lead={selectedLead}
+          onClose={() => closeDetailModal()}
+          currentUser={currentUser}
+          leads={leads}
+          pipelinesList={pipelinesList}
+          columns={columns}
+          teamMembers={teamMembers}
+          followUps={followUps}
+          selectedLeadFollowUp={selectedLeadFollowUp}
+          leadActivities={leadActivities}
+          isLoadingActivities={isLoadingActivities}
+          filterType={filterType}
+          pipelineType={effectivePipelineType}
+          detailBackdropRef={detailBackdropRef}
+          detailModalRef={detailModalRef}
+          morphHasOrigin={morphHasOrigin}
+          isDetailClosing={isDetailClosing}
+          onUpdateStage={handleUpdateLeadStage}
+          onAssignLead={handleAssignLead}
+          onUpdateNotes={handleUpdateLeadNotes}
+          onUpdateCustomProperty={handleUpdateCustomProperty}
+          onRequestDeleteLead={(leadObj) => setLeadToDelete(leadObj)}
+          onRequestDeleteFollowUp={(payload) => setFollowUpToDelete(payload)}
+          onOpenRescheduleModal={openRescheduleModal}
+          onRefreshFollowUps={() => {
+            fetchFollowUps().then((data) => setFollowUps(data));
+          }}
+        />
 
         {/* Custom Delete Confirmation Modal */}
         {leadToDelete && createPortal(

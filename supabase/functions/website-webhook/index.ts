@@ -1,6 +1,7 @@
 import { corsHeaders, createServiceClients, jsonResponse } from "../_shared/authBridge.ts";
 import { isCompanySubscriptionActive } from "../_shared/billing.ts";
 import { resolveCompanyLeadAssignee } from "../_shared/leadDistribution.ts";
+import { dispatchEntryStageAutomations } from "../_shared/stageAutomations.ts";
 
 Deno.serve(async (req) => {
   // 1. Handle CORS preflight
@@ -318,7 +319,7 @@ Deno.serve(async (req) => {
 
       let { data: scopedPipeline } = await adminClient
         .from("pipelines")
-        .select("id")
+        .select("id, stages, stage_automations")
         .eq("id", targetPipelineId)
         .eq("company_id", companyId)
         .maybeSingle();
@@ -327,7 +328,7 @@ Deno.serve(async (req) => {
         // Fallback if pipeline was deleted
         const { data: fallbackPipe } = await adminClient
           .from("pipelines")
-          .select("id")
+          .select("id, stages, stage_automations")
           .eq("company_id", companyId)
           .order("is_default", { ascending: false })
           .limit(1)
@@ -617,6 +618,21 @@ Deno.serve(async (req) => {
       console.log(
         `[Website Webhook] Created lead ${insertedLead.id} for company=${companyId} ("${leadName}") -> Pipeline ${targetPipelineId}`
       );
+
+      // Dispatch entry-stage automations once server-side (with atomic dedup lock)
+      await dispatchEntryStageAutomations({
+        adminClient,
+        companyId,
+        targetPipe: scopedPipeline,
+        entryStage,
+        insertedLead,
+        leadName: finalName,
+        leadEmail: finalEmail,
+        leadPhone: finalPhone,
+        leadCity: finalCity,
+        customFields,
+        logPrefix: "[Website Webhook]",
+      });
 
       return jsonResponse({
         success: true,

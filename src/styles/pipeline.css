@@ -614,6 +614,7 @@
 
 /* Tabs in Sub-Sidebar */
 .pipeline-config-nav-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -623,6 +624,8 @@
 }
 
 .pipeline-config-nav-btn {
+  position: relative;
+  z-index: 2;
   width: 100%;
   display: flex;
   align-items: center;
@@ -654,12 +657,12 @@
 }
 
 .pipeline-config-nav-btn:hover:not(.active) {
-  background-color: var(--color-gray-200, #e4e4e7);
+  background-color: transparent;
   color: var(--color-black, #09090b);
 }
 
 .pipeline-config-nav-btn.active {
-  background-color: #0b0b0e;
+  background-color: transparent;
   color: var(--color-white, #ffffff);
   font-weight: var(--font-weight-medium, 500);
 }

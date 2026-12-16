@@ -54,7 +54,7 @@
   bottom: 0;
   width: 52px;
   height: 52px;
-  background-color: #0f172a;
+  background-color: #454545;
   border-radius: 17px;
   box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25);
   z-index: 1;
@@ -74,12 +74,12 @@
   justify-content: center;
   position: relative;
   z-index: 2;
-  transform: translate(-3px, -3px);
+  transform: translate(-1px, -1px);
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
 .container-wrap:hover .card {
-  transform: translate(-4px, -4px);
+  transform: translate(-3px, -3px);
   box-shadow:
     0 10px 25px rgba(0, 0, 60, 0.12),
     inset 0 0 10px rgba(255, 255, 255, 0.8);
@@ -185,6 +185,7 @@
   width: 9px;
   height: 20px;
   background-color: #ffffff;
+  border: 0.2px solid gray;
   border-radius: 6px;
   animation: animate-eyes 10s infinite linear;
   transition: all 0.3s ease;
@@ -199,7 +200,7 @@
 
 .eyes.happy svg {
   width: 26px;
-  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.9));
+  filter: brightness(.5);
 }
 
 .container-wrap:hover .eyes .eye {
@@ -246,8 +247,12 @@
   height: min(740px, calc(100dvh - 44px));
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  overflow: visible;
+  gap: 0;
+  background-color: #ffffff;
+  border: 1px solid #b0b0b0;
+  border-radius: 16px;
+  box-shadow: 0 24px 54px -16px rgba(15, 23, 42, 0.26);
+  overflow: hidden;
   animation: crmAiModalScaleIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   font-family: var(--font-family, 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif);
 }
@@ -285,9 +290,6 @@
   display: flex;
   flex-direction: column;
   background-color: #ffffff;
-  border: 1px solid #b0b0b0;
-  border-radius: 14px;
-  box-shadow: 0 24px 54px -16px rgba(15, 23, 42, 0.26);
   transition: opacity 0.16s ease 0.05s;
 }
 
@@ -1082,9 +1084,8 @@
 
 /* Command Modal Footer Input Bar — sits outside the model card */
 .crm-ai-modal-footer {
-  padding: 0px 12px;
-  background: transparent;
-  border-top: none;
+  padding: 12px 18px 16px;
+  background: #ffffff;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -1145,18 +1146,11 @@
     #34a853 288deg,
     #4285f4 360deg
   );
-  filter: blur(8px);
   opacity: 0.55;
   z-index: -1;
   pointer-events: none;
-  animation: crmAiGlowSpin 7s linear infinite;
+  animation: crmAiGlowSpin 3s linear infinite;
   transition: opacity 0.35s ease, filter 0.35s ease;
-}
-
-.crm-ai-input-island:focus-within::before {
-  opacity: 0.92;
-  filter: blur(10px);
-  animation-duration: 4.5s;
 }
 
 .crm-ai-input-island .crm-ai-input-shell {
@@ -1164,15 +1158,14 @@
   align-items: center;
   border-radius: 26px;
   border: 1px solid rgba(15, 23, 42, 0.08);
-  padding: 8px 9px 8px 20px;
+  padding: 4px 8px 4px 20px;
   background: #ffffff;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .crm-ai-input-island .crm-ai-input-shell:focus-within {
-  border-color: rgba(66, 133, 244, 0.45);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 0 0 4px rgba(66, 133, 244, 0.1);
+  border-color: transparent;
 }
 
 .crm-ai-input-island .crm-ai-input-shell textarea {
@@ -1203,14 +1196,14 @@
 .crm-ai-input-row .crm-ai-send-btn-labeled {
   flex-shrink: 0;
   width: auto;
-  height: 44px;
+  height: 36px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 0 20px;
+  gap: 6px;
+  padding: 0 16px;
   border: none;
-  border-radius: 22px;
+  border-radius: 18px;
   background: #0f172a;
   color: #ffffff;
   font-family: inherit;

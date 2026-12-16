@@ -21,6 +21,8 @@
   justify-content: space-between;
   padding: 0 var(--spacing-xl);
   flex-shrink: 0;
+  transition: height 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 0.22s ease;
 }
 
 .header-left-cluster {
@@ -79,7 +81,7 @@
 .header-right-cluster {
   display: flex;
   align-items: center;
-  gap: var(--spacing-md);
+  gap: var(--spacing-sm);
 }
 
 .header-icon-btn {
@@ -215,6 +217,22 @@
   flex-direction: column;
   justify-content: space-between;
   overflow-y: auto;
+  overflow-x: hidden;
+  transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+              min-width 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+              max-width 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+              padding 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+              margin-left 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.3s ease;
+}
+
+.dashboard-sidebar-left .nav-item-btn span:not(.nav-item-badge) {
+  white-space: nowrap;
+  overflow: hidden;
+  opacity: 1;
+  max-width: 160px;
+  transition: opacity 0.18s ease 0.12s, max-width 0s;
 }
 
 /* Collapsed Main Sidebar (When in Settings/Admin) */
@@ -244,7 +262,10 @@
 }
 
 .dashboard-sidebar-left.collapsed .nav-item-btn span:not(.nav-item-badge) {
-  display: none;
+  opacity: 0;
+  max-width: 0;
+  pointer-events: none;
+  transition: opacity 0.08s ease, max-width 0s linear 0.08s;
 }
 
 .dashboard-sidebar-left.collapsed .nav-item-btn .nav-item-badge {
@@ -310,14 +331,46 @@
 }
 
 .nav-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
   list-style: none;
 }
 
+.nav-hover-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 48px;
+  border-radius: var(--radius-standard);
+  background-color: var(--color-gray-200);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.nav-hover-pill.is-idle {
+  transition: opacity 0.16s ease;
+}
+
+.nav-active-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 48px;
+  border-radius: var(--radius-standard);
+  background-color: #0b0b0e;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  pointer-events: none;
+  z-index: 1;
+}
+
 .nav-item-btn {
   position: relative;
+  z-index: 2;
   width: 100%;
   display: flex;
   align-items: center;
@@ -348,14 +401,41 @@
 }
 
 .nav-item-btn:hover {
-  background-color: var(--color-gray-200);
+  background-color: transparent;
   color: var(--color-black);
 }
 
 .nav-item-btn.active {
-  background-color: #0b0b0e;
+  background-color: transparent;
   color: var(--color-white);
   font-weight: var(--font-weight-medium);
+}
+
+.nav-item-btn.active:hover {
+  background-color: transparent;
+  color: var(--color-white);
+}
+
+.sidebar-bottom-item .nav-item-btn:hover:not(.active) {
+  background-color: var(--color-gray-200);
+  color: var(--color-black);
+}
+
+.sidebar-bottom-item .nav-item-btn.active,
+.sidebar-bottom-item .nav-item-btn.active:hover {
+  background-color: #0b0b0e;
+  color: var(--color-white);
+}
+
+.sidebar-bottom-item .nav-item-btn:hover:not(.active) {
+  background-color: var(--color-gray-200);
+  color: var(--color-black);
+}
+
+.sidebar-bottom-item .nav-item-btn.active,
+.sidebar-bottom-item .nav-item-btn.active:hover {
+  background-color: #0b0b0e;
+  color: var(--color-white);
 }
 
 .nav-item-btn.active svg {
@@ -442,6 +522,54 @@
   min-width: 0;
   scrollbar-width: none; /* Firefox */
   -ms-overflow-style: none; /* IE/Edge */
+  transition: border-radius 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.34s ease;
+}
+
+/* ==========================================================================
+   Leads Full-Screen Focus Mode (desktop)
+   - Header collapses, sidebar slides off-canvas, board takes the full viewport
+   - Hovering the left edge briefly slides the sidebar back in as an overlay
+   ========================================================================== */
+.focus-edge-trigger {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  z-index: 65;
+}
+
+@media (min-width: 769px) {
+  .dashboard-root.is-focus-mode .dashboard-header {
+    height: 0;
+    opacity: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .dashboard-root.is-focus-mode .dashboard-sidebar-left {
+    position: relative;
+    z-index: 70;
+    margin-left: -224px;
+  }
+
+  .dashboard-root.is-focus-mode.is-focus-peek .dashboard-sidebar-left {
+    transform: translateX(224px);
+    box-shadow: 10px 0 36px -10px rgba(15, 23, 42, 0.28);
+  }
+
+  .dashboard-root.is-focus-mode .dashboard-main-section {
+    border-radius: 0;
+    border-top-color: transparent;
+    border-left-color: transparent;
+  }
+}
+
+@media (max-width: 768px) {
+  .focus-edge-trigger {
+    display: none;
+  }
 }
 
 .dashboard-main-section::-webkit-scrollbar {
@@ -1643,22 +1771,31 @@
 }
 
 .notif-close-btn {
-  background: transparent;
-  border: none;
-  color: #64748b;
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  display: flex;
+  width: 38px;
+  height: 38px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  border-radius: 8px;
+  border: none;
+  background: var(--color-gray-100, #f0f0f0);
+  color: #6b7280;
   cursor: pointer;
-  transition: all 0.15s ease;
+  padding: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.notif-close-btn svg {
+  transition: transform 0.2s ease;
 }
 
 .notif-close-btn:hover {
-  background-color: #f1f5f9;
-  color: #0f172a;
+  color: #111827;
+}
+
+.notif-close-btn:hover svg {
+  transform: rotate(90deg);
 }
 
 .notif-header-actions-row {

@@ -338,6 +338,9 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
 
   // Sub-tabs inside Pipeline Configure sidebar: 'general' | 'stages' | 'distribution'
   const [configureSubTab, setConfigureSubTab] = useState('stages');
+  const [hoveredPipeTabIdx, setHoveredPipeTabIdx] = useState(null);
+  const [pipeHoverPosIdx, setPipeHoverPosIdx] = useState(0);
+  const [canSlidePipeHover, setCanSlidePipeHover] = useState(false);
 
   const [stages, setStages] = useState([]);
   const [initialStages, setInitialStages] = useState([]);
@@ -2919,58 +2922,68 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
               </div>
 
               {/* Pipeline Configure Tabs List */}
-              <ul className="pipeline-config-nav-list">
-                <li>
-                  <button
-                    type="button"
-                    className={`pipeline-config-nav-btn ${(configureSubTab === 'setup' || configureSubTab === 'general' || configureSubTab === 'targeting') ? 'active' : ''}`}
-                    onClick={() => setConfigureSubTab('setup')}
+              {(() => {
+                const pipeTabs = [
+                  { id: 'setup', label: 'Setup', icon: Sliders, isActive: configureSubTab === 'setup' || configureSubTab === 'general' || configureSubTab === 'targeting' },
+                  { id: 'stages', label: 'Stages', icon: GitFork, isActive: configureSubTab === 'stages' },
+                  { id: 'fields', label: 'Fields', icon: ListFilter, isActive: configureSubTab === 'fields' },
+                  { id: 'distribution', label: 'Distribution', icon: Users, isActive: configureSubTab === 'distribution' },
+                  { id: 'automations', label: 'Automations', icon: Zap, isActive: configureSubTab === 'automations' }
+                ];
+                const activePipeIdx = pipeTabs.findIndex((t) => t.isActive);
+
+                return (
+                  <ul
+                    className="pipeline-config-nav-list"
+                    onMouseLeave={() => {
+                      setHoveredPipeTabIdx(null);
+                      setCanSlidePipeHover(false);
+                    }}
                   >
-                    <Sliders size={20} strokeWidth={1.75} />
-                    <span>Setup</span>
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    className={`pipeline-config-nav-btn ${configureSubTab === 'stages' ? 'active' : ''}`}
-                    onClick={() => setConfigureSubTab('stages')}
-                  >
-                    <GitFork size={20} strokeWidth={1.75} />
-                    <span>Stages</span>
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    className={`pipeline-config-nav-btn ${configureSubTab === 'fields' ? 'active' : ''}`}
-                    onClick={() => setConfigureSubTab('fields')}
-                  >
-                    <ListFilter size={20} strokeWidth={1.75} />
-                    <span>Fields</span>
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    className={`pipeline-config-nav-btn ${configureSubTab === 'distribution' ? 'active' : ''}`}
-                    onClick={() => setConfigureSubTab('distribution')}
-                  >
-                    <Users size={20} strokeWidth={1.75} />
-                    <span>Distribution</span>
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    className={`pipeline-config-nav-btn ${configureSubTab === 'automations' ? 'active' : ''}`}
-                    onClick={() => setConfigureSubTab('automations')}
-                  >
-                    <Zap size={20} strokeWidth={1.75} />
-                    <span>Automations</span>
-                  </button>
-                </li>
-              </ul>
+                    <li
+                      className={`nav-hover-pill ${canSlidePipeHover ? '' : 'is-idle'}`}
+                      aria-hidden="true"
+                      style={{
+                        transform: `translateY(${pipeHoverPosIdx * 56}px)`,
+                        opacity: hoveredPipeTabIdx !== null && hoveredPipeTabIdx !== activePipeIdx ? 1 : 0
+                      }}
+                    />
+                    <li
+                      className="nav-active-pill"
+                      aria-hidden="true"
+                      style={{
+                        transform: `translateY(${Math.max(0, activePipeIdx) * 56}px)`,
+                        opacity: activePipeIdx >= 0 ? 1 : 0
+                      }}
+                    />
+                    {pipeTabs.map((tab, idx) => {
+                      const TabIcon = tab.icon;
+                      return (
+                        <li key={tab.id}>
+                          <button
+                            type="button"
+                            className={`pipeline-config-nav-btn ${tab.isActive ? 'active' : ''}`}
+                            onMouseEnter={() => {
+                              setPipeHoverPosIdx(idx);
+                              if (hoveredPipeTabIdx === null) {
+                                setCanSlidePipeHover(false);
+                                setHoveredPipeTabIdx(idx);
+                                setTimeout(() => setCanSlidePipeHover(true), 20);
+                              } else {
+                                setHoveredPipeTabIdx(idx);
+                              }
+                            }}
+                            onClick={() => setConfigureSubTab(tab.id)}
+                          >
+                            <TabIcon size={20} strokeWidth={1.75} />
+                            <span>{tab.label}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                );
+              })()}
 
               {/* Bottom Back Button */}
               <div className="pipeline-config-bottom-back">

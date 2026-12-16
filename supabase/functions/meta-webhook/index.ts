@@ -9,6 +9,7 @@ import {
 } from "../_shared/authBridge.ts";
 import { isCompanySubscriptionActive } from "../_shared/billing.ts";
 import { resolveCompanyLeadAssignee } from "../_shared/leadDistribution.ts";
+import { dispatchEntryStageAutomations } from "../_shared/stageAutomations.ts";
 
 async function verifyMetaSignature(
   rawBody: string,
@@ -256,191 +257,22 @@ async function ingestMetaLead({
     `${logPrefix} Saved lead ${insertedLead?.id} for company=${companyId} -> Pipeline ${targetPipelineId} (Stage: ${entryStage}, Assigned: ${assignedTo})`
   );
 
-  // Stage Automations (scoped strictly to companyId)
+  // Stage Automations (scoped strictly to companyId with atomic deduplication lock)
   if (allowAutomations && insertedLead?.id && Array.isArray(targetPipe.stage_automations)) {
-    try {
-      const auto = targetPipe.stage_automations.find(
-        (a: any) => a.stage_id === entryStage
-      );
-      const stageObj = (targetPipe.stages || []).find((s: any) => s.id === entryStage);
-      const stageName = stageObj?.label || entryStage;
-
-      // 1. Automated Email Dispatch (tenant Resend credentials only)
-      if (auto?.email_active && auto.email_template_id && leadEmail) {
-        try {
-          const { data: emailSettings } = await adminClient
-            .from("email_settings")
-            .select("api_key, from_name, from_email, reply_to, is_connected")
-            .eq("company_id", companyId)
-            .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
-
-          const { data: template } = await adminClient
-            .from("email_templates")
-            .select("id, name, subject, body_html")
-            .eq("id", auto.email_template_id)
-            .eq("company_id", companyId)
-            .limit(1)
-            .maybeSingle();
-
-          if (emailSettings?.is_connected !== false && emailSettings?.api_key && template) {
-            let finalSubject = template.subject || "Welcome";
-            let finalHtml = template.body_html || "";
-
-            const mergeVars: Record<string, string> = {
-              "{{name}}": leadName || "",
-              "{{company}}": customFields["Company"] || leadCity || "",
-              "{{phone}}": leadPhone || "",
-              "{{stage}}": stageName,
-            };
-
-            for (const [k, v] of Object.entries(mergeVars)) {
-              finalSubject = finalSubject.replaceAll(k, v);
-              finalHtml = finalHtml.replaceAll(k, v);
-            }
-
-            const senderFrom = `${emailSettings.from_name || "simplecrm"} <${emailSettings.from_email || "onboarding@resend.dev"}>`;
-            const resendRes = await fetch("https://api.resend.com/emails", {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${emailSettings.api_key.trim()}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                from: senderFrom,
-                to: [leadEmail.trim()],
-                reply_to: emailSettings.reply_to?.trim() || undefined,
-                subject: finalSubject,
-                html: finalHtml,
-              }),
-            });
-
-            const resendJson = await resendRes.json().catch(() => ({}));
-            const emailStatus = resendRes.ok ? "sent" : "failed";
-
-            await adminClient.from("email_logs").insert({
-              company_id: companyId,
-              lead_id: insertedLead.id,
-              lead_name: leadName,
-              lead_email: leadEmail,
-              pipeline_id: targetPipe.id,
-              stage_id: entryStage,
-              template_name: template.name,
-              subject: finalSubject,
-              body: finalHtml,
-              status: emailStatus,
-              error_message: resendRes.ok ? null : resendJson?.message || "Resend error",
-              is_automated: true,
-            });
-
-            await adminClient.from("lead_activities").insert({
-              company_id: companyId,
-              lead_id: insertedLead.id,
-              lead_name: leadName,
-              type: "email_sent",
-              to_stage: entryStage,
-              details: `Automated Email "${template.name}" sent to ${leadEmail} on entering stage "${stageName}"`,
-              user_name: "Automation",
-            });
-          }
-        } catch (emailErr: any) {
-          console.error(
-            `${logPrefix} Automated email error:`,
-            emailErr?.message || emailErr
-          );
-        }
-      }
-
-      // 2. Automated WhatsApp Dispatch (strictly using tenantMetaConfig)
-      if (auto?.is_active && auto.template_name && leadPhone) {
-        try {
-          const waToken = tenantMetaConfig?.whatsapp_access_token?.trim();
-          const waPhoneId = tenantMetaConfig?.whatsapp_phone_number_id?.trim();
-
-          if (waToken && waPhoneId) {
-            let cleanPhone = leadPhone.replace(/[^0-9]/g, "");
-            if (cleanPhone.length === 10) cleanPhone = "91" + cleanPhone;
-
-            let langCode = "en_US";
-            if (Array.isArray(tenantMetaConfig?.whatsapp_templates)) {
-              const tmpl = tenantMetaConfig.whatsapp_templates.find(
-                (t: any) => t.name === auto.template_name
-              );
-              if (tmpl?.language) langCode = tmpl.language;
-            } else if (auto.language_code) {
-              langCode = auto.language_code;
-            }
-
-            const templatePayload: any = {
-              name: auto.template_name,
-              language: { code: langCode },
-            };
-
-            if (auto.template_name !== "hello_world") {
-              templatePayload.components = [
-                {
-                  type: "body",
-                  parameters: [{ type: "text", text: leadName || "there" }],
-                },
-              ];
-            }
-
-            const waRes = await fetch(
-              `https://graph.facebook.com/v21.0/${waPhoneId}/messages`,
-              {
-                method: "POST",
-                headers: {
-                  Authorization: `Bearer ${waToken}`,
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                  messaging_product: "whatsapp",
-                  to: cleanPhone,
-                  type: "template",
-                  template: templatePayload,
-                }),
-              }
-            );
-
-            const waJson = await waRes.json().catch(() => ({}));
-            if (waRes.ok) {
-              await adminClient.from("lead_activities").insert({
-                company_id: companyId,
-                lead_id: insertedLead.id,
-                lead_name: leadName,
-                type: "whatsapp_sent",
-                to_stage: entryStage,
-                details: `Automated WhatsApp "${auto.template_name}" sent to ${cleanPhone} on entering stage "${stageName}"`,
-                user_name: "Automation",
-              });
-            } else {
-              const errMsg =
-                waJson?.error?.message || `WhatsApp API error (${waRes.status})`;
-              await adminClient.from("lead_activities").insert({
-                company_id: companyId,
-                lead_id: insertedLead.id,
-                lead_name: leadName,
-                type: "whatsapp_failed",
-                to_stage: entryStage,
-                details: `Automated WhatsApp "${auto.template_name}" failed: ${errMsg}`,
-                user_name: "Automation",
-              });
-            }
-          }
-        } catch (waErr: any) {
-          console.error(
-            `${logPrefix} Automated WhatsApp error:`,
-            waErr?.message || waErr
-          );
-        }
-      }
-    } catch (autoErr: any) {
-      console.error(
-        `${logPrefix} Stage automations error:`,
-        autoErr?.message || autoErr
-      );
-    }
+    await dispatchEntryStageAutomations({
+      adminClient,
+      companyId,
+      targetPipe,
+      entryStage,
+      insertedLead,
+      leadName,
+      leadEmail,
+      leadPhone,
+      leadCity,
+      customFields,
+      tenantMetaConfig,
+      logPrefix,
+    });
   }
 
   return { inserted: true, leadId: insertedLead?.id };
