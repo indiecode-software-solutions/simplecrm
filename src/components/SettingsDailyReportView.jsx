@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, Printer } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Calendar, Check, ChevronLeft, ChevronRight, Mail, Printer, Send, X } from 'lucide-react';
+import html2canvas from 'html2canvas';
+import { jsPDF } from 'jspdf';
 import CustomSelect from './common/CustomSelect';
 import Skeleton from './common/Skeleton';
 import WorkReportDocument from './WorkReportDocument';
@@ -8,8 +11,11 @@ import {
   addDaysYmd,
   addMonthsYmd,
   fetchWorkReportData,
+  fetchWorkReportSchedules,
   getDateStrInTimeZone,
-  getReportTypeMeta
+  getReportTypeMeta,
+  sendActiveWorkReportEmail,
+  updateWorkReportSchedules
 } from '../lib/dailyReport';
 import '../styles/leads.css';
 import '../styles/admin.css';
@@ -39,6 +45,240 @@ function getPrintFileName(report) {
     .trim();
 }
 
+function WorkReportSkeleton({ reportType }) {
+  const meta = getReportTypeMeta(reportType);
+  const docTitle = meta?.title || 'DAILY WORK REPORT';
+  const isPerformance = meta?.mode === 'performance';
+
+  const metricLabels = [
+    'NEW LEADS',
+    'ACTIVITIES',
+    'COMPLETED',
+    'OVERDUE',
+    'TOTAL LEADS',
+    'UNTOUCHED >24H',
+    'DUE IN PERIOD',
+    'STAGE MOVES'
+  ];
+
+  return (
+    <div className="report-workspace" aria-busy="true" aria-label="Loading work report">
+      <div className="report-pages">
+        <article className="report-page">
+          <div className="report-page-content">
+            <h1 className="report-doc-title">{docTitle}</h1>
+
+            <div className="report-meta-grid">
+              <div className="report-meta-cell">
+                <strong>REPORT FOR : </strong>
+                <Skeleton width="150px" height="13px" borderRadius="2px" style={{ display: 'inline-block', verticalAlign: 'middle' }} />
+              </div>
+              <div className="report-meta-cell">
+                <strong>PERIOD : </strong>
+                <Skeleton width="92px" height="13px" borderRadius="2px" style={{ display: 'inline-block', verticalAlign: 'middle' }} />
+              </div>
+              <div className="report-meta-cell">
+                <strong>DATE RANGE : </strong>
+                <Skeleton width="104px" height="13px" borderRadius="2px" style={{ display: 'inline-block', verticalAlign: 'middle' }} />
+              </div>
+              <div className="report-meta-cell">
+                <strong>ACTIVITIES IN PERIOD : </strong>
+                <Skeleton width="30px" height="13px" borderRadius="2px" style={{ display: 'inline-block', verticalAlign: 'middle' }} />
+              </div>
+            </div>
+
+            <section className="report-section">
+              <h3 className="report-section-title">EXECUTIVE SUMMARY</h3>
+              <div className="report-section-body is-padded" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <Skeleton width="95%" height="14px" borderRadius="2px" />
+                <Skeleton width="54%" height="14px" borderRadius="2px" />
+              </div>
+            </section>
+
+            <section className="report-section">
+              <h3 className="report-section-title">KEY METRICS</h3>
+              <div className="report-metrics-grid">
+                {metricLabels.map((label) => (
+                  <div key={label} className="report-metric-cell">
+                    <Skeleton width="36px" height="24px" borderRadius="2px" style={{ margin: '0 auto 5px' }} />
+                    <div className="report-metric-label">{label}</div>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {isPerformance ? (
+              <section className="report-section">
+                <h3 className="report-section-title">TEAM PERFORMANCE</h3>
+                <div className="report-section-body">
+                  <div className="report-table-wrap">
+                    <table className="report-doc-table">
+                      <thead>
+                        <tr>
+                          <th>MEMBER</th>
+                          <th style={{ textAlign: 'right' }}>NEW LEADS</th>
+                          <th style={{ textAlign: 'right' }}>ACTIVITIES</th>
+                          <th style={{ textAlign: 'right' }}>COMPLETED</th>
+                          <th style={{ textAlign: 'right' }}>OVERDUE</th>
+                          <th style={{ textAlign: 'right' }}>STAGE MOVES</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[118, 96, 108, 92].map((nameW, idx) => (
+                          <tr key={idx}>
+                            <td><Skeleton width={`${nameW}px`} height="13px" borderRadius="2px" /></td>
+                            <td className="is-num"><Skeleton width="26px" height="13px" borderRadius="2px" style={{ marginLeft: 'auto' }} /></td>
+                            <td className="is-num"><Skeleton width="26px" height="13px" borderRadius="2px" style={{ marginLeft: 'auto' }} /></td>
+                            <td className="is-num"><Skeleton width="26px" height="13px" borderRadius="2px" style={{ marginLeft: 'auto' }} /></td>
+                            <td className="is-num"><Skeleton width="26px" height="13px" borderRadius="2px" style={{ marginLeft: 'auto' }} /></td>
+                            <td className="is-num"><Skeleton width="26px" height="13px" borderRadius="2px" style={{ marginLeft: 'auto' }} /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </section>
+            ) : (
+              <>
+                <section className="report-section">
+                  <h3 className="report-section-title">PIPELINE BREAKDOWN</h3>
+                  <div className="report-pipeline-columns">
+                    <div className="report-pipeline-col">
+                      <div className="report-pipeline-card">
+                        <div className="report-pipeline-card-head">
+                          <Skeleton width="86px" height="13px" borderRadius="2px" />
+                          <Skeleton width="22px" height="13px" borderRadius="2px" />
+                        </div>
+                        <div className="report-pipeline-card-body">
+                          {[130, 104, 88, 96].map((w, idx) => (
+                            <div key={idx} className="report-pipeline-stage-row">
+                              <Skeleton width={`${w}px`} height="12px" borderRadius="2px" />
+                              <Skeleton width="18px" height="12px" borderRadius="2px" />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="report-pipeline-col">
+                      <div className="report-pipeline-card">
+                        <div className="report-pipeline-card-head">
+                          <Skeleton width="72px" height="13px" borderRadius="2px" />
+                          <Skeleton width="22px" height="13px" borderRadius="2px" />
+                        </div>
+                        <div className="report-pipeline-card-body">
+                          {[120, 98].map((w, idx) => (
+                            <div key={idx} className="report-pipeline-stage-row">
+                              <Skeleton width={`${w}px`} height="12px" borderRadius="2px" />
+                              <Skeleton width="18px" height="12px" borderRadius="2px" />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="report-pipeline-card">
+                        <div className="report-pipeline-card-head">
+                          <Skeleton width="84px" height="13px" borderRadius="2px" />
+                          <Skeleton width="16px" height="13px" borderRadius="2px" />
+                        </div>
+                        <div className="report-pipeline-card-body">
+                          <div className="report-pipeline-stage-row">
+                            <Skeleton width="136px" height="12px" borderRadius="2px" />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="report-section">
+                  <h3 className="report-section-title">ACTIVITY BREAKDOWN</h3>
+                  <div className="report-section-body">
+                    <div className="report-table-wrap">
+                      <table className="report-doc-table">
+                        <thead>
+                          <tr>
+                            <th>TYPE</th>
+                            <th style={{ textAlign: 'right' }}>COUNT</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {[92, 76].map((w, idx) => (
+                            <tr key={idx}>
+                              <td><Skeleton width={`${w}px`} height="13px" borderRadius="2px" /></td>
+                              <td className="is-num"><Skeleton width="22px" height="13px" borderRadius="2px" style={{ marginLeft: 'auto' }} /></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="report-section">
+                  <h3 className="report-section-title">PRIORITY FOLLOW-UPS</h3>
+                  <div className="report-section-body">
+                    <div className="report-table-wrap">
+                      <table className="report-doc-table">
+                        <thead>
+                          <tr>
+                            <th>LEAD</th>
+                            <th>DUE</th>
+                            <th style={{ textAlign: 'right' }}>STATUS</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {[110, 128].map((w, idx) => (
+                            <tr key={idx}>
+                              <td><Skeleton width={`${w}px`} height="13px" borderRadius="2px" /></td>
+                              <td><Skeleton width="116px" height="13px" borderRadius="2px" /></td>
+                              <td style={{ textAlign: 'right' }}>
+                                <Skeleton width="58px" height="18px" borderRadius="2px" style={{ marginLeft: 'auto' }} />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </section>
+              </>
+            )}
+          </div>
+          <div className="report-page-footer">
+            <span>{docTitle} - Page 1</span>
+          </div>
+        </article>
+      </div>
+
+      <aside className="report-page-nav" aria-hidden="true">
+        <div className="report-page-nav-track">
+          {[1, 2].map((pageNum) => (
+            <div key={pageNum} className={`report-thumb${pageNum === 1 ? ' is-active' : ''}`}>
+              <div className="report-thumb-frame">
+                <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 7 }}>
+                  <Skeleton width="66px" height="5px" borderRadius="1px" style={{ margin: '0 auto 2px' }} />
+                  <Skeleton width="100%" height="14px" borderRadius="1px" />
+                  <Skeleton width="44px" height="4px" borderRadius="1px" />
+                  <Skeleton width="100%" height="16px" borderRadius="1px" />
+                  <Skeleton width="38px" height="4px" borderRadius="1px" />
+                  <Skeleton width="100%" height="26px" borderRadius="1px" />
+                  <Skeleton width="52px" height="4px" borderRadius="1px" />
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                    <Skeleton width="100%" height="34px" borderRadius="1px" />
+                    <Skeleton width="100%" height="26px" borderRadius="1px" />
+                  </div>
+                  <Skeleton width="100%" height="22px" borderRadius="1px" />
+                </div>
+              </div>
+              <span className="report-thumb-label">Page {pageNum}</span>
+            </div>
+          ))}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
 export default function SettingsDailyReportView({ currentUser }) {
   const userId = currentUser?.id;
   const companyId = currentUser?.company_id || currentUser?.companyId;
@@ -52,6 +292,7 @@ export default function SettingsDailyReportView({ currentUser }) {
   const [teamMembers, setTeamMembers] = useState([]);
   const [report, setReport] = useState(null);
   const [loadingReport, setLoadingReport] = useState(true);
+  const [reportRevealKey, setReportRevealKey] = useState(0);
   const [error, setError] = useState('');
   const datePickerRef = useRef(null);
   const lastActiveDayIdxRef = useRef(6);
@@ -120,6 +361,7 @@ export default function SettingsDailyReportView({ currentUser }) {
         });
         if (!active) return;
         setReport(data);
+        setReportRevealKey((key) => key + 1);
         if (data?.teamMembers) setTeamMembers(data.teamMembers);
         if (data?.timeZone && data.timeZone !== profileTimeZone) {
           setProfileTimeZone(data.timeZone);
@@ -170,6 +412,137 @@ export default function SettingsDailyReportView({ currentUser }) {
     };
   }, [report]);
 
+  const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [scheduledTypes, setScheduledTypes] = useState([]);
+  const [scheduleScope, setScheduleScope] = useState('all');
+  const [savingSchedules, setSavingSchedules] = useState(false);
+  const [schedulesSaved, setSchedulesSaved] = useState(false);
+  const [sendingActiveEmail, setSendingActiveEmail] = useState(false);
+  const [activeEmailSent, setActiveEmailSent] = useState(false);
+  const [emailModalError, setEmailModalError] = useState('');
+
+  useEffect(() => {
+    if (!isEmailModalOpen || !userId) return;
+    let active = true;
+    setEmailModalError('');
+    fetchWorkReportSchedules(userId)
+      .then((res) => {
+        if (!active) return;
+        setScheduleEnabled(Boolean(res?.enabled));
+        setScheduledTypes(Array.isArray(res?.types) ? res.types : []);
+        setScheduleScope(res?.scope === 'personal' ? 'personal' : 'all');
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isEmailModalOpen, userId]);
+
+  const handleToggleScheduleEnabled = () => {
+    const next = !scheduleEnabled;
+    setScheduleEnabled(next);
+    if (next && scheduledTypes.length === 0) {
+      setScheduledTypes([reportType || 'daily_basic']);
+    }
+  };
+
+  const handleSaveSchedules = async () => {
+    if (savingSchedules || !userId) return;
+    setSavingSchedules(true);
+    setEmailModalError('');
+    setSchedulesSaved(false);
+    try {
+      const saved = await updateWorkReportSchedules(userId, {
+        enabled: scheduleEnabled,
+        types: scheduledTypes,
+        scope: currentUser?.role === 'admin' ? scheduleScope : 'personal'
+      });
+      setScheduleEnabled(Boolean(saved?.enabled));
+      setScheduledTypes(Array.isArray(saved?.types) ? saved.types : scheduledTypes);
+      setScheduleScope(saved?.scope === 'personal' ? 'personal' : 'all');
+      setSchedulesSaved(true);
+      setTimeout(() => setSchedulesSaved(false), 2500);
+    } catch (err) {
+      setEmailModalError(err?.message || 'Failed to save schedule.');
+    } finally {
+      setSavingSchedules(false);
+    }
+  };
+
+  const handleEmailActiveReport = async () => {
+    if (sendingActiveEmail || !userId || !report) return;
+    setSendingActiveEmail(true);
+    setEmailModalError('');
+    setActiveEmailSent(false);
+    try {
+      const pageEls = Array.from(document.querySelectorAll('.report-pages > .report-page'));
+      if (pageEls.length === 0) {
+        throw new Error('Report pages are not ready yet.');
+      }
+
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+      const pageW = pdf.internal.pageSize.getWidth();
+      const pageH = pdf.internal.pageSize.getHeight();
+
+      for (let i = 0; i < pageEls.length; i++) {
+        const canvas = await html2canvas(pageEls[i], {
+          scale: 2,
+          useCORS: true,
+          backgroundColor: '#ffffff',
+          width: 794,
+          height: 1123,
+          windowWidth: 794,
+          windowHeight: 1123,
+          scrollX: 0,
+          scrollY: 0,
+          onclone: (clonedDoc, clonedPage) => {
+            Array.from(clonedDoc.body.children).forEach((el) => {
+              el.style.display = 'none';
+            });
+            const stage = clonedDoc.createElement('div');
+            stage.className = 'report-pages';
+            stage.style.margin = '0';
+            stage.style.padding = '0';
+            stage.style.width = '794px';
+            clonedPage.classList.remove('is-reveal');
+            clonedPage.style.animation = 'none';
+            clonedPage.style.transition = 'none';
+            clonedPage.style.transform = 'none';
+            clonedPage.style.opacity = '1';
+            clonedPage.style.border = 'none';
+            clonedPage.style.borderRadius = '0';
+            clonedPage.style.boxShadow = 'none';
+            clonedPage.style.margin = '0';
+            stage.appendChild(clonedPage);
+            clonedDoc.body.style.margin = '0';
+            clonedDoc.body.style.padding = '0';
+            clonedDoc.body.style.background = '#ffffff';
+            clonedDoc.body.appendChild(stage);
+            clonedDoc.documentElement.scrollTop = 0;
+            clonedDoc.body.scrollTop = 0;
+          }
+        });
+        const imgData = canvas.toDataURL('image/jpeg', 0.94);
+        if (i > 0) pdf.addPage();
+        pdf.addImage(imgData, 'JPEG', 0, 0, pageW, pageH);
+      }
+
+      const dataUri = pdf.output('datauristring');
+      const pdfBase64 = dataUri.split(',')[1] || '';
+      const filename = `Work-Report-${reportType}-${selectedDate}.pdf`;
+      const subject = `${getReportTypeMeta(reportType)?.label || 'Work Report'} — ${report.periodLabel || selectedDate}`;
+
+      await sendActiveWorkReportEmail({ userId, pdfBase64, filename, subject });
+      setActiveEmailSent(true);
+      setTimeout(() => setActiveEmailSent(false), 3000);
+    } catch (err) {
+      setEmailModalError(err?.message || 'Failed to email active report.');
+    } finally {
+      setSendingActiveEmail(false);
+    }
+  };
+
   return (
     <div className="admin-view-container">
       <button
@@ -180,6 +553,15 @@ export default function SettingsDailyReportView({ currentUser }) {
         title="Print / PDF"
       >
         <Printer size={17} strokeWidth={1.85} />
+      </button>
+      <button
+        type="button"
+        className="report-mail-schedule-btn"
+        onClick={() => setIsEmailModalOpen(true)}
+        aria-label="Email or schedule reports"
+        title="Email & Schedule Reports"
+      >
+        <Mail size={17} strokeWidth={1.85} />
       </button>
       <div className="admin-view-inner" style={{ maxWidth: 1040 }}>
         <div className="report-controls">
@@ -305,7 +687,7 @@ export default function SettingsDailyReportView({ currentUser }) {
               options={reportTypeOptions}
             />
 
-            {currentUser?.role === 'admin' ? (
+            {currentUser?.role === 'admin' && (
               <CustomSelect
                 className="report-custom-select report-assignee-select"
                 menuClassName="report-custom-select-menu"
@@ -313,10 +695,6 @@ export default function SettingsDailyReportView({ currentUser }) {
                 onChange={setTargetUserId}
                 options={assigneeOptions}
               />
-            ) : (
-              <span className="report-viewing-label">
-                Viewing: {currentUser?.name || 'My report'}
-              </span>
             )}
           </div>
         </div>
@@ -328,19 +706,237 @@ export default function SettingsDailyReportView({ currentUser }) {
         )}
 
         {loadingReport && !report ? (
-          <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: 12, padding: 28, display: 'flex', flexDirection: 'column', gap: 18 }}>
-            <Skeleton width="280px" height="28px" borderRadius="6px" />
-            <Skeleton width="100%" height="96px" borderRadius="8px" />
-            <Skeleton width="100%" height="120px" borderRadius="8px" />
-            <Skeleton width="100%" height="200px" borderRadius="8px" />
-            <Skeleton width="100%" height="180px" borderRadius="8px" />
-          </div>
+          <WorkReportSkeleton reportType={reportType} />
         ) : report && (
-          <div style={{ opacity: loadingReport ? 0.65 : 1, transition: 'opacity 0.12s ease' }}>
+          <div
+            key={reportRevealKey}
+            className={`report-cinematic-stage${loadingReport ? ' is-refreshing' : ''}`}
+          >
+            <span className="report-cinematic-sweep-wrap" aria-hidden="true">
+              <span className="report-cinematic-sweep" />
+            </span>
             <WorkReportDocument report={report} userId={userId} />
           </div>
         )}
       </div>
+
+      {isEmailModalOpen && createPortal(
+        <div
+          className="admin-modal-backdrop"
+          onClick={() => setIsEmailModalOpen(false)}
+        >
+          <div
+            className="report-mail-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="report-mail-modal-header">
+              <div className="report-mail-modal-title-wrap">
+                <div className="report-mail-modal-icon">
+                  <Mail size={16} strokeWidth={1.85} />
+                </div>
+                <h3 className="report-mail-modal-title">Email &amp; Schedule Reports</h3>
+              </div>
+              <button
+                type="button"
+                className="report-mail-modal-close"
+                onClick={() => setIsEmailModalOpen(false)}
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="report-mail-modal-body">
+              {emailModalError && (
+                <div className="report-mail-error">{emailModalError}</div>
+              )}
+
+              {/* Active Report Immediate Email */}
+              <div className="report-mail-section">
+                <div className="report-mail-section-head">
+                  <span className="report-mail-section-title">Current Report</span>
+                  {currentUser?.email && (
+                    <span className="report-mail-section-meta">To {currentUser.email}</span>
+                  )}
+                </div>
+                <div className="report-mail-card">
+                  <div className="report-mail-active-row">
+                    <div className="report-mail-active-info">
+                      <span className="report-mail-pdf-tag">PDF</span>
+                      <div className="report-mail-active-text">
+                        <div className="report-mail-active-name">
+                          {getReportTypeMeta(reportType)?.label || 'Work Report'}
+                        </div>
+                        <div className="report-mail-active-period">
+                          {report?.periodLabel || selectedDate}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`report-mail-btn-outline ${activeEmailSent ? 'is-sent' : ''}`}
+                      disabled={sendingActiveEmail || !report || !currentUser?.email}
+                      onClick={handleEmailActiveReport}
+                    >
+                      {activeEmailSent ? (
+                        <>
+                          <Check size={13} />
+                          <span>Sent</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send size={13} />
+                          <span>{sendingActiveEmail ? 'Sending...' : 'Email PDF'}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Scheduled Delivery */}
+              <div className="report-mail-section">
+                <div className="report-mail-section-head">
+                  <span className="report-mail-section-title">Scheduled Delivery</span>
+                  <span className="report-mail-time-tag">6:00 PM</span>
+                </div>
+                <div className="report-mail-card">
+                  <div className={`report-mail-toggle-row ${scheduleEnabled ? 'is-open' : ''}`}>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="report-mail-toggle-title">Automatic Email Delivery</div>
+                      <div className="report-mail-toggle-desc">
+                        {scheduleEnabled
+                          ? 'Selected formats deliver at 6:00 PM'
+                          : 'Turn on to schedule daily, weekly, or monthly PDFs'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={scheduleEnabled}
+                      aria-label="Toggle scheduled report delivery"
+                      className={`report-mail-switch ${scheduleEnabled ? 'is-on' : ''}`}
+                      onClick={handleToggleScheduleEnabled}
+                    >
+                      <span className="report-mail-switch-thumb" />
+                    </button>
+                  </div>
+
+                  {scheduleEnabled && currentUser?.role === 'admin' && (
+                    <div className="report-mail-cadence-row">
+                      <div className="report-mail-cadence-label">
+                        <span className="report-mail-cadence-name">Scope</span>
+                        <span className="report-mail-cadence-sub">Admin delivery</span>
+                      </div>
+                      <div className="report-mail-cadence-chips" role="radiogroup" aria-label="Scheduled report scope">
+                        {[
+                          { value: 'all', label: 'All team members' },
+                          { value: 'personal', label: 'Personal' }
+                        ].map((opt) => {
+                          const selected = scheduleScope === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              className={`report-mail-chip ${selected ? 'is-selected' : ''}`}
+                              onClick={() => setScheduleScope(opt.value)}
+                            >
+                              <span className="report-mail-chip-box">
+                                {selected && <Check size={10} strokeWidth={3} />}
+                              </span>
+                              <span>{opt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {scheduleEnabled && [
+                    { granularity: 'daily', title: 'Daily', timing: 'Every day' },
+                    { granularity: 'weekly', title: 'Weekly', timing: 'Every Saturday' },
+                    { granularity: 'monthly', title: 'Monthly', timing: 'Last day of month' }
+                  ].map((group) => {
+                    const formats = WORK_REPORT_TYPES.filter((item) => item.granularity === group.granularity);
+                    return (
+                      <div key={group.granularity} className="report-mail-cadence-row">
+                        <div className="report-mail-cadence-label">
+                          <span className="report-mail-cadence-name">{group.title}</span>
+                          <span className="report-mail-cadence-sub">{group.timing}</span>
+                        </div>
+                        <div className="report-mail-cadence-chips">
+                          {formats.map((item) => {
+                            const checked = scheduledTypes.includes(item.value);
+                            const shortLabel = item.label.replace(/^(Daily|Weekly|Monthly)\s*·\s*/, '');
+                            return (
+                              <button
+                                key={item.value}
+                                type="button"
+                                role="checkbox"
+                                aria-checked={checked}
+                                className={`report-mail-chip ${checked ? 'is-selected' : ''}`}
+                                onClick={() =>
+                                  setScheduledTypes((prev) =>
+                                    prev.includes(item.value)
+                                      ? prev.filter((v) => v !== item.value)
+                                      : [...prev, item.value]
+                                  )
+                                }
+                              >
+                                <span className="report-mail-chip-box">
+                                  {checked && <Check size={10} strokeWidth={3} />}
+                                </span>
+                                <span>{shortLabel}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="report-mail-modal-footer">
+              <span className="report-mail-footer-status">
+                {!scheduleEnabled
+                  ? 'Scheduled delivery is off'
+                  : scheduledTypes.length === 0
+                    ? 'Select at least 1 format'
+                    : `${scheduledTypes.length} ${scheduledTypes.length === 1 ? 'format' : 'formats'} active`}
+              </span>
+              <div className="report-mail-footer-actions">
+                <button
+                  type="button"
+                  className="report-mail-btn-outline"
+                  onClick={() => setIsEmailModalOpen(false)}
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  className="report-mail-btn-primary"
+                  disabled={savingSchedules || (scheduleEnabled && scheduledTypes.length === 0)}
+                  onClick={handleSaveSchedules}
+                >
+                  {schedulesSaved ? (
+                    <>
+                      <Check size={14} />
+                      <span>Saved</span>
+                    </>
+                  ) : (
+                    <span>{savingSchedules ? 'Saving...' : 'Save schedule'}</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }

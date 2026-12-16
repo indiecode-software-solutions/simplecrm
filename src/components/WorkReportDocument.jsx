@@ -288,7 +288,7 @@ function buildReportModel(report, userId) {
           ['ACTIVITIES IN PERIOD', report.activitiesCount]
         ].map(([key, value]) => (
           <div key={key} className="report-meta-cell">
-            <strong>{key}:</strong> <span>{value}</span>
+            <strong>{key} :</strong> <span>{value}</span>
           </div>
         ))}
       </div>
@@ -1058,8 +1058,9 @@ export default function WorkReportDocument({ report, userId }) {
           <div className="report-pages">
             {pages.map((page, pageIndex) => (
               <article
-                className="report-page"
+                className={`report-page${pageIndex < 7 ? ' is-reveal' : ''}`}
                 key={pageIndex}
+                style={{ '--reveal-index': Math.min(pageIndex, 7) }}
                 ref={(el) => {
                   pageRefs.current[pageIndex] = el;
                 }}
@@ -1080,7 +1081,8 @@ export default function WorkReportDocument({ report, userId }) {
                   ref={(el) => {
                     thumbRefs.current[pageIndex] = el;
                   }}
-                  className={`report-thumb${activePage === pageIndex ? ' is-active' : ''}`}
+                  className={`report-thumb${activePage === pageIndex ? ' is-active' : ''}${pageIndex < 8 ? ' is-reveal' : ''}`}
+                  style={{ '--reveal-index': Math.min(pageIndex, 7) }}
                   role="button"
                   tabIndex={0}
                   onClick={() => scrollToPage(pageIndex)}

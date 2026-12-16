@@ -669,3 +669,71 @@ export async function fetchWorkReportData(currentUser, { reportType = 'daily_bas
     teamPerformance
   };
 }
+
+export async function fetchWorkReportSchedules(userId) {
+  if (!userId) return { enabled: false, types: [], scope: 'all' };
+  const { data, error } = await supabase
+    .from('crm_users')
+    .select('report_scheduled_types, report_daily_enabled, report_weekly_enabled, report_monthly_enabled, report_schedule_scope')
+    .eq('id', userId)
+    .single();
+
+  if (error) throw error;
+  const types = Array.isArray(data?.report_scheduled_types) ? data.report_scheduled_types : [];
+  const enabled = Boolean(
+    data?.report_daily_enabled || data?.report_weekly_enabled || data?.report_monthly_enabled
+  );
+  const scope = data?.report_schedule_scope === 'personal' ? 'personal' : 'all';
+  return { enabled, types, scope };
+}
+
+export async function updateWorkReportSchedules(userId, { enabled, types, scope } = {}) {
+  if (!userId) throw new Error('User ID is required');
+  const list = Array.isArray(types) ? types : [];
+  const isEnabled = Boolean(enabled) && list.length > 0;
+  const normalizedScope = scope === 'personal' ? 'personal' : 'all';
+  const { data, error } = await supabase
+    .from('crm_users')
+    .update({
+      report_scheduled_types: list,
+      report_daily_enabled: isEnabled && list.some((t) => t.startsWith('daily_')),
+      report_weekly_enabled: isEnabled && list.some((t) => t.startsWith('weekly_')),
+      report_monthly_enabled: isEnabled && list.some((t) => t.startsWith('monthly_')),
+      report_schedule_scope: normalizedScope
+    })
+    .eq('id', userId)
+    .select('report_scheduled_types, report_daily_enabled, report_weekly_enabled, report_monthly_enabled, report_schedule_scope')
+    .single();
+
+  if (error) throw error;
+  return {
+    enabled: Boolean(
+      data?.report_daily_enabled || data?.report_weekly_enabled || data?.report_monthly_enabled
+    ),
+    types: Array.isArray(data?.report_scheduled_types) ? data.report_scheduled_types : [],
+    scope: data?.report_schedule_scope === 'personal' ? 'personal' : 'all'
+  };
+}
+
+export async function sendActiveWorkReportEmail({ userId, pdfBase64, filename, subject }) {
+  if (!userId) throw new Error('User ID is required');
+  const { data: sessionData } = await supabase.auth.getSession();
+  const token = sessionData?.session?.access_token;
+
+  const { data, error } = await supabase.functions.invoke('daily-work-report', {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    body: {
+      action: 'send_now',
+      userId,
+      pdfBase64,
+      filename,
+      subject
+    }
+  });
+
+  if (error) throw error;
+  if (data && data.success === false) {
+    throw new Error(data.error || 'Failed to send report email.');
+  }
+  return data;
+}
