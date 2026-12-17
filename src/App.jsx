@@ -315,18 +315,8 @@ export default function App() {
 
   // 1. Android APK Download Page
   if (currentPath === '/download' || currentPath === '/download/') {
-    if (isPortalMode && !currentUser) {
-      return (
-        <LoginView
-          onLoginSuccess={handleLoginSuccess}
-          initialEmail={prefillLoginEmail}
-        />
-      );
-    }
     return (
-      <DownloadView
-        onGoToWeb={() => navigateTo(currentUser ? '/dashboard' : (isPortalMode ? '/login' : '/'))}
-      />
+      <DownloadView />
     );
   }
 
