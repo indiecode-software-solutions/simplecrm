@@ -546,6 +546,6 @@ end $$;
 
 select cron.schedule(
   'followup-push-reminder-sweep',
-  '*/15 * * * *',
+  '*/2 * * * *',
   $$select public.trigger_followup_push_sweep();$$
 );

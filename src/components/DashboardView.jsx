@@ -997,6 +997,16 @@ export default function DashboardView({
           setPipelinesList((prev) => prev.map((p) => (p.id === payload.new.id ? payload.new : p)));
         }
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'follow_ups', filter: `company_id=eq.${companyId}` }, (payload) => {
+        if (!isMounted) return;
+        if (payload.eventType === 'INSERT') {
+          setSidebarFollowUps((prev) => prev.some((f) => f.id === payload.new.id) ? prev : [payload.new, ...prev]);
+        } else if (payload.eventType === 'DELETE') {
+          setSidebarFollowUps((prev) => prev.filter((f) => f.id !== payload.old.id));
+        } else if (payload.eventType === 'UPDATE') {
+          setSidebarFollowUps((prev) => prev.map((f) => (f.id === payload.new.id ? payload.new : f)));
+        }
+      })
       .subscribe();
 
     return () => {

@@ -204,6 +204,7 @@ export async function showInstantLocalNotification({
           body: String(body || ''),
           channelId: getChannelIdForEvent(eventType),
           smallIcon: 'ic_launcher',
+          isExactNotification: false,
           schedule: { at: new Date(Date.now() + 250) },
           extra: {
             ...extra,
@@ -438,6 +439,7 @@ export async function syncFollowUpLocalNotifications(followUps = [], leads = [],
           body: `${item.title || 'Follow-up'} with ${leadLabel}`,
           channelId: 'crm_followups',
           smallIcon: 'ic_launcher',
+          isExactNotification: false,
           schedule: { at: new Date(dueMs) },
           extra: {
             kind: 'followup_local',
