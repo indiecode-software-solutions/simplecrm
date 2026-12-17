@@ -5108,7 +5108,7 @@
     overflow-y: hidden !important;
     -webkit-overflow-scrolling: touch !important;
     overscroll-behavior-x: contain;
-    scroll-snap-type: x proximity;
+    scroll-snap-type: none;
     scrollbar-width: none;
     -ms-overflow-style: none;
   }
@@ -5123,7 +5123,7 @@
     flex: 0 0 85vw !important;
     min-width: 85vw !important;
     max-width: 85vw !important;
-    scroll-snap-align: start;
+    scroll-snap-align: none;
     scroll-snap-stop: normal;
   }
 

@@ -1,90 +1,86 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
 
-// Reference custom native Android plugin
+// Reference custom native Android vibration fallback plugin.
 const NativeVibration = registerPlugin('NativeVibration');
 
 const isNative = () => Capacitor.isNativePlatform();
 
-const vibrateNative = async (duration) => {
+// Strong fallback pulse settings used only when the system haptics API fails.
+const FALLBACK_PULSES = {
+  selection: { duration: 45, amplitude: 180 },
+  light: { duration: 75, amplitude: 200 },
+  medium: { duration: 150, amplitude: 255 },
+  heavy: { duration: 300, amplitude: 255 },
+  success: { duration: 160, amplitude: 255 },
+  error: { duration: 300, amplitude: 255 }
+};
+
+const vibrateFallback = async (duration, amplitude) => {
   if (!isNative()) return;
   try {
     if (NativeVibration && NativeVibration.vibrate) {
-      await NativeVibration.vibrate({ duration });
+      await NativeVibration.vibrate({ duration, amplitude });
       return;
     }
+    if (NativeVibration && NativeVibration.impact) {
+      const style = duration >= 250 ? 'HEAVY' : duration >= 120 ? 'MEDIUM' : 'LIGHT';
+      await NativeVibration.impact({ style });
+      return;
+    }
+    await Haptics.vibrate({ duration });
   } catch (e) {
-    console.warn('[Haptics] vibrateNative fallback', e);
+    console.warn('[Haptics] native vibration fallback failed', e);
   }
 };
 
 /**
- * Native phone haptics service.
- * Direct Android Vibrator / VibratorManager hardware access via NativeVibration plugin.
+ * Run the device's system haptics first, and only fall back to raw
+ * vibration-motor pulses if the system haptics call is unavailable or fails.
  */
-export const haptic = {
-  selection: async () => {
-    if (!isNative()) return;
-    try {
-      if (NativeVibration && NativeVibration.vibrate) {
-        await NativeVibration.vibrate({ duration: 40 });
-        return;
-      }
-      await Haptics.selectionChanged();
-    } catch {}
-  },
-
-  light: async () => {
-    if (!isNative()) return;
-    try {
-      if (NativeVibration && NativeVibration.impact) {
-        await NativeVibration.impact({ style: 'LIGHT' });
-        return;
-      }
-      await Haptics.impact({ style: ImpactStyle.Light });
-    } catch {}
-  },
-
-  medium: async () => {
-    if (!isNative()) return;
-    try {
-      if (NativeVibration && NativeVibration.impact) {
-        await NativeVibration.impact({ style: 'MEDIUM' });
-        return;
-      }
-      await Haptics.impact({ style: ImpactStyle.Medium });
-    } catch {}
-  },
-
-  success: async () => {
-    if (!isNative()) return;
-    try {
-      if (NativeVibration && NativeVibration.vibrate) {
-        await NativeVibration.vibrate({ duration: 120 });
-        return;
-      }
-      await Haptics.notification({ type: NotificationType.Success });
-    } catch {}
-  },
-
-  error: async () => {
-    if (!isNative()) return;
-    try {
-      if (NativeVibration && NativeVibration.vibrate) {
-        await NativeVibration.vibrate({ duration: 250 });
-        return;
-      }
-      await Haptics.notification({ type: NotificationType.Error });
-    } catch {}
+const systemFirst = async (systemCall, fallbackKey) => {
+  if (!isNative()) return;
+  try {
+    await systemCall();
+    return;
+  } catch {
+    // Fall through to the vibration-based fallback below.
   }
+  const pulse = FALLBACK_PULSES[fallbackKey] || FALLBACK_PULSES.medium;
+  await vibrateFallback(pulse.duration, pulse.amplitude);
 };
 
-// Also export standalone helper functions from heptic-plugin.md
-export const triggerLight = () => vibrateNative(80);
-export const triggerMedium = () => vibrateNative(150);
-export const triggerHeavy = () => vibrateNative(300);
-export const triggerSuccess = () => vibrateNative(120);
-export const triggerError = () => vibrateNative(250);
-export const triggerSelection = () => vibrateNative(40);
+/**
+ * Native phone haptics service.
+ * Prioritizes system haptics with strong impact styles; falls back to
+ * direct Android Vibrator / VibratorManager access when needed.
+ */
+export const haptic = {
+  selection: () =>
+    systemFirst(() => Haptics.impact({ style: ImpactStyle.Medium }), 'selection'),
+
+  light: () =>
+    systemFirst(() => Haptics.impact({ style: ImpactStyle.Medium }), 'light'),
+
+  medium: () =>
+    systemFirst(() => Haptics.impact({ style: ImpactStyle.Heavy }), 'medium'),
+
+  heavy: () =>
+    systemFirst(() => Haptics.impact({ style: ImpactStyle.Heavy }), 'heavy'),
+
+  success: () =>
+    systemFirst(() => Haptics.notification({ type: NotificationType.Success }), 'success'),
+
+  error: () =>
+    systemFirst(() => Haptics.notification({ type: NotificationType.Error }), 'error')
+};
+
+// Standalone helper functions kept for callers importing them directly.
+export const triggerLight = () => haptic.light();
+export const triggerMedium = () => haptic.medium();
+export const triggerHeavy = () => haptic.heavy();
+export const triggerSuccess = () => haptic.success();
+export const triggerError = () => haptic.error();
+export const triggerSelection = () => haptic.selection();
 
 export default haptic;

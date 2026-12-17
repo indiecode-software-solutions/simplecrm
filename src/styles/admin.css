@@ -2680,6 +2680,17 @@ line-height: 1.2;
               transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.report-page-scale-slot {
+  position: relative;
+  overflow: hidden;
+}
+
+.report-page-scale-inner {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
 .report-cinematic-stage .report-pages > .report-page.is-reveal {
   transform-origin: 50% 0;
   backface-visibility: hidden;
@@ -2932,6 +2943,8 @@ line-height: 1.2;
   left: -10000px;
   top: 0;
   width: 712px;
+  height: 0;
+  overflow: hidden;
   visibility: hidden;
   pointer-events: none;
   z-index: -1;
@@ -3394,6 +3407,18 @@ line-height: 1.2;
     margin: 0 !important;
     padding: 0 !important;
     gap: 0 !important;
+  }
+
+  .report-page-scale-slot {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .report-page-scale-inner {
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    transform: none !important;
   }
 
   .report-page {

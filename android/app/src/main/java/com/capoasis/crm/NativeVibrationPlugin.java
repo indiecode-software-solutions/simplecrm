@@ -18,7 +18,7 @@ public class NativeVibrationPlugin extends Plugin {
         Context ctx = getContext();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-            return vm.getDefaultVibrator();
+            return vm != null ? vm.getDefaultVibrator() : null;
         } else {
             return (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
         }
@@ -27,29 +27,41 @@ public class NativeVibrationPlugin extends Plugin {
     @PluginMethod
     public void vibrate(PluginCall call) {
         int duration = call.getInt("duration", 300);
-        vibrateInternal(call, duration);
+        int amplitude = call.getInt("amplitude", 255);
+        vibrateInternal(call, duration, amplitude);
     }
 
     @PluginMethod
     public void impact(PluginCall call) {
-        // Light=80ms, Medium=160ms, Heavy=300ms
+        // Strong fallback pulses: Light=75ms/200, Medium=150ms/255, Heavy=300ms/255
         String style = call.getString("style", "MEDIUM");
         int duration;
+        int amplitude;
         switch (style != null ? style.toUpperCase() : "MEDIUM") {
-            case "LIGHT":  duration = 80;  break;
-            case "HEAVY":  duration = 300; break;
-            default:       duration = 160; break;
+            case "LIGHT":
+                duration = 75;
+                amplitude = 200;
+                break;
+            case "HEAVY":
+                duration = 300;
+                amplitude = 255;
+                break;
+            default:
+                duration = 150;
+                amplitude = 255;
+                break;
         }
-        vibrateInternal(call, duration);
+        vibrateInternal(call, duration, amplitude);
     }
 
     // Internal helper so impact() can reuse vibrate logic
-    private void vibrateInternal(PluginCall call, int duration) {
+    private void vibrateInternal(PluginCall call, int duration, int amplitude) {
         try {
             Vibrator v = getVibrator();
             if (v != null && v.hasVibrator()) {
+                int safeAmplitude = Math.max(1, Math.min(amplitude, 255));
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    v.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE));
+                    v.vibrate(VibrationEffect.createOneShot(duration, safeAmplitude));
                 } else {
                     v.vibrate(duration);
                 }

@@ -1451,18 +1451,47 @@
   }
 
   .crm-ai-modal-backdrop {
-    padding: 12px;
+    padding: 16px;
     align-items: center;
   }
 
   .crm-ai-command-modal {
-    max-width: 100%;
-    height: calc(100dvh - 24px);
-    gap: 10px;
+    width: 100%;
+    max-width: 430px;
+    height: auto;
+    max-height: min(74dvh, 600px);
+    border-radius: 14px;
+    gap: 0;
   }
 
   .crm-ai-modal-header {
-    padding: 11px 14px;
+    padding: 10px 14px;
+  }
+
+  .crm-ai-modal-scroll {
+    padding: 14px;
+    gap: 12px;
+  }
+
+  .crm-ai-home-view {
+    gap: 12px;
+  }
+
+  .crm-ai-briefing-panel {
+    display: none !important;
+  }
+
+  .crm-ai-panel {
+    border-radius: 9px;
+  }
+
+  .crm-ai-panel-head {
+    padding: 8px 12px;
+  }
+
+  .crm-ai-chip-row {
+    padding: 11px 12px;
+    font-size: 13px;
   }
 
   .crm-ai-modal-footer {

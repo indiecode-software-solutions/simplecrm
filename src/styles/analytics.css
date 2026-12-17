@@ -226,6 +226,9 @@
 
 .analytics-circle-svg {
   display: block;
+  width: 100%;
+  max-width: 400px;
+  height: auto;
   overflow: visible;
 }
 
@@ -990,6 +993,199 @@
     opacity: 1 !important;
     transform: none !important;
     animation: none !important;
+  }
+}
+
+/* Mobile Analytics Responsiveness */
+@media (max-width: 768px) {
+  .analytics-view-wrapper {
+    gap: 16px;
+    max-width: 100%;
+  }
+
+  .analytics-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .analytics-metric-tile {
+    padding: 14px 12px;
+    min-width: 0;
+  }
+
+  .analytics-metric-label {
+    font-size: 10.5px;
+    letter-spacing: 0.03em;
+  }
+
+  .analytics-metric-number {
+    font-size: 24px;
+    overflow-wrap: anywhere;
+  }
+
+  .analytics-split-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .analytics-split-grid > * {
+    min-width: 0;
+  }
+
+  .analytics-visual-card {
+    padding: 16px 14px;
+    gap: 12px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .analytics-card-header {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .analytics-card-title-group {
+    min-width: 0;
+    flex: 1 1 140px;
+  }
+
+  .analytics-card-title {
+    font-size: 15px;
+    line-height: 1.3;
+  }
+
+  .analytics-trend-legend {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    font-size: 11px;
+  }
+
+  .analytics-select-wrapper {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .analytics-pipeline-select {
+    max-width: 48vw;
+    padding: 6px 26px 6px 10px;
+    font-size: 11.5px;
+  }
+
+  .analytics-chart-svg-box {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding: 4px 0;
+  }
+
+  .analytics-circle-svg {
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+  }
+
+  .analytics-square-legend {
+    gap: 8px 12px;
+    padding-top: 8px;
+  }
+
+  .analytics-square-legend-item {
+    gap: 6px;
+    font-size: 11px;
+    padding: 2px 4px;
+  }
+
+  .analytics-hover-legend-active {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px 6px;
+    font-size: 11px;
+  }
+
+  .analytics-hover-legend-hint {
+    font-size: 11px;
+    text-align: center;
+  }
+
+  .analytics-graph-container {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .analytics-svg-graph {
+    height: 130px;
+  }
+
+  .analytics-axis-label {
+    font-size: 9.5px;
+  }
+
+  .analytics-columns-chart-container {
+    height: 145px;
+    gap: 5px;
+    padding: 8px 2px 0;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .analytics-bar-col {
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .analytics-bar-track {
+    max-width: 22px;
+  }
+
+  .analytics-bar-count-label {
+    font-size: 9.5px;
+  }
+
+  .analytics-bar-day-label {
+    font-size: 9px;
+    letter-spacing: 0.01em;
+  }
+
+  .analytics-range-btn {
+    padding: 5px 9px;
+    font-size: 10px;
+  }
+
+  .analytics-chart-empty {
+    height: 200px;
+  }
+
+  .analytics-runway-stats-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .analytics-gauge-footer {
+    gap: 4px 6px;
+    font-size: 11px;
+    padding-left: 4px;
+    padding-right: 4px;
+    text-align: center;
+  }
+
+  .analytics-gauge-account-id {
+    overflow-wrap: anywhere;
+  }
+
+  .analytics-leaderboard-table-wrap {
+    max-width: 100%;
+  }
+
+  .analytics-leaderboard-table th,
+  .analytics-leaderboard-table td {
+    padding: 10px 12px;
+    font-size: 12px;
+  }
+
+  .analytics-rep-name {
+    font-size: 12px;
   }
 }
 

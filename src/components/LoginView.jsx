@@ -186,7 +186,7 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
             )}
 
             <div style={{ textAlign: 'center', marginTop: '32px', fontSize: '11px', color: '#94a3b8', letterSpacing: '0.04em', userSelect: 'none' }}>
-              {displayBrandName} v1.0.16 (Secure Auth)
+              {displayBrandName} v1.0.17 (Secure Auth)
             </div>
           </div>
         </div>

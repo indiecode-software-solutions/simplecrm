@@ -242,7 +242,7 @@ export default function BackupsView({ currentUser }) {
 
         {/* Minimal App Version indicator */}
         <div className="backups-mobile-version-tag">
-          simplecrm v1.0.16 (Build 16)
+          simplecrm v1.0.17 (Build 17)
         </div>
       </div>
 

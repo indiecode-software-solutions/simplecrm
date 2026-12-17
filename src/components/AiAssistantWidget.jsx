@@ -568,7 +568,7 @@ export default function AiAssistantWidget({
                 {messages.length === 0 ? (
                   <div className="crm-ai-home-view">
                     {/* Live Briefing Pulse Strip */}
-                    <div className="crm-ai-panel">
+                    <div className="crm-ai-panel crm-ai-briefing-panel">
                       <div className="crm-ai-panel-head">
                         <span className="crm-ai-panel-title">Live CRM Briefing</span>
                       </div>
