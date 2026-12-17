@@ -1567,22 +1567,6 @@ export default function DashboardView({
               </span>
             );
           })()}
-          {canManageBilling && (
-            <button
-              type="button"
-              className={`header-billing-btn ${activeTab === 'Billing' ? 'active' : ''} ${showRenewalGraceBanner ? 'grace-highlight' : ''}`}
-              onClick={() => navigateTo('Billing')}
-              title={
-                showRenewalGraceBanner
-                  ? `Renewal grace period: ${renewalGraceDaysLeft} ${renewalGraceDaysLeft === 1 ? 'day' : 'days'} left — click to renew`
-                  : 'Billing & Seats'
-              }
-            >
-              {showRenewalGraceBanner && <span className="header-billing-pulse-dot" aria-hidden="true" />}
-              <CreditCard size={15} strokeWidth={1.75} />
-              <span>Billing</span>
-            </button>
-          )}
           {canViewAdBudget && (
             adBudget ? (
               <div
@@ -2003,21 +1987,21 @@ export default function DashboardView({
                                 <div className="metric-tile-val">
                                   <Skeleton width="65px" height="22px" />
                                 </div>
-                                <div className="metric-tile-lbl">Available Balance</div>
+                                <div className="metric-tile-lbl" title="Available Balance">Balance</div>
                               </div>
 
                               <div className="metric-tile">
                                 <div className="metric-tile-val">
                                   <Skeleton width="55px" height="22px" />
                                 </div>
-                                <div className="metric-tile-lbl">Today's Spend</div>
+                                <div className="metric-tile-lbl" title="Today's Spend">Today</div>
                               </div>
 
                               <div className="metric-tile">
                                 <div className="metric-tile-val">
                                   <Skeleton width="65px" height="22px" />
                                 </div>
-                                <div className="metric-tile-lbl">Lifetime Spent</div>
+                                <div className="metric-tile-lbl" title="Lifetime Spent">Lifetime</div>
                               </div>
                             </div>
 
@@ -2079,7 +2063,7 @@ export default function DashboardView({
                                     {formatCurrency(adBudget?.prepaidBalance ?? adBudget?.remainingSpendCap ?? 0, adBudget?.currency || 'INR')}
                                   </span>
                                 </div>
-                                <div className="metric-tile-lbl">Available Balance</div>
+                                <div className="metric-tile-lbl" title="Available Balance">Balance</div>
                               </div>
 
                               <div className="metric-tile">
@@ -2088,7 +2072,7 @@ export default function DashboardView({
                                     {formatCurrency(adBudget?.todayInsights?.spend || 0, adBudget?.currency || 'INR')}
                                   </span>
                                 </div>
-                                <div className="metric-tile-lbl">Today's Spend</div>
+                                <div className="metric-tile-lbl" title="Today's Spend">Today</div>
                               </div>
 
                               <div
@@ -2100,7 +2084,7 @@ export default function DashboardView({
                                     {formatCompactCurrency(adBudget?.amountSpent || 0, adBudget?.currency || 'INR')}
                                   </span>
                                 </div>
-                                <div className="metric-tile-lbl">Lifetime Spent</div>
+                                <div className="metric-tile-lbl" title="Lifetime Spent">Lifetime</div>
                               </div>
                             </div>
 

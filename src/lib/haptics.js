@@ -50,6 +50,17 @@ const systemFirst = async (systemCall, fallbackKey) => {
   await vibrateFallback(pulse.duration, pulse.amplitude);
 };
 
+// Prevent duplicate pulses when a global click listener and an explicit
+// component handler both fire for the same tap.
+let lastHapticAt = 0;
+
+const fire = (runner, fallbackKey, minInterval = 45) => {
+  const now = Date.now();
+  if (now - lastHapticAt < minInterval) return Promise.resolve();
+  lastHapticAt = now;
+  return systemFirst(runner, fallbackKey);
+};
+
 /**
  * Native phone haptics service.
  * Prioritizes system haptics with strong impact styles; falls back to
@@ -57,22 +68,72 @@ const systemFirst = async (systemCall, fallbackKey) => {
  */
 export const haptic = {
   selection: () =>
-    systemFirst(() => Haptics.impact({ style: ImpactStyle.Medium }), 'selection'),
+    fire(() => Haptics.impact({ style: ImpactStyle.Medium }), 'selection'),
 
   light: () =>
-    systemFirst(() => Haptics.impact({ style: ImpactStyle.Medium }), 'light'),
+    fire(() => Haptics.impact({ style: ImpactStyle.Medium }), 'light'),
 
   medium: () =>
-    systemFirst(() => Haptics.impact({ style: ImpactStyle.Heavy }), 'medium'),
+    fire(() => Haptics.impact({ style: ImpactStyle.Heavy }), 'medium'),
 
   heavy: () =>
-    systemFirst(() => Haptics.impact({ style: ImpactStyle.Heavy }), 'heavy'),
+    fire(() => Haptics.impact({ style: ImpactStyle.Heavy }), 'heavy'),
 
   success: () =>
-    systemFirst(() => Haptics.notification({ type: NotificationType.Success }), 'success'),
+    fire(() => Haptics.notification({ type: NotificationType.Success }), 'success'),
 
   error: () =>
-    systemFirst(() => Haptics.notification({ type: NotificationType.Error }), 'error')
+    fire(() => Haptics.notification({ type: NotificationType.Error }), 'error')
+};
+
+const INTERACTIVE_HAPTIC_SELECTOR = [
+  'button',
+  'a[href]',
+  '[role="button"]',
+  '[role="tab"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="switch"]',
+  'summary',
+  'input[type="checkbox"]',
+  'input[type="radio"]',
+  'select'
+].join(', ');
+
+/**
+ * Install one delegated listener so every button / CTA / nav item in the
+ * native app gets tactile feedback without wiring each component by hand.
+ */
+export const installGlobalHaptics = () => {
+  if (typeof document === 'undefined' || !isNative()) return () => {};
+  if (window.__crmGlobalHapticsInstalled) return window.__crmGlobalHapticsCleanup || (() => {});
+
+  const handleClick = (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const interactive = target.closest(INTERACTIVE_HAPTIC_SELECTOR);
+    if (!interactive) return;
+    if (interactive.disabled || interactive.getAttribute('aria-disabled') === 'true') return;
+    if (interactive.closest('[data-no-haptic]')) return;
+
+    const requested = interactive.getAttribute('data-haptic');
+    if (requested && typeof haptic[requested] === 'function') {
+      haptic[requested]();
+      return;
+    }
+
+    if (interactive.matches('button, a[href], [role="button"], [role="tab"], [role="menuitem"]')) {
+      haptic.selection();
+    } else {
+      haptic.light();
+    }
+  };
+
+  document.addEventListener('click', handleClick, true);
+  const cleanup = () => document.removeEventListener('click', handleClick, true);
+  window.__crmGlobalHapticsInstalled = true;
+  window.__crmGlobalHapticsCleanup = cleanup;
+  return cleanup;
 };
 
 // Standalone helper functions kept for callers importing them directly.

@@ -1195,11 +1195,13 @@
     display: flex !important;
     align-items: center;
     width: 100%;
-    background-color: var(--color-gray-200);
+    background-color: #ffffff;
+    border: 1px solid var(--color-gray-200);
     padding: 4px;
-    border-radius: 10px;
+    border-radius: 12px;
     gap: 4px;
-    margin-bottom: var(--spacing-md, 16px);
+    margin-bottom: var(--spacing-md, 14px);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     box-sizing: border-box;
   }
 
@@ -2076,6 +2078,64 @@
 
 .notif-view-lead-btn:hover {
   background-color: #334155;
+}
+
+/* Mobile Notification Drawer: stay below status bar/header and above bottom nav */
+@media (max-width: 900px) {
+  .notif-backdrop {
+    z-index: 1003;
+  }
+
+  .notif-drawer-panel {
+    top: 64px;
+    bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+    width: min(420px, 100vw);
+    max-width: 100vw;
+    z-index: 1004;
+    border-left: 1px solid #e2e8f0;
+    border-radius: 12px 0 0 0;
+    box-shadow: -8px 0 28px rgba(15, 23, 42, 0.14);
+    overflow: hidden;
+  }
+
+  .notif-drawer-header {
+    padding: 14px 16px 12px;
+    flex-shrink: 0;
+  }
+
+  .notif-drawer-body {
+    padding: 12px 14px 16px;
+    overscroll-behavior: contain;
+  }
+}
+
+@media (max-width: 768px) {
+  .notif-drawer-panel {
+    top: calc(56px + env(safe-area-inset-top, 0px));
+  }
+}
+
+@media (max-width: 480px) {
+  .notif-drawer-panel {
+    width: 100vw;
+    border-left: none;
+    border-radius: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .metric-tile {
+    padding: 10px 6px;
+  }
+
+  .metric-tile-val {
+    font-size: 18px;
+  }
+
+  .metric-tile-lbl {
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
 }
 
 /* ========================================================

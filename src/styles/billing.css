@@ -1767,6 +1767,175 @@
   .billing-bordered-table .billing-member-cell {
     text-align: end;
   }
+
+  /* Compact roster rows: name/email + role badge + added date */
+  .billing-roster-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+    padding: 11px 12px;
+  }
+
+  .billing-roster-table td {
+    display: block;
+    min-inline-size: 0;
+    padding: 0;
+    border: none;
+  }
+
+  .billing-roster-table td::before {
+    content: none !important;
+  }
+
+  .billing-roster-table td.billing-col-index {
+    display: none;
+  }
+
+  .billing-roster-table td:nth-child(2) {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .billing-roster-table td:nth-child(2) .billing-member-cell {
+    text-align: start;
+    gap: 1px;
+  }
+
+  .billing-roster-table td:nth-child(2) .billing-member-name,
+  .billing-roster-table td:nth-child(2) .billing-member-email {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .billing-roster-table td:nth-child(3) {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: start;
+  }
+
+  .billing-roster-table td:nth-child(3) .billing-role-text {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background-color: var(--color-gray-100, #f0f0f0);
+    font-size: 0.6875rem;
+    font-weight: 500;
+  }
+
+  .billing-roster-table td:nth-child(3) .billing-role-text.is-admin {
+    background-color: var(--color-black, #0a0a0a);
+    color: var(--color-white, #ffffff);
+  }
+
+  .billing-roster-table td:nth-child(4) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-top: 4px;
+  }
+
+  .billing-roster-table td:nth-child(4)::before {
+    content: "Added" !important;
+    display: inline;
+    color: var(--text-secondary, #707070);
+    font-size: 0.6875rem;
+  }
+
+  .billing-roster-table td:nth-child(4) .billing-added-date {
+    font-size: 0.6875rem;
+  }
+
+  /* Compact payment rows: amount/status first, meta below, ID truncated */
+  .billing-tx-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 10px;
+    padding: 12px;
+  }
+
+  .billing-tx-table td {
+    display: block;
+    min-inline-size: 0;
+    padding: 0;
+    border: none;
+    text-align: start;
+  }
+
+  .billing-tx-table td::before {
+    content: none !important;
+  }
+
+  .billing-tx-table td:nth-child(4) {
+    grid-column: 1;
+    grid-row: 1;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--color-black, #0a0a0a);
+  }
+
+  .billing-tx-table td:nth-child(5) {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .billing-tx-table td:nth-child(1) {
+    grid-column: 1;
+    grid-row: 2;
+    font-size: 0.75rem;
+    color: var(--text-secondary, #707070);
+  }
+
+  .billing-tx-table td:nth-child(2) {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+    font-size: 0.75rem;
+    color: var(--text-secondary, #707070);
+  }
+
+  .billing-tx-table td:nth-child(3) {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    font-size: 0.71875rem;
+    color: var(--text-secondary, #707070);
+  }
+
+  .billing-tx-table td:nth-child(3)::before {
+    content: "Users: " !important;
+    display: inline;
+    font-size: 0.6875rem;
+  }
+
+  .billing-tx-table td:nth-child(6) {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    margin-top: 4px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--color-gray-200, #e5e5e5);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.6875rem;
+  }
+
+  .billing-tx-table td:nth-child(6)::before {
+    content: "Order / Payment ID: " !important;
+    display: inline;
+    font-family: inherit;
+    font-size: 0.6875rem;
+    color: var(--text-secondary, #707070);
+  }
+
+  .billing-tx-table td:nth-child(6) .billing-tx-id-cell {
+    font-size: inherit;
+  }
 }
 
 .billing-seat-pill {
@@ -1952,6 +2121,100 @@
   }
 }
 
+@media (max-width: 900px) {
+  .billing-view-container .admin-view-inner {
+    padding: 16px 14px calc(92px + env(safe-area-inset-bottom, 0px)) 14px !important;
+    gap: 14px !important;
+  }
+
+  .billing-view-container .admin-master-header {
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px !important;
+    margin-bottom: 0 !important;
+  }
+
+  .billing-view-container .admin-master-title {
+    font-size: 20px !important;
+  }
+
+  .billing-view-container .admin-actions-group {
+    width: auto !important;
+    justify-content: flex-end !important;
+    flex-shrink: 0;
+  }
+
+  .billing-plan-status {
+    block-size: 30px;
+    padding: 0 9px;
+    font-size: 0.71875rem;
+  }
+
+  .billing-overview-card {
+    padding: 14px;
+    gap: 12px;
+    border-radius: 10px;
+  }
+
+  .billing-card-title {
+    font-size: 0.9375rem;
+  }
+
+  .billing-overview-badge {
+    padding: 3px 7px;
+    font-size: 0.6875rem;
+  }
+
+  .billing-tiles-row {
+    gap: 6px;
+  }
+
+  .billing-tile {
+    padding: 10px 6px;
+    gap: 2px;
+  }
+
+  .billing-tile-val {
+    font-size: 1.0625rem;
+  }
+
+  .billing-tile-lbl {
+    font-size: 0.625rem;
+    line-height: 1.25;
+  }
+
+  .billing-plan-actions-row {
+    padding-block-start: 12px;
+    margin-block-start: 0;
+    gap: 8px;
+  }
+
+  .billing-plan-footnote {
+    font-size: 0.8125rem;
+  }
+
+  .billing-table-wrapper {
+    max-block-size: none;
+    overflow: hidden;
+  }
+
+  .billing-pagination-bar {
+    padding-block-start: 10px;
+    gap: 8px;
+  }
+
+  .billing-story-note {
+    padding: 12px 14px;
+    font-size: 0.8125rem;
+  }
+
+  .billing-alert-box {
+    padding: 9px 12px;
+    font-size: 0.78125rem;
+  }
+}
+
 @media (max-width: 768px) {
   .renewal-grace-banner {
     padding-top: calc(6px + env(safe-area-inset-top, 0px));
@@ -1986,11 +2249,17 @@
   }
 
   .billing-overview-card {
-    padding: 18px;
+    padding: 13px;
+    gap: 11px;
   }
 
   .billing-tiles-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .billing-card-header-row {
+    align-items: flex-start;
+    gap: 8px;
   }
 
   .billing-plan-actions-row {
@@ -2002,6 +2271,17 @@
   .billing-plan-manage-btn {
     width: 100%;
     flex: none;
+  }
+
+  .billing-manage-menu-container {
+    position: relative;
+    width: 100%;
+  }
+
+  .billing-manage-dropdown {
+    left: 0;
+    right: 0;
+    width: 100%;
   }
 }
 
