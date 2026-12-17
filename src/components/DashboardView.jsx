@@ -89,7 +89,21 @@ import NotificationDrawer from './NotificationDrawer';
 import SupportDrawer from './SupportDrawer';
 import AiAssistantWidget from './AiAssistantWidget';
 import WrappedModal from './WrappedModal';
-import { getStoredNotifications, clearAllNotifications, markAllNotificationsRead, addNotification } from '../lib/notifications';
+import {
+  getStoredNotifications,
+  clearAllNotifications,
+  markAllNotificationsRead,
+  addNotification,
+  mergeRemoteNotifications,
+  upsertRemoteNotification
+} from '../lib/notifications';
+import {
+  initMobileNotifications,
+  notifyAdminsBudgetAlert,
+  showInstantLocalNotification,
+  syncFollowUpLocalNotifications,
+  unregisterMobilePushToken
+} from '../lib/mobileNotifications';
 import { fetchAdAccountBudget } from '../lib/metaSdk';
 import { checkAndRunDailyAutoBackup } from '../lib/backups';
 import { haptic } from '../lib/haptics';
@@ -655,13 +669,34 @@ export default function DashboardView({
     const handleNotifsUpdated = (e) => {
       setNotifications(e.detail || getStoredNotifications());
     };
+    const handleNotifNavigate = (e) => {
+      const { actionTab, leadId } = e?.detail || {};
+      if (actionTab === 'followups') {
+        navigateTo('FollowUps');
+      } else if (actionTab === 'meta') {
+        navigateTo('Admin', 'integrations');
+      } else {
+        navigateTo('Leads');
+      }
+      if (leadId) {
+        setTimeout(() => {
+          window.dispatchEvent(
+            new CustomEvent('crm-open-lead-detail', {
+              detail: { leadId }
+            })
+          );
+        }, 120);
+      }
+    };
 
     window.addEventListener('crm-notification-added', handleNotifAdded);
     window.addEventListener('crm-notifications-updated', handleNotifsUpdated);
+    window.addEventListener('crm-notification-navigate', handleNotifNavigate);
 
     return () => {
       window.removeEventListener('crm-notification-added', handleNotifAdded);
       window.removeEventListener('crm-notifications-updated', handleNotifsUpdated);
+      window.removeEventListener('crm-notification-navigate', handleNotifNavigate);
     };
   }, []);
 
@@ -705,6 +740,71 @@ export default function DashboardView({
 
   // Fetch live leads & deals & users & pipelines from Supabase + subscribe to realtime
   const activeCompanyId = getActiveCompanyId() || user?.company_id || null;
+
+  // Mobile Push + Persistent Notification Inbox Sync (Supabase user_notifications)
+  useEffect(() => {
+    if (!activeCompanyId || !user?.id) return;
+    let isMounted = true;
+
+    initMobileNotifications(user);
+
+    supabase
+      .from('user_notifications')
+      .select('*')
+      .eq('company_id', activeCompanyId)
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(50)
+      .then(({ data, error }) => {
+        if (isMounted && !error && Array.isArray(data)) {
+          mergeRemoteNotifications(data);
+        }
+      })
+      .catch(() => {});
+
+    const notifChannel = supabase
+      .channel(`user-notifs-${activeCompanyId}-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'user_notifications',
+          filter: `user_id=eq.${user.id}`
+        },
+        (payload) => {
+          if (!isMounted || !payload?.new) return;
+          const row = payload.new;
+          if (row.company_id && row.company_id !== activeCompanyId) return;
+          upsertRemoteNotification(row);
+          showInstantLocalNotification({
+            idKey: row.id ? `notif_${row.id}` : undefined,
+            title: row.title || 'Notification',
+            body: row.message || '',
+            eventType: row.event_type || 'info',
+            extra: {
+              ...(row.metadata || {}),
+              leadId: row.lead_id || row.metadata?.lead_id || '',
+              actionTab:
+                row.metadata?.action_tab ||
+                (String(row.event_type || '').startsWith('followup') ? 'followups' : 'leads')
+            }
+          });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      isMounted = false;
+      supabase.removeChannel(notifChannel);
+    };
+  }, [activeCompanyId, user?.id]);
+
+  // Schedule on-device Android follow-up reminders when follow-ups or leads sync
+  useEffect(() => {
+    if (!canViewFollowUps || !user?.id) return;
+    syncFollowUpLocalNotifications(sidebarFollowUps, leads, user);
+  }, [canViewFollowUps, sidebarFollowUps, leads, user?.id]);
 
   useEffect(() => {
     if (!canViewFollowUps || !activeCompanyId) return;
@@ -1409,21 +1509,25 @@ export default function DashboardView({
         setAdBudget(budget);
         writeTenantCache('crm_cached_ad_budget', budget, companyId);
 
-        // If exhausted or unsettled, notify admins
-        if (budget.isExhausted) {
+        // If low or exhausted, notify admins (in-app + mobile push)
+        if (budget.isExhausted || budget.statusBadge === 'warning') {
           const currentNotifs = getStoredNotifications();
-          const alreadyNotified = currentNotifs.some(
-            (n) => n.id === `meta_budget_alert_${budget.accountId}`
-          );
+          const alertId = budget.isExhausted
+            ? `meta_budget_alert_${budget.accountId}`
+            : `meta_budget_low_${budget.accountId}`;
+          const alreadyNotified = currentNotifs.some((n) => n.id === alertId);
           if (!alreadyNotified) {
             addNotification({
-              id: `meta_budget_alert_${budget.accountId}`,
+              id: alertId,
               type: 'warning',
-              title: 'Meta Ad Budget Exhausted!',
-              message: `Ad account "${budget.name || budget.accountId}" has reached its budget limit (${budget.fundingSourceDisplay || '₹0.00 available'}). Inbound leads are paused until balance is topped up.`,
+              title: budget.isExhausted ? 'Meta Ad Budget Exhausted!' : 'Meta Ad Budget Running Low',
+              message: budget.isExhausted
+                ? `Ad account "${budget.name || budget.accountId}" has reached its budget limit (${budget.fundingSourceDisplay || '₹0.00 available'}). Inbound leads are paused until balance is topped up.`
+                : `Ad account "${budget.name || budget.accountId}" budget is about to finish (${budget.fundingSourceDisplay || 'low balance remaining'}). Top up soon to avoid campaign pauses.`,
               openDrawer: false
             });
           }
+          notifyAdminsBudgetAlert(budget);
         }
       } else {
         setAdBudgetError('Unable to sync Meta Ad Budget right now');
@@ -1700,7 +1804,7 @@ export default function DashboardView({
             onClick={() => {
               setIsNotifDrawerOpen((prev) => !prev);
               if (!isNotifDrawerOpen) {
-                markAllNotificationsRead();
+                markAllNotificationsRead(user?.id);
               }
             }}
             title="Notifications & Alerts"
@@ -1732,8 +1836,9 @@ export default function DashboardView({
                 <button
                   type="button"
                   className="dropdown-signout-btn"
-                  onClick={() => {
+                  onClick={async () => {
                     setShowUserMenu(false);
+                    await unregisterMobilePushToken();
                     onLogout();
                   }}
                   role="menuitem"
@@ -2810,9 +2915,10 @@ export default function DashboardView({
         onClose={() => setIsNotifDrawerOpen(false)}
         notifications={notifications}
         onClearAll={() => {
-          clearAllNotifications();
+          clearAllNotifications(user?.id);
           setNotifications([]);
         }}
+        onOpenFollowUps={() => navigateTo('FollowUps')}
         onViewLead={(leadId, lead) => {
           navigateTo('Leads');
           setTimeout(() => {

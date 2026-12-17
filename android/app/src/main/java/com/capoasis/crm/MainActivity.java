@@ -14,7 +14,9 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NativeVibrationPlugin.class);
         registerPlugin(NativeTapSoundPlugin.class);
+        registerPlugin(NativePushBridgePlugin.class);
         super.onCreate(savedInstanceState);
+        NativePushBridgePlugin.ensureNotificationChannels(this);
 
         // Disable Android OS Autofill framework on DecorView.
         // Android Autofill's suggestion overlay steals window focus and repeatedly fires restartInput()

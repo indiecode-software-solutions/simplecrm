@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "506591067040",
+    "project_id": "simplecrm-1cccc",
+    "storage_bucket": "simplecrm-1cccc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:506591067040:android:e6baecde73c7389de902c5",
+        "android_client_info": {
+          "package_name": "com.capoasis.crm"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyArGGg3s0Ve7b_P5d9IOoobCGlrnA8gotQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -16,7 +16,8 @@ export default function NotificationDrawer({
   onClose,
   notifications = [],
   onClearAll,
-  onViewLead
+  onViewLead,
+  onOpenFollowUps
 }) {
   if (!isOpen) return null;
 
@@ -155,19 +156,31 @@ export default function NotificationDrawer({
                       )}
                     </div>
 
-                    {/* Actions if linked to a lead */}
-                    {item.leadId && onViewLead && (
+                    {/* Actions if linked to a lead or follow-ups */}
+                    {((item.leadId && onViewLead) || (item.actionTab === 'followups' && onOpenFollowUps)) && (
                       <div className="notif-card-footer">
                         <button
                           type="button"
                           className="notif-view-lead-btn"
                           onClick={() => {
-                            onViewLead(item.leadId, item.lead);
+                            if (item.actionTab === 'followups' && !item.leadId && onOpenFollowUps) {
+                              onOpenFollowUps();
+                            } else if (item.leadId && onViewLead) {
+                              onViewLead(item.leadId, item.lead);
+                            } else if (onOpenFollowUps) {
+                              onOpenFollowUps();
+                            }
                             onClose();
                           }}
                         >
                           <ExternalLink size={12} strokeWidth={2} />
-                          <span>View Existing Lead</span>
+                          <span>
+                            {item.actionTab === 'followups'
+                              ? 'Open Follow-ups'
+                              : item.eventType
+                                ? 'View Lead'
+                                : 'View Existing Lead'}
+                          </span>
                         </button>
                       </div>
                     )}
