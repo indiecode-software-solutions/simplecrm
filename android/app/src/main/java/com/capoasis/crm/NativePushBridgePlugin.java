@@ -3,7 +3,11 @@ package com.capoasis.crm;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
+import androidx.core.app.NotificationManagerCompat;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -62,5 +66,38 @@ public class NativePushBridgePlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("configured", configured);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void areNotificationsEnabled(PluginCall call) {
+        Context ctx = getContext();
+        boolean enabled = ctx != null && NotificationManagerCompat.from(ctx).areNotificationsEnabled();
+        JSObject ret = new JSObject();
+        ret.put("enabled", enabled);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openNotificationSettings(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            if (ctx == null) {
+                call.reject("Missing context");
+                return;
+            }
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                intent.putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName());
+            } else {
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.fromParts("package", ctx.getPackageName(), null));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not open notification settings: " + e.getMessage());
+        }
     }
 }

@@ -364,9 +364,15 @@ async function runFollowupSweep(adminClient: ReturnType<typeof createClient>) {
     if (companyUsers.length === 0) continue;
 
     const linkedLead = fu.lead_id ? leadMap.get(fu.lead_id) : null;
-    const owner =
-      resolveUserByIdentity(companyUsers, linkedLead?.assigned_to) ||
-      resolveUserByIdentity(companyUsers, fu.created_by);
+    const assignedRaw = String(linkedLead?.assigned_to || "").trim().toLowerCase();
+    const hasExplicitAssignee =
+      Boolean(assignedRaw) &&
+      assignedRaw !== "unassigned" &&
+      assignedRaw !== "none" &&
+      assignedRaw !== "unassigned pool";
+    const owner = hasExplicitAssignee
+      ? resolveUserByIdentity(companyUsers, linkedLead?.assigned_to)
+      : resolveUserByIdentity(companyUsers, fu.created_by);
 
     if (!owner) continue;
 

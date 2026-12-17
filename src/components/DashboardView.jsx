@@ -98,8 +98,10 @@ import {
   upsertRemoteNotification
 } from '../lib/notifications';
 import {
+  getMobileNotificationPermissionState,
   initMobileNotifications,
   notifyAdminsBudgetAlert,
+  requestOrOpenNotificationSettings,
   showInstantLocalNotification,
   syncFollowUpLocalNotifications,
   unregisterMobilePushToken
@@ -547,6 +549,7 @@ export default function DashboardView({
   // In-app Notifications State
   const [isNotifDrawerOpen, setIsNotifDrawerOpen] = useState(false);
   const [notifications, setNotifications] = useState(() => getStoredNotifications());
+  const [mobileNotifPermission, setMobileNotifPermission] = useState('granted');
 
   // In-app Support & Help Hub State
   const [isSupportDrawerOpen, setIsSupportDrawerOpen] = useState(false);
@@ -689,14 +692,28 @@ export default function DashboardView({
       }
     };
 
+    const handlePermChanged = (e) => {
+      if (e?.detail?.status) {
+        setMobileNotifPermission(e.detail.status);
+      }
+    };
+
     window.addEventListener('crm-notification-added', handleNotifAdded);
     window.addEventListener('crm-notifications-updated', handleNotifsUpdated);
     window.addEventListener('crm-notification-navigate', handleNotifNavigate);
+    window.addEventListener('crm-notification-permission-changed', handlePermChanged);
+
+    getMobileNotificationPermissionState().then((status) => {
+      if (status && status !== 'unsupported') {
+        setMobileNotifPermission(status);
+      }
+    });
 
     return () => {
       window.removeEventListener('crm-notification-added', handleNotifAdded);
       window.removeEventListener('crm-notifications-updated', handleNotifsUpdated);
       window.removeEventListener('crm-notification-navigate', handleNotifNavigate);
+      window.removeEventListener('crm-notification-permission-changed', handlePermChanged);
     };
   }, []);
 
@@ -2914,6 +2931,8 @@ export default function DashboardView({
         isOpen={isNotifDrawerOpen}
         onClose={() => setIsNotifDrawerOpen(false)}
         notifications={notifications}
+        mobileNotifPermission={mobileNotifPermission}
+        onEnableMobileNotifications={() => requestOrOpenNotificationSettings(user)}
         onClearAll={() => {
           clearAllNotifications(user?.id);
           setNotifications([]);

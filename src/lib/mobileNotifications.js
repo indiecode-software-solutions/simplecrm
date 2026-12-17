@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { supabase } from './supabase';
@@ -15,6 +16,7 @@ const MISSED_DIGEST_DATE_KEY = 'crm_missed_followup_digest_date';
 
 let listenersInitialized = false;
 let fcmRegisteredForUser = null;
+let activeInitUser = null;
 const inMemoryShownIds = new Set();
 
 function isNative() {
@@ -28,7 +30,6 @@ function hashStringToInt(str) {
     hash = (hash << 5) - hash + s.charCodeAt(i);
     hash |= 0;
   }
-  // Keep within positive 31-bit signed int range avoiding reserved ranges
   return (Math.abs(hash) % 100000000) + 10000;
 }
 
@@ -80,6 +81,70 @@ function dispatchNavigationFromData(data = {}) {
       detail: { actionTab, leadId }
     })
   );
+}
+
+function emitPermissionStatus(status) {
+  window.dispatchEvent(
+    new CustomEvent('crm-notification-permission-changed', {
+      detail: { status }
+    })
+  );
+}
+
+export async function getMobileNotificationPermissionState() {
+  if (!isNative()) return 'unsupported';
+  try {
+    if (Capacitor.getPlatform() === 'android') {
+      const [localPerm, osRes] = await Promise.all([
+        LocalNotifications.checkPermissions().catch(() => ({ display: 'prompt' })),
+        NativePushBridge.areNotificationsEnabled().catch(() => ({ enabled: true }))
+      ]);
+      if (osRes && osRes.enabled === false) return 'denied';
+      if (localPerm?.display === 'granted') return 'granted';
+      if (localPerm?.display === 'denied') return 'denied';
+      return 'prompt';
+    }
+    const localPerm = await LocalNotifications.checkPermissions();
+    return localPerm?.display || 'prompt';
+  } catch {
+    return 'prompt';
+  }
+}
+
+export async function requestOrOpenNotificationSettings(user = activeInitUser) {
+  if (!isNative()) return 'unsupported';
+
+  try {
+    const current = await getMobileNotificationPermissionState();
+    if (current === 'granted') {
+      emitPermissionStatus('granted');
+      return 'granted';
+    }
+
+    if (current === 'prompt' || current === 'prompt-with-rationale') {
+      const res = await LocalNotifications.requestPermissions();
+      const nextState = await getMobileNotificationPermissionState();
+      emitPermissionStatus(nextState);
+      if (nextState === 'granted') {
+        if (user) await initMobileNotifications(user);
+        return 'granted';
+      }
+      if (res?.display === 'denied' && Capacitor.getPlatform() === 'android') {
+        await NativePushBridge.openNotificationSettings();
+      }
+      return nextState;
+    }
+
+    // Permanently denied on Android 13+ or toggled off in system settings:
+    // take user straight to this app's Android Notification Settings page.
+    if (Capacitor.getPlatform() === 'android') {
+      await NativePushBridge.openNotificationSettings();
+    }
+    return 'denied';
+  } catch (err) {
+    console.warn('[MobileNotifications] Could not request/open notification settings:', err);
+    return 'denied';
+  }
 }
 
 export async function ensureLocalNotificationChannels() {
@@ -189,14 +254,18 @@ export async function unregisterMobilePushToken() {
 
 export async function initMobileNotifications(user) {
   if (!isNative() || !user?.id) return;
+  activeInitUser = user;
 
   try {
     await ensureLocalNotificationChannels();
 
     const localPerm = await LocalNotifications.checkPermissions();
-    if (localPerm.display !== 'granted') {
+    if (localPerm.display === 'prompt' || localPerm.display === 'prompt-with-rationale') {
       await LocalNotifications.requestPermissions();
     }
+
+    const latestPermState = await getMobileNotificationPermissionState();
+    emitPermissionStatus(latestPermState);
 
     if (!listenersInitialized) {
       listenersInitialized = true;
@@ -205,10 +274,18 @@ export async function initMobileNotifications(user) {
         const extra = event?.notification?.extra || {};
         dispatchNavigationFromData(extra);
       });
+
+      // Re-check notification permissions whenever user returns from Android App Settings
+      CapacitorApp.addListener('appStateChange', async ({ isActive }) => {
+        if (!isActive || !activeInitUser?.id) return;
+        const nextStatus = await getMobileNotificationPermissionState();
+        emitPermissionStatus(nextStatus);
+        if (nextStatus === 'granted' && fcmRegisteredForUser !== activeInitUser.id) {
+          await initMobileNotifications(activeInitUser);
+        }
+      });
     }
 
-    // Check safely on native Android whether google-services.json has been configured.
-    // Prevents Capacitor PushNotifications.register() from crashing before Firebase is added.
     let firebaseConfigured = false;
     if (Capacitor.getPlatform() === 'android') {
       try {
@@ -222,9 +299,6 @@ export async function initMobileNotifications(user) {
     }
 
     if (!firebaseConfigured) {
-      console.info(
-        '[MobileNotifications] google-services.json not configured yet; using Local Notifications & Realtime alerts.'
-      );
       return;
     }
 
@@ -281,6 +355,10 @@ export async function initMobileNotifications(user) {
     if (pushPerm.receive === 'granted') {
       await PushNotifications.register();
       fcmRegisteredForUser = user.id;
+      emitPermissionStatus('granted');
+    } else {
+      const stateAfter = await getMobileNotificationPermissionState();
+      emitPermissionStatus(stateAfter);
     }
   } catch (err) {
     console.warn('[MobileNotifications] Initialization skipped:', err);
@@ -288,11 +366,13 @@ export async function initMobileNotifications(user) {
 }
 
 /**
- * Schedules on-device reminders for the user's upcoming today follow-ups
- * and emits a daily missed-followup reminder on mobile.
+ * Schedules on-device reminders strictly for the logged-in user's own follow-ups
+ * (either assigned to them on the linked lead, or created by them on an unassigned lead).
  */
 export async function syncFollowUpLocalNotifications(followUps = [], leads = [], user = null) {
   if (!isNative() || !user?.id || !Array.isArray(followUps)) return;
+  // Wait until leads have finished loading so we never misclassify an assigned rep's follow-up
+  if (followUps.length > 0 && (!Array.isArray(leads) || leads.length === 0)) return;
 
   try {
     const perm = await LocalNotifications.checkPermissions();
@@ -326,18 +406,24 @@ export async function syncFollowUpLocalNotifications(followUps = [], leads = [],
           (item.lead_name && l.name?.toLowerCase() === item.lead_name?.toLowerCase())
       );
 
-      const isOwner =
-        (matchedLead && isLeadAssignedToUser(matchedLead, user)) ||
-        (item.created_by && userNameLower && item.created_by.trim().toLowerCase() === userNameLower);
+      const leadAssignedRaw = String(matchedLead?.assigned_to || '').trim().toLowerCase();
+      const leadHasExplicitAssignee =
+        Boolean(leadAssignedRaw) &&
+        leadAssignedRaw !== 'unassigned' &&
+        leadAssignedRaw !== 'none' &&
+        leadAssignedRaw !== 'unassigned pool';
 
-      if (!isOwner && user.role !== 'admin') continue;
-      if (!isOwner && user.role === 'admin') {
-        // Admins still shouldn't get spammed with other reps' individual follow-ups unless unassigned/self
-        const assignedStr = String(matchedLead?.assigned_to || '').trim().toLowerCase();
-        if (assignedStr && assignedStr !== 'unassigned' && !isLeadAssignedToUser(matchedLead, user)) {
-          continue;
-        }
+      let isOwnedByCurrentUser = false;
+      if (matchedLead && leadHasExplicitAssignee) {
+        // Strictly notify only the rep assigned to this lead (even if an admin created it)
+        isOwnedByCurrentUser = isLeadAssignedToUser(matchedLead, user);
+      } else {
+        // Unassigned or standalone follow-up: notify only if created by the current user
+        isOwnedByCurrentUser =
+          Boolean(item.created_by && userNameLower && item.created_by.trim().toLowerCase() === userNameLower);
       }
+
+      if (!isOwnedByCurrentUser) continue;
 
       const urgency = getFollowUpUrgency(item.due_date);
       if (urgency === 'overdue') missedItems.push(item);
@@ -368,7 +454,7 @@ export async function syncFollowUpLocalNotifications(followUps = [], leads = [],
       await LocalNotifications.schedule({ notifications: toSchedule.slice(0, 40) });
     }
 
-    // Daily reminder summary for Missed or Today's follow-ups (once per day)
+    // Daily reminder summary strictly for this user's own Missed or Today's follow-ups (once per day)
     const todayKey = getLocalDateKey();
     const digestKey = `${MISSED_DIGEST_DATE_KEY}_${user.id}`;
     const lastDigest = localStorage.getItem(digestKey);
@@ -379,7 +465,7 @@ export async function syncFollowUpLocalNotifications(followUps = [], leads = [],
       if (missedItems.length > 0) parts.push(`${missedItems.length} missed`);
       await showInstantLocalNotification({
         idKey: `fu_digest_${user.id}_${todayKey}`,
-        title: missedItems.length > 0 ? 'Follow-ups Need Attention' : "Today's Follow-ups",
+        title: missedItems.length > 0 ? 'Your Follow-ups Need Attention' : "Your Today's Follow-ups",
         body: `You have ${parts.join(' and ')}. Tap to review.`,
         eventType: missedItems.length > 0 ? 'followup_missed' : 'followup_due',
         extra: { actionTab: 'followups' }

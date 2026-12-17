@@ -17,7 +17,9 @@ export default function NotificationDrawer({
   notifications = [],
   onClearAll,
   onViewLead,
-  onOpenFollowUps
+  onOpenFollowUps,
+  mobileNotifPermission = 'granted',
+  onEnableMobileNotifications
 }) {
   if (!isOpen) return null;
 
@@ -101,6 +103,24 @@ export default function NotificationDrawer({
 
         {/* Content list */}
         <div className="notif-drawer-body">
+          {(mobileNotifPermission === 'denied' || mobileNotifPermission === 'prompt') &&
+            onEnableMobileNotifications && (
+              <div className="notif-permission-banner">
+                <div className="notif-permission-banner-text">
+                  <strong>Phone notifications are turned off</strong>
+                  <span>
+                    Enable notifications so you don&apos;t miss new lead assignments or follow-up reminders.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="notif-permission-enable-btn"
+                  onClick={onEnableMobileNotifications}
+                >
+                  Turn On
+                </button>
+              </div>
+            )}
           {notifications.length === 0 ? (
             <div className="notif-empty-state">
               <div className="notif-empty-icon-wrap">
