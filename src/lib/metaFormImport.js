@@ -525,9 +525,28 @@ export async function executeMetaLeadsImport({
     }));
 
     const { error: insertErr } = await supabase.from('leads').insert(payload);
-    if (insertErr) throw insertErr;
+    if (insertErr) {
+      const isUniqueErr =
+        insertErr.code === '23505' ||
+        /duplicate key|unique/i.test(String(insertErr.message || ''));
+      if (!isUniqueErr) throw insertErr;
 
-    importedCount += payload.length;
+      // Partial conflict fallback: insert row-by-row ignoring already-synced leadgen_ids
+      for (const item of payload) {
+        const { error: singleErr } = await supabase.from('leads').insert(item);
+        if (singleErr) {
+          const singleDup =
+            singleErr.code === '23505' ||
+            /duplicate key|unique/i.test(String(singleErr.message || ''));
+          if (!singleDup) throw singleErr;
+        } else {
+          importedCount += 1;
+        }
+      }
+    } else {
+      importedCount += payload.length;
+    }
+
     processed += payload.length;
     if (onProgress) onProgress(Math.round((processed / totalWork) * 100));
   }

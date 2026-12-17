@@ -898,18 +898,34 @@ export default function DashboardView({
         return;
       }
 
-      const syncStampKey = tenantStorageKey('crm_meta_last_lead_sync_at', activeCompanyId);
-      try {
-        const lastRun = Number(localStorage.getItem(syncStampKey) || '0');
-        if (lastRun && Date.now() - lastRun < 110000) return;
-        localStorage.setItem(syncStampKey, String(Date.now()));
-      } catch (e) { }
+      const executeSync = async () => {
+        if (isDisposed) return;
+        const syncStampKey = tenantStorageKey('crm_meta_last_lead_sync_at', activeCompanyId);
+        try {
+          const lastRun = Number(localStorage.getItem(syncStampKey) || '0');
+          if (lastRun && Date.now() - lastRun < 110000) return;
+          localStorage.setItem(syncStampKey, String(Date.now()));
+        } catch (e) { }
 
-      inFlight = true;
-      try {
         await supabase.functions.invoke('meta-webhook', {
           body: { action: 'sync_recent_leads', lookback_hours: 48 }
         });
+      };
+
+      inFlight = true;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+          await navigator.locks.request(
+            `crm_meta_lead_sync_${activeCompanyId}`,
+            { ifAvailable: true },
+            async (lock) => {
+              if (!lock) return;
+              await executeSync();
+            }
+          );
+        } else {
+          await executeSync();
+        }
       } catch (err) {
         // Silent background fallback
       } finally {

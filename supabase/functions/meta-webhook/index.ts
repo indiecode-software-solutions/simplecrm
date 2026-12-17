@@ -203,6 +203,67 @@ async function ingestMetaLead({
     if (!hasEntryStage) entryStage = targetPipe.stages[0].id;
   }
 
+  const cleanLeadgenId = leadgenId ? String(leadgenId).trim() : "";
+  let claimedIngestLockKey: string | null = null;
+
+  if (cleanLeadgenId) {
+    // Re-verify right before claiming & assigning so concurrent sync sweeps / webhook retries
+    // never consume a round-robin slot or insert duplicate rows.
+    const { data: existingBeforeClaim } = await adminClient
+      .from("leads")
+      .select("id")
+      .eq("company_id", companyId)
+      .eq("leadgen_id", cleanLeadgenId)
+      .limit(1)
+      .maybeSingle();
+
+    if (existingBeforeClaim?.id) {
+      console.log(
+        `${logPrefix} Duplicate leadgen_id=${cleanLeadgenId} already exists for company=${companyId}; skipping.`
+      );
+      return { inserted: false, skippedReason: "duplicate_leadgen_id" };
+    }
+
+    const claimKey = `lead_ingest:${cleanLeadgenId}`;
+    try {
+      const { error: claimErr } = await adminClient
+        .from("automation_dispatch_locks")
+        .insert({
+          company_id: companyId,
+          dedup_key: claimKey,
+          channel: "meta_ingest",
+          stage_id: String(targetPipelineId),
+          recipient: cleanLeadgenId,
+        });
+
+      if (claimErr) {
+        const msg = String(claimErr.message || "").toLowerCase();
+        if (claimErr.code === "23505" || msg.includes("duplicate key") || msg.includes("unique")) {
+          console.log(
+            `${logPrefix} Concurrent ingest lock already claimed for company=${companyId}, leadgen_id=${cleanLeadgenId}; skipping.`
+          );
+          return { inserted: false, skippedReason: "duplicate_leadgen_id" };
+        }
+        console.warn(`${logPrefix} Ingest lock warning:`, claimErr.message);
+      } else {
+        claimedIngestLockKey = claimKey;
+      }
+    } catch (lockEx: any) {
+      console.warn(`${logPrefix} Ingest lock exception:`, lockEx?.message || lockEx);
+    }
+  }
+
+  const releaseIngestClaim = async () => {
+    if (!claimedIngestLockKey) return;
+    try {
+      await adminClient
+        .from("automation_dispatch_locks")
+        .delete()
+        .eq("company_id", companyId)
+        .eq("dedup_key", claimedIngestLockKey);
+    } catch {}
+  };
+
   const assignedTo = await resolveCompanyLeadAssignee({
     adminClient,
     companyId,
@@ -234,7 +295,7 @@ async function ingestMetaLead({
     pipeline_id: targetPipelineId,
     stage: entryStage,
     assigned_to: assignedTo,
-    leadgen_id: leadgenId || null,
+    leadgen_id: cleanLeadgenId || null,
     custom_fields: customFields,
     date: formattedDate,
   };
@@ -249,6 +310,14 @@ async function ingestMetaLead({
     .maybeSingle();
 
   if (insertError) {
+    const errMsg = String(insertError.message || "").toLowerCase();
+    if (insertError.code === "23505" || errMsg.includes("duplicate key") || errMsg.includes("unique")) {
+      console.log(
+        `${logPrefix} Unique constraint blocked duplicate leadgen_id=${cleanLeadgenId} for company=${companyId}; skipping.`
+      );
+      return { inserted: false, skippedReason: "duplicate_leadgen_id" };
+    }
+    await releaseIngestClaim();
     console.error(`${logPrefix} Failed to insert lead:`, insertError);
     return { inserted: false, skippedReason: "insert_error" };
   }
@@ -458,11 +527,15 @@ Deno.serve(async (req) => {
         }
 
         const formsByCompany = new Map<string, Record<string, any>[]>();
+        const seenCompanyFormIds = new Set<string>();
         for (const f of activeForms || []) {
           if (!f?.company_id || !f?.form_id) continue;
           const hasCampaignRules = Array.isArray(f.campaign_rules) && f.campaign_rules.length > 0;
           if (!f.pipeline_id && !hasCampaignRules) continue;
           const cid = String(f.company_id);
+          const fidKey = `${cid}:${String(f.form_id).trim()}`;
+          if (seenCompanyFormIds.has(fidKey)) continue;
+          seenCompanyFormIds.add(fidKey);
           if (!formsByCompany.has(cid)) formsByCompany.set(cid, []);
           formsByCompany.get(cid)!.push(f);
         }
