@@ -3062,6 +3062,13 @@
   width: 100%;
 }
 
+.lead-prop-action-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .lead-prop-copy-btn {
   display: inline-flex;
   align-items: center;

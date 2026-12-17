@@ -2,6 +2,7 @@ import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
+  Phone,
   Mail,
   Trash2,
   AlertCircle,
@@ -1375,18 +1376,28 @@ export default function LeadDetailsModal({
                             <div className="lead-prop-copy-wrap">
                               <span className="lead-prop-tabular">{formatPhoneNumber(selectedLead.phone) || '—'}</span>
                               {selectedLead.phone && (
-                                <button
-                                  type="button"
-                                  className="lead-prop-copy-btn"
-                                  onClick={() => copyToClipboard(selectedLead.phone, 'phone')}
-                                  title="Copy Phone"
-                                >
-                                  {copiedField === 'phone' ? (
-                                    <Check size={13} strokeWidth={2.2} className="copied-check" />
-                                  ) : (
-                                    <Copy size={13} strokeWidth={1.8} />
-                                  )}
-                                </button>
+                                <div className="lead-prop-action-pair">
+                                  <a
+                                    href={`tel:${String(selectedLead.phone).replace(/[^\d+]/g, '')}`}
+                                    className="lead-prop-copy-btn"
+                                    title="Call Phone"
+                                    aria-label="Call Phone"
+                                  >
+                                    <Phone size={13} strokeWidth={1.85} />
+                                  </a>
+                                  <button
+                                    type="button"
+                                    className="lead-prop-copy-btn"
+                                    onClick={() => copyToClipboard(selectedLead.phone, 'phone')}
+                                    title="Copy Phone"
+                                  >
+                                    {copiedField === 'phone' ? (
+                                      <Check size={13} strokeWidth={2.2} className="copied-check" />
+                                    ) : (
+                                      <Copy size={13} strokeWidth={1.8} />
+                                    )}
+                                  </button>
+                                </div>
                               )}
                             </div>
                           </div>

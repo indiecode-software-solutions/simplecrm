@@ -28,7 +28,7 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
     const rawEmail = emailRef.current ? emailRef.current.value : '';
     const rawSecret = passwordRef.current ? passwordRef.current.value : '';
 
-    const trimmedEmail = rawEmail.trim().toLowerCase();
+    const trimmedEmail = rawEmail.replace(/\s+/g, '').toLowerCase();
     const trimmedSecret = rawSecret.trim();
 
     if (!trimmedEmail || !trimmedSecret) {
@@ -107,7 +107,7 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
                   id="crm-account-field"
                   name="crm_account_token"
                   type="text"
-                  inputMode="text"
+                  inputMode="email"
                   className="input-field"
                   placeholder="Enter work email or ID"
                   autoComplete="off"
@@ -117,6 +117,22 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
                   data-lpignore="true"
                   data-form-type="other"
                   data-1p-ignore="true"
+                  onInput={(e) => {
+                    const raw = e.currentTarget.value;
+                    const cleaned = raw.replace(/\s+/g, '');
+                    if (cleaned !== raw) {
+                      const start = e.currentTarget.selectionStart;
+                      const removedBefore =
+                        typeof start === 'number'
+                          ? raw.slice(0, start).length - raw.slice(0, start).replace(/\s+/g, '').length
+                          : 0;
+                      e.currentTarget.value = cleaned;
+                      if (typeof start === 'number') {
+                        const pos = Math.max(0, start - removedBefore);
+                        e.currentTarget.setSelectionRange(pos, pos);
+                      }
+                    }
+                  }}
                   onKeyDown={handleKeyDown}
                 />
               </div>
@@ -186,7 +202,7 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
             )}
 
             <div style={{ textAlign: 'center', marginTop: '32px', fontSize: '11px', color: '#94a3b8', letterSpacing: '0.04em', userSelect: 'none' }}>
-              {displayBrandName} v1.0.24 (Secure Auth)
+              {displayBrandName} v1.0.25 (Secure Auth)
             </div>
           </div>
         </div>
