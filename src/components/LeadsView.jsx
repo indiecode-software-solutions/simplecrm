@@ -4065,7 +4065,6 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
                 {canEditLead && openDropdownLeadId === lead.id && (
                   <div className={`lead-card-stage-menu ${dropdownDirection === 'up' ? 'drop-up' : ''}`} onClick={(e) => e.stopPropagation()}>
-                    <div className="lead-card-stage-menu-header">Move to stage</div>
                     {columns.map((col) => {
                       const isCurrent = lead.stage === col.id;
                       return (

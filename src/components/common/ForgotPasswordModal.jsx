@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { KeyRound, Mail, ArrowLeft, CheckCircle2, Eye, EyeOff, ShieldAlert, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, Loader2, X } from 'lucide-react';
 import { requestPasswordResetCode, resetPasswordWithCode, validatePasswordStrength } from '../../lib/auth.js';
 import '../../styles/securityModal.css';
 
@@ -113,100 +113,87 @@ export default function ForgotPasswordModal({ isOpen, initialEmail = '', onClose
   };
 
   return createPortal(
-    <div className="security-upgrade-backdrop" onClick={handleClose}>
+    <div className="forgot-password-backdrop" onClick={handleClose}>
       <div
-        className="security-upgrade-card"
+        className="forgot-password-card"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-labelledby="forgot-password-title"
       >
-        <div className="security-upgrade-header">
-          <div className="security-header-top">
-            <div className="security-icon-badge">
-              <KeyRound size={22} strokeWidth={2} />
-            </div>
-            <button
-              type="button"
-              className="security-modal-close-btn"
-              onClick={handleClose}
-              aria-label="Close"
-            >
-              <X size={16} strokeWidth={2} />
-            </button>
-          </div>
-          <div>
-            <h2 id="forgot-password-title" className="security-upgrade-title">
-              {step === 3 ? 'Password Reset Complete' : 'Reset Your Password'}
+        <div className="forgot-password-header">
+          <div className="forgot-password-heading">
+            <h2 id="forgot-password-title" className="forgot-password-title">
+              {step === 3 ? 'Password reset' : 'Reset your password'}
             </h2>
-            <p className="security-upgrade-subtitle">
-              {step === 1 && 'Enter your work account email to receive a 6-digit recovery code.'}
-              {step === 2 && `Enter the 6-digit code sent to ${email} and choose your new password.`}
-              {step === 3 && 'Your password has been updated. You can now sign in.'}
-            </p>
+            {step !== 3 && (
+              <p className="forgot-password-subtitle">
+                {step === 1 && "We'll email you a 6-digit code."}
+                {step === 2 && `Code sent to ${email}`}
+              </p>
+            )}
           </div>
+          <button
+            type="button"
+            className="forgot-password-close-btn"
+            onClick={handleClose}
+            aria-label="Close"
+          >
+            <X size={18} strokeWidth={1.8} />
+          </button>
         </div>
 
         {step === 3 ? (
-          <div className="security-upgrade-body" style={{ textAlign: 'center', padding: '36px 24px' }}>
-            <CheckCircle2 size={44} color="#10b981" style={{ margin: '0 auto 12px' }} />
-            <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#0f172a', margin: '0 0 6px' }}>
-              Password Reset Successfully
-            </h3>
-            <p style={{ fontSize: '13px', color: '#64748b', margin: 0 }}>
-              Returning to sign in with your new password...
-            </p>
+          <div className="forgot-success">
+            <CheckCircle2 size={38} strokeWidth={1.6} className="forgot-success-icon" />
+            <h3>Password reset</h3>
+            <p>Returning to sign in...</p>
           </div>
         ) : step === 1 ? (
-          <form onSubmit={handleRequestCode}>
-            <div className="security-upgrade-body">
+          <form onSubmit={handleRequestCode} className="forgot-password-form">
+            <div className="forgot-password-body">
               {errorMessage && (
-                <div className="security-error-banner" role="alert">
+                <div className="forgot-error-banner" role="alert">
                   {errorMessage}
                 </div>
               )}
 
               {adminContact && (
-                <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '8px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 600, color: '#92400e' }}>
-                    <ShieldAlert size={16} />
-                    <span>Contact Your Administrator</span>
-                  </div>
-                  <p style={{ fontSize: '12.5px', color: '#78350f', margin: 0, lineHeight: 1.5 }}>
-                    Automated email delivery is currently not connected in system settings.
-                    Please contact your CRM administrator to reset your password directly from the Admin panel:
+                <div className="forgot-admin-notice">
+                  <div className="forgot-admin-notice-title">Contact your administrator</div>
+                  <p className="forgot-admin-notice-text">
+                    Automated email delivery is currently not connected. Please contact your CRM administrator to reset your password directly from the Admin panel:
                   </p>
-                  <div style={{ background: '#ffffff', border: '1px solid #fef3c7', padding: '8px 12px', borderRadius: '6px', fontSize: '12.5px', color: '#0f172a' }}>
+                  <div className="forgot-admin-contact">
                     <strong>{adminContact.name}</strong>
-                    {adminContact.email && <span style={{ color: '#64748b', marginLeft: '6px' }}>({adminContact.email})</span>}
+                    {adminContact.email && <span>({adminContact.email})</span>}
                   </div>
                 </div>
               )}
 
-              <div className="security-input-group">
-                <label className="security-input-label">Work Account Email</label>
-                <div className="security-input-wrapper">
-                  <input
-                    type="email"
-                    className="security-text-input"
-                    placeholder="e.g. rahul@company.com"
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      if (errorMessage) setErrorMessage('');
-                    }}
-                    autoFocus
-                    required
-                    disabled={isLoading}
-                  />
-                </div>
+              <div className="forgot-field">
+                <label className="forgot-label" htmlFor="forgot-email-input">Work account email</label>
+                <input
+                  id="forgot-email-input"
+                  type="email"
+                  className="forgot-input"
+                  placeholder="e.g. rahul@company.com"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (errorMessage) setErrorMessage('');
+                  }}
+                  autoFocus
+                  required
+                  disabled={isLoading}
+                />
               </div>
             </div>
 
-            <div className="security-upgrade-footer">
+            <div className="forgot-actions">
               <button
                 type="button"
-                className="security-btn-skip"
+                className="forgot-btn-secondary"
                 onClick={handleClose}
                 disabled={isLoading}
               >
@@ -214,48 +201,48 @@ export default function ForgotPasswordModal({ isOpen, initialEmail = '', onClose
               </button>
               <button
                 type="submit"
-                className="security-btn-save"
+                className="forgot-btn-primary"
                 disabled={isLoading || !email}
               >
                 {isLoading ? (
-                  'Checking...'
-                ) : (
                   <>
-                    <Mail size={14} />
-                    <span>Send Reset Code</span>
+                    <Loader2 size={15} strokeWidth={2} className="forgot-spinner" />
+                    <span>Checking...</span>
                   </>
+                ) : (
+                  <span>Send reset code</span>
                 )}
               </button>
             </div>
           </form>
         ) : (
-          <form onSubmit={handleResetPassword}>
-            <div className="security-upgrade-body">
+          <form onSubmit={handleResetPassword} className="forgot-password-form">
+            <div className="forgot-password-body">
               {errorMessage && (
-                <div className="security-error-banner" role="alert">
+                <div className="forgot-error-banner" role="alert">
                   {errorMessage}
                 </div>
               )}
 
-              <div className="security-input-group">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <label className="security-input-label">6-Digit Code</label>
+              <div className="forgot-field">
+                <div className="forgot-label-row">
+                  <label className="forgot-label" htmlFor="forgot-code-input">6-digit code</label>
                   <button
                     type="button"
+                    className="forgot-resend-btn"
                     onClick={handleRequestCode}
-                    style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '11.5px', cursor: 'pointer', padding: 0 }}
                     disabled={isLoading}
                   >
                     Resend code
                   </button>
                 </div>
                 <input
+                  id="forgot-code-input"
                   type="text"
                   inputMode="numeric"
                   maxLength={6}
-                  className="security-text-input"
-                  style={{ textAlign: 'center', fontFamily: 'monospace', letterSpacing: '0.3em', fontSize: '18px', fontWeight: 600 }}
-                  placeholder="••••••"
+                  className="forgot-input forgot-code-input"
+                  placeholder="000000"
                   value={code}
                   onChange={(e) => {
                     setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
@@ -267,12 +254,13 @@ export default function ForgotPasswordModal({ isOpen, initialEmail = '', onClose
                 />
               </div>
 
-              <div className="security-input-group">
-                <label className="security-input-label">New Password</label>
-                <div className="security-input-wrapper">
+              <div className="forgot-field">
+                <label className="forgot-label" htmlFor="forgot-new-password">New password</label>
+                <div className="forgot-input-wrap">
                   <input
+                    id="forgot-new-password"
                     type={showPassword ? 'text' : 'password'}
-                    className="security-text-input"
+                    className="forgot-input"
                     placeholder="At least 6 characters"
                     value={newPassword}
                     onChange={(e) => {
@@ -285,52 +273,57 @@ export default function ForgotPasswordModal({ isOpen, initialEmail = '', onClose
                   />
                   <button
                     type="button"
-                    className="security-eye-btn"
+                    className="forgot-eye-btn"
                     onClick={() => setShowPassword(!showPassword)}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                   >
-                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    {showPassword ? <EyeOff size={17} strokeWidth={1.7} /> : <Eye size={17} strokeWidth={1.7} />}
                   </button>
                 </div>
               </div>
 
-              <div className="security-input-group">
-                <label className="security-input-label">Confirm New Password</label>
-                <div className="security-input-wrapper">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    className="security-text-input"
-                    placeholder="Re-enter new password"
-                    value={confirmPassword}
-                    onChange={(e) => {
-                      setConfirmPassword(e.target.value);
-                      if (errorMessage) setErrorMessage('');
-                    }}
-                    autoComplete="new-password"
-                    disabled={isLoading}
-                    required
-                  />
-                </div>
+              <div className="forgot-field">
+                <label className="forgot-label" htmlFor="forgot-confirm-password">Confirm new password</label>
+                <input
+                  id="forgot-confirm-password"
+                  type={showPassword ? 'text' : 'password'}
+                  className="forgot-input"
+                  placeholder="Re-enter new password"
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    if (errorMessage) setErrorMessage('');
+                  }}
+                  autoComplete="new-password"
+                  disabled={isLoading}
+                  required
+                />
               </div>
             </div>
 
-            <div className="security-upgrade-footer">
+            <div className="forgot-actions">
               <button
                 type="button"
-                className="security-btn-skip"
+                className="forgot-btn-secondary"
                 onClick={() => setStep(1)}
                 disabled={isLoading}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
               >
-                <ArrowLeft size={13} />
+                <ArrowLeft size={14} strokeWidth={2} />
                 <span>Back</span>
               </button>
               <button
                 type="submit"
-                className="security-btn-save"
+                className="forgot-btn-primary"
                 disabled={isLoading || code.length !== 6 || !newPassword}
               >
-                {isLoading ? 'Resetting...' : 'Reset Password'}
+                {isLoading ? (
+                  <>
+                    <Loader2 size={15} strokeWidth={2} className="forgot-spinner" />
+                    <span>Resetting...</span>
+                  </>
+                ) : (
+                  <span>Reset password</span>
+                )}
               </button>
             </div>
           </form>
@@ -340,4 +333,3 @@ export default function ForgotPasswordModal({ isOpen, initialEmail = '', onClose
     document.body
   );
 }
-

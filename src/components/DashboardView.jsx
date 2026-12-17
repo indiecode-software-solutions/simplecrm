@@ -490,7 +490,29 @@ export default function DashboardView({
     }
     const path = getRouteForTab(targetTab, effectiveSub);
     if (window.location.pathname !== path) {
-      window.history.pushState({ tab: targetTab, adminSub: effectiveSub, operationsSub: effectiveSub }, '', path);
+      const currentDepth = Number(window.history.state?.navDepth) || 0;
+      window.history.pushState(
+        {
+          tab: targetTab,
+          adminSub: effectiveSub,
+          operationsSub: effectiveSub,
+          navDepth: currentDepth + 1
+        },
+        '',
+        path
+      );
+    } else {
+      const currentDepth = Number(window.history.state?.navDepth) || 0;
+      window.history.replaceState(
+        {
+          tab: targetTab,
+          adminSub: effectiveSub,
+          operationsSub: effectiveSub,
+          navDepth: currentDepth
+        },
+        '',
+        path
+      );
     }
     writeTenantCache('simplecrm_last_active_tab', { tab: targetTab, adminSub: effectiveSub, operationsSub: effectiveSub });
   };
@@ -498,13 +520,23 @@ export default function DashboardView({
   useEffect(() => {
     const initialEffectiveSub = validInitialTab === 'Operations' ? (initialLoc.operationsSub || 'overview') : adminSubTab;
     const initialPath = getRouteForTab(validInitialTab, initialEffectiveSub);
-    if (window.location.pathname === '/' || window.location.pathname === '' || window.location.pathname === '/index.html') {
-      window.history.replaceState({ tab: validInitialTab, adminSub: adminSubTab, operationsSub: operationsSubTab }, '', initialPath);
-    }
+    // Always sync the URL + in-app depth so system back can walk the real navigation history
+    window.history.replaceState(
+      { tab: validInitialTab, adminSub: adminSubTab, operationsSub: operationsSubTab, navDepth: 0 },
+      '',
+      initialPath
+    );
     writeTenantCache('simplecrm_last_active_tab', { tab: validInitialTab, adminSub: adminSubTab, operationsSub: operationsSubTab });
 
     const handlePopState = () => {
-      const current = parseLocation();
+      const state = window.history.state;
+      const current = state && state.tab
+        ? {
+            tab: state.tab,
+            adminSub: state.adminSub || 'users',
+            operationsSub: state.operationsSub || 'overview'
+          }
+        : parseLocation();
       if (isConversionMode) {
         const clampedTab =
           current.tab === 'Admin' && (canManageUsers || user.role === 'admin')
@@ -593,21 +625,48 @@ export default function DashboardView({
         e.detail?.handled?.();
         return;
       }
-      // 6. If inside an Admin sub-tab other than default 'users'
+
+      // 6. Walk back through the actual in-app navigation history (previous screen)
+      const navDepth = Number(window.history.state?.navDepth) || 0;
+      if (navDepth > 0) {
+        window.history.back();
+        e.detail?.handled?.();
+        return;
+      }
+
+      // 7. No in-app history left: fall back to default screens without pushing new history
+      const replaceRoute = (targetTab, targetSub = 'users') => {
+        setActiveTab(targetTab);
+        if (targetTab === 'Admin') {
+          setAdminSubTab(targetSub);
+        } else if (targetTab === 'Operations') {
+          setOperationsSubTab(targetSub);
+        }
+        const path = getRouteForTab(targetTab, targetSub);
+        window.history.replaceState(
+          { tab: targetTab, adminSub: targetSub, operationsSub: targetSub, navDepth: 0 },
+          '',
+          path
+        );
+        writeTenantCache('simplecrm_last_active_tab', {
+          tab: targetTab,
+          adminSub: targetSub,
+          operationsSub: targetSub
+        });
+      };
+
       if (activeTab === 'Admin' && adminSubTab !== 'users') {
-        navigateTo('Admin', 'users');
+        replaceRoute('Admin', 'users');
         e.detail?.handled?.();
         return;
       }
-      // If inside an Operations sub-tab other than default 'overview'
       if (activeTab === 'Operations' && operationsSubTab !== 'overview') {
-        navigateTo('Operations', 'overview');
+        replaceRoute('Operations', 'overview');
         e.detail?.handled?.();
         return;
       }
-      // 7. If on any other tab than Dashboard, navigate back to Dashboard
       if (activeTab !== 'Dashboard' && !isConversionMode) {
-        navigateTo('Dashboard');
+        replaceRoute('Dashboard', 'users');
         e.detail?.handled?.();
         return;
       }
@@ -617,7 +676,7 @@ export default function DashboardView({
     return () => {
       window.removeEventListener('crm-in-app-back', handleInAppBack);
     };
-  }, [activeTab, adminSubTab, isPipelineConfiguring, isMobileMoreOpen, isMobileActivityOpen, isNotifDrawerOpen, isSupportDrawerOpen, showUserMenu]);
+  }, [activeTab, adminSubTab, operationsSubTab, isPipelineConfiguring, isMobileMoreOpen, isMobileActivityOpen, isNotifDrawerOpen, isSupportDrawerOpen, showUserMenu]);
 
   // Register specific back handlers when sheets/drawers are open
   useEffect(() => {
@@ -1601,6 +1660,43 @@ export default function DashboardView({
   const headerBrandName = customBrandName || DEFAULT_BRANDING.brand_name;
   const headerBrandLogo = customBrandLogo;
 
+  const mobileBottomNavItems = [
+    { key: 'Dashboard', active: !isMobileMoreOpen && (activeTab === 'Dashboard' || activeTab === 'Analytics') },
+    canViewLeads && { key: 'Leads', active: !isMobileMoreOpen && activeTab === 'Leads' },
+    canViewFollowUps && { key: 'FollowUps', active: !isMobileMoreOpen && activeTab === 'FollowUps' },
+    { key: 'Todos', active: !isMobileMoreOpen && activeTab === 'Todos' },
+    showMobileThreeDots
+      ? {
+          key: 'More',
+          active:
+            isMobileMoreOpen ||
+            activeTab === 'Settings' ||
+            activeTab === 'Admin' ||
+            activeTab === 'Billing' ||
+            activeTab === 'Messages' ||
+            activeTab === 'Operations' ||
+            toolsList.some((t) => t.name === activeTab)
+        }
+      : toolsList.length === 1
+        ? { key: 'SingleTool', active: !isMobileMoreOpen && activeTab === toolsList[0].name }
+        : null
+  ].filter(Boolean);
+  const mobileBottomNavCount = mobileBottomNavItems.length;
+  const mobileBottomNavActiveIndex = mobileBottomNavItems.findIndex((item) => item.active);
+
+  const mobileSectionTabs = [
+    canViewDashboard && { key: 'Dashboard' },
+    canViewAnalytics && { key: 'Analytics' },
+    canViewDashboardActivity && { key: 'Activity' }
+  ].filter(Boolean);
+  const mobileSectionTabCount = mobileSectionTabs.length;
+  const mobileSectionActiveKey = isMobileActivityOpen
+    ? 'Activity'
+    : activeTab === 'Dashboard' || activeTab === 'Analytics'
+      ? activeTab
+      : '';
+  const mobileSectionActiveIndex = mobileSectionTabs.findIndex((tab) => tab.key === mobileSectionActiveKey);
+
   const mobileWorkspaceMenuItems = [
     canViewMessages && {
       key: 'messages',
@@ -1811,7 +1907,7 @@ export default function DashboardView({
                 </strong>
               </div>
             ) : (isBudgetLoading && hasConfiguredAdAccount) ? (
-              <Skeleton width="130px" height="28px" borderRadius="14px" />
+              <Skeleton width="130px" height="28px" borderRadius="14px" className="header-meta-budget-skeleton" />
             ) : null
           )}
           <button
@@ -2061,7 +2157,18 @@ export default function DashboardView({
         >
           {/* Mobile Section Tabs (Dashboard, Analytics, Activity) */}
           {(canViewDashboard || canViewAnalytics || canViewDashboardActivity) && (activeTab === 'Dashboard' || activeTab === 'Analytics') && (
-            <div className="mobile-section-tabs-bar" role="tablist" aria-label="Dashboard Section Tabs">
+            <div
+              className="mobile-section-tabs-bar"
+              role="tablist"
+              aria-label="Dashboard Section Tabs"
+              style={{
+                '--tab-count': mobileSectionTabCount,
+                '--active-index': Math.max(0, mobileSectionActiveIndex)
+              }}
+            >
+              {mobileSectionActiveIndex >= 0 && (
+                <span className="mobile-section-tabs-pill" aria-hidden="true" />
+              )}
               {canViewDashboard && (
                 <button
                   type="button"
@@ -3058,7 +3165,16 @@ export default function DashboardView({
         className={`mobile-bottom-navbar ${isMobileMoreOpen ? 'is-expanded' : ''}`}
         aria-label="Mobile Navigation"
       >
-        <div className="mobile-nav-row">
+        <div
+          className="mobile-nav-row"
+          style={{
+            '--nav-count': mobileBottomNavCount,
+            '--nav-active-index': Math.max(0, mobileBottomNavActiveIndex)
+          }}
+        >
+        {mobileBottomNavActiveIndex >= 0 && (
+          <span className="mobile-nav-active-pill" aria-hidden="true" />
+        )}
         {/* 1. Dashboard */}
         <button
           type="button"

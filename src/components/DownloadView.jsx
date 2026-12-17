@@ -75,7 +75,7 @@ export default function DownloadView() {
       </section>
 
       <div className="download-bottom-bar">
-        <span className="download-version-badge">v1.0.25</span>
+        <span className="download-version-badge">v1.0.26</span>
       </div>
     </main>
   );

@@ -293,3 +293,400 @@
   color: #1d4ed8;
 }
 
+
+/* ==========================================================================
+   Forgot Password Modal — Minimal monochrome design matching login
+   ========================================================================== */
+.forgot-password-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(10, 10, 10, 0.45);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: forgotBackdropFade 0.2s ease-out;
+}
+
+@keyframes forgotBackdropFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.forgot-password-card {
+  width: 100%;
+  max-width: 400px;
+  padding: 24px;
+  background: #ffffff;
+  border-radius: 20px;
+  box-shadow: 0 32px 70px -30px rgba(15, 23, 42, 0.38);
+  box-sizing: border-box;
+  animation: forgotCardIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes forgotCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.forgot-password-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.forgot-password-heading {
+  min-width: 0;
+}
+
+.forgot-password-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: var(--font-weight-medium);
+  color: #0f172a;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.forgot-admin-notice-text {
+  font-weight: var(--font-weight-regular);
+}
+
+.forgot-password-subtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: var(--font-weight-regular);
+  line-height: 1.45;
+  color: #8492a6;
+  letter-spacing: 0.01em;
+}
+
+.forgot-password-close-btn {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.forgot-password-close-btn:hover,
+.forgot-password-close-btn:active {
+  background: #f4f5f6;
+  color: #0f172a;
+}
+
+.forgot-password-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.forgot-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.forgot-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.forgot-label {
+  font-size: 10.5px;
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #64748b;
+  user-select: none;
+}
+
+.forgot-input {
+  width: 100%;
+  height: 52px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  border: 1px solid #d8dde4;
+  border-radius: 14px;
+  background: #eff1f4;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
+  color: #0f172a;
+  font-size: 15px;
+  font-weight: var(--font-weight-regular);
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.forgot-input::placeholder {
+  color: #9ca3af;
+  font-weight: var(--font-weight-regular);
+}
+
+.forgot-input:hover {
+  background: #e8ebef;
+  border-color: #cdd4dd;
+}
+
+.forgot-input:focus {
+  background: #ffffff;
+  border-color: #0f172a;
+  box-shadow: 0 0 0 4px rgba(15, 23, 42, 0.08);
+}
+
+.forgot-input:disabled {
+  opacity: 0.65;
+}
+
+.forgot-code-input {
+  text-align: center;
+  font-family: "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 18px;
+  font-weight: var(--font-weight-regular);
+  letter-spacing: 0.32em;
+  padding-left: 22px;
+}
+
+.forgot-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.forgot-input-wrap .forgot-input {
+  padding-right: 46px;
+}
+
+.forgot-eye-btn {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.forgot-eye-btn:hover {
+  color: #0f172a;
+}
+
+.forgot-resend-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: var(--font-weight-regular);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.forgot-resend-btn:hover {
+  color: #0f172a;
+  text-decoration: underline;
+}
+
+.forgot-resend-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.forgot-error-banner {
+  padding: 11px 14px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #fafafa;
+  color: #0f172a;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.forgot-admin-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #f8f9fa;
+}
+
+.forgot-admin-notice-title {
+  font-size: 12px;
+  font-weight: var(--font-weight-medium);
+  color: #0f172a;
+}
+
+.forgot-admin-notice-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.forgot-admin-contact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  font-size: 12.5px;
+  color: #0f172a;
+}
+
+.forgot-admin-contact span {
+  color: #64748b;
+}
+
+.forgot-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.forgot-btn-secondary,
+.forgot-btn-primary {
+  height: 48px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: var(--font-weight-regular);
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.forgot-btn-secondary {
+  padding: 0 16px;
+  border: none;
+  background: transparent;
+  color: #525252;
+}
+
+.forgot-btn-secondary:hover:not(:disabled),
+.forgot-btn-secondary:active:not(:disabled) {
+  background: #f4f5f6;
+  color: #0f172a;
+}
+
+.forgot-btn-primary {
+  padding: 0 20px;
+  border: none;
+  background: #0f172a;
+  color: #ffffff;
+  box-shadow: 0 12px 24px -16px rgba(15, 23, 42, 0.55);
+}
+
+.forgot-btn-primary:hover:not(:disabled) {
+  background: #1e293b;
+}
+
+.forgot-btn-primary:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.forgot-btn-secondary:disabled,
+.forgot-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+  box-shadow: none;
+}
+
+.forgot-spinner {
+  animation: forgotSpin 0.8s linear infinite;
+}
+
+@keyframes forgotSpin {
+  to { transform: rotate(360deg); }
+}
+
+.forgot-success {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 22px 8px 8px;
+}
+
+.forgot-success-icon {
+  color: #0f172a;
+  margin-bottom: 12px;
+}
+
+.forgot-success h3 {
+  margin: 0 0 5px;
+  font-size: 15px;
+  font-weight: var(--font-weight-medium);
+  color: #0f172a;
+}
+
+.forgot-success p {
+  margin: 0;
+  font-size: 13px;
+  font-weight: var(--font-weight-regular);
+  color: #8492a6;
+}
+
+@media (max-width: 600px) {
+  .forgot-password-backdrop {
+    padding: 16px;
+  }
+
+  .forgot-password-card {
+    padding: 20px;
+    border-radius: 18px;
+  }
+
+  .forgot-password-title {
+    font-size: 19px;
+  }
+
+  .forgot-actions {
+    margin-top: 20px;
+  }
+
+  .forgot-btn-primary {
+    flex: 1;
+  }
+}

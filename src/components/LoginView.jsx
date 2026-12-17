@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { verifyUserCredentials } from '../lib/auth.js';
 import ForgotPasswordModal from './common/ForgotPasswordModal';
 import { DEFAULT_BRANDING, getCachedDomainBranding } from '../lib/branding';
@@ -86,6 +86,10 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
         <div className="login-form-container">
           <h1 className="brand-heading">{displayBrandName}</h1>
 
+          <div className="login-welcome">
+            <span className="login-welcome-text">Welcome aboard</span>
+          </div>
+
           <div className="login-form">
             {/* Dummy hidden inputs to absorb browser autofill heuristic scanners */}
             <input type="text" name="fake_username_sink" style={{ display: 'none' }} tabIndex={-1} autoComplete="off" />
@@ -99,7 +103,7 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
 
             <div className="form-group">
               <span className="form-label">
-                WORK ACCOUNT ID
+                Work account ID
               </span>
               <div className="input-wrapper">
                 <input
@@ -138,21 +142,10 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
               </div>
             </div>
 
-            <div className="form-group">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <span className="form-label" style={{ marginBottom: 0 }}>
-                  PASSWORD
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setIsForgotOpen(true)}
-                  style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '11.5px', cursor: 'pointer', padding: 0, textDecoration: 'underline', transition: 'color 0.15s' }}
-                  onMouseEnter={(e) => (e.currentTarget.style.color = '#0f172a')}
-                  onMouseLeave={(e) => (e.currentTarget.style.color = '#64748b')}
-                >
-                  Forgot password?
-                </button>
-              </div>
+            <div className="form-group login-password-group">
+              <span className="form-label">
+                Password
+              </span>
               <div className="input-wrapper">
                 <input
                   ref={passwordRef}
@@ -184,6 +177,15 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
                   )}
                 </button>
               </div>
+              <div className="login-password-footer">
+                <button
+                  type="button"
+                  className="login-forgot-btn"
+                  onClick={() => setIsForgotOpen(true)}
+                >
+                  Forgot password?
+                </button>
+              </div>
             </div>
 
             <button
@@ -192,7 +194,14 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
               onClick={handleSubmit}
               disabled={isLoading}
             >
-              {isLoading ? 'Verifying...' : 'Sign In'}
+              {isLoading ? (
+                <>
+                  <Loader2 size={16} strokeWidth={2} className="login-btn-spinner" />
+                  <span>Verifying...</span>
+                </>
+              ) : (
+                <span>Sign In</span>
+              )}
             </button>
 
             {errorMessage && (
@@ -201,8 +210,9 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
               </div>
             )}
 
-            <div style={{ textAlign: 'center', marginTop: '32px', fontSize: '11px', color: '#94a3b8', letterSpacing: '0.04em', userSelect: 'none' }}>
-              {displayBrandName} v1.0.25 (Secure Auth)
+            <div className="login-version-note">
+              <span className="login-version-desktop">{displayBrandName} v1.0.26 (Secure Auth)</span>
+              <span className="login-version-mobile">v1.0.26</span>
             </div>
           </div>
         </div>
