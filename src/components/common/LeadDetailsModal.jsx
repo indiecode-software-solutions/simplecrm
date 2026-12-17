@@ -732,7 +732,7 @@ export default function LeadDetailsModal({
       {createPortal(
         <div
           ref={detailBackdropRef}
-          className="lead-modal-backdrop lead-properties-backdrop"
+          className={`lead-modal-backdrop lead-properties-backdrop ${isDetailClosing ? 'is-morph-closing' : ''}`}
           onClick={() => onClose?.()}
         >
           <div

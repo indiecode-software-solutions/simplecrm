@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NativeVibrationPlugin.class);
+        registerPlugin(NativeTapSoundPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Disable Android OS Autofill framework on DecorView.
@@ -34,6 +35,7 @@ public class MainActivity extends BridgeActivity {
                 );
             }
             getBridge().getWebView().getSettings().setSaveFormData(false);
+            getBridge().getWebView().setSoundEffectsEnabled(true);
             getBridge().getWebView().clearCache(true);
 
             View parent = (View) getBridge().getWebView().getParent();

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import LoginView from './components/LoginView';
 import DashboardView from './components/DashboardView';
@@ -16,7 +16,13 @@ import { isCompanyAccessLocked } from './lib/billing';
 import { canUserManageBilling } from './lib/permissions';
 import { isDirectPortalDomain } from './lib/domainRouting';
 import { initMetaPixel, trackPageView } from './lib/metaPixel';
-import { fetchAndCacheDomainBranding } from './lib/branding';
+import {
+  clearActiveBranding,
+  fetchAndCacheDomainBranding,
+  fetchCompanyBranding,
+  getCachedCompanyBranding,
+  saveCompanyBrandingCache
+} from './lib/branding';
 
 const SESSION_STORAGE_KEY = 'simplecrm_user_session';
 
@@ -53,10 +59,51 @@ export default function App() {
   });
 
   const [activeCompany, setActiveCompany] = useState(() => getActiveCompany());
+  const brandingSyncCompanyIdRef = useRef(null);
 
   useEffect(() => {
-    fetchAndCacheDomainBranding();
-  }, []);
+    if (!isNativeApp) {
+      fetchAndCacheDomainBranding();
+    }
+  }, [isNativeApp]);
+
+  // Native app: resolve white-label branding from the signed-in user's company,
+  // apply it to the document, and cache it for future app launches.
+  useEffect(() => {
+    const company = activeCompany;
+    if (!company?.id) return;
+
+    if (company.branding && typeof company.branding === 'object') {
+      brandingSyncCompanyIdRef.current = company.id;
+      saveCompanyBrandingCache(company.id, company.branding);
+      return;
+    }
+
+    const cached = getCachedCompanyBranding(company.id);
+    if (cached) {
+      saveCompanyBrandingCache(company.id, cached);
+    } else if (isNativeApp) {
+      saveCompanyBrandingCache(company.id, {});
+    }
+
+    if (brandingSyncCompanyIdRef.current === company.id) return;
+    brandingSyncCompanyIdRef.current = company.id;
+
+    fetchCompanyBranding(company.id).then((fetched) => {
+      if (!fetched) {
+        brandingSyncCompanyIdRef.current = null;
+        return;
+      }
+      const branding = fetched.branding || {};
+      saveCompanyBrandingCache(company.id, branding);
+      setActiveCompany((prev) => {
+        if (!prev || prev.id !== company.id) return prev;
+        const enriched = { ...prev, branding };
+        setActiveCompanyCache(enriched);
+        return enriched;
+      });
+    });
+  }, [activeCompany, isNativeApp]);
   const [prefillLoginEmail, setPrefillLoginEmail] = useState('');
   const [showSecurityUpgrade, setShowSecurityUpgrade] = useState(false);
   const [isAttachingSupportHandoff, setIsAttachingSupportHandoff] = useState(() => {
@@ -130,6 +177,8 @@ export default function App() {
     setCurrentUser(null);
     setActiveCompany(null);
     setShowSecurityUpgrade(false);
+    brandingSyncCompanyIdRef.current = null;
+    clearActiveBranding();
     navigateTo(isPortalMode ? '/login' : '/');
     await clearAuthSessionStorage();
   };

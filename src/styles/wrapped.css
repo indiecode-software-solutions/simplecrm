@@ -1592,6 +1592,7 @@
 
 .sidebar-rewind-card {
   position: relative;
+  isolation: isolate;
   width: 100%;
   overflow: hidden;
   display: flex;
@@ -1599,54 +1600,91 @@
   gap: 0;
   padding: 12px 14px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #0b1120 0%, #172554 58%, #1e1b4b 100%);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  box-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background:
+    radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.13), transparent 42%),
+    radial-gradient(circle at 80% 80%, rgba(255, 255, 255, 0.07), transparent 45%),
+    linear-gradient(135deg, #09090b 0%, #18181b 58%, #27272a 100%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   color: #ffffff;
   text-align: left;
   cursor: pointer;
   user-select: none;
+  animation: sidebarRewindEdge 6s ease-in-out infinite;
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
-.sidebar-rewind-glow {
+.sidebar-rewind-card::before {
+  content: '';
   position: absolute;
-  top: -22px;
-  right: -18px;
-  width: 92px;
-  height: 92px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(96, 165, 250, 0.45) 0%, rgba(129, 140, 248, 0.18) 48%, transparent 72%);
+  top: 50%;
+  left: 50%;
+  z-index: 0;
+  width: max(180%, 520px);
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    #09090b 0deg,
+    #52525b 60deg,
+    #a1a1aa 130deg,
+    #d4d4d8 200deg,
+    #71717a 270deg,
+    #09090b 360deg
+  );
+  filter: blur(12px);
+  opacity: 0.82;
+  transform: translate(-50%, -50%) rotate(0deg);
+  animation: sidebarRewindSwirl 9s linear infinite;
   pointer-events: none;
-  transition: transform 0.35s ease, opacity 0.35s ease;
+  will-change: transform;
 }
 
 .sidebar-rewind-card::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(110deg, transparent 20%, rgba(255, 255, 255, 0.16) 50%, transparent 80%);
+  z-index: 1;
+  background: linear-gradient(135deg, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0.52) 100%);
   pointer-events: none;
-  transform: translateX(-120%);
-  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sidebar-rewind-glow {
+  position: absolute;
+  top: -22px;
+  right: -18px;
+  z-index: 2;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.08) 48%, transparent 72%);
+  pointer-events: none;
+  transition: transform 0.35s ease, opacity 0.35s ease;
+  animation: sidebarRewindGlowDrift 8s ease-in-out infinite;
+}
+
+.sidebar-rewind-glow.is-secondary {
+  top: auto;
+  right: auto;
+  bottom: -30px;
+  left: -24px;
+  width: 80px;
+  height: 80px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.06) 50%, transparent 72%);
+  animation: sidebarRewindGlowDriftSecondary 9.5s ease-in-out infinite;
 }
 
 .sidebar-rewind-card:hover {
   transform: translateY(-1px);
-  border-color: rgba(147, 197, 253, 0.45);
-  box-shadow: 0 8px 20px -6px rgba(15, 23, 42, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-}
-
-.sidebar-rewind-card:hover::after {
-  transform: translateX(120%);
+  border-color: rgba(255, 255, 255, 0.5);
+  box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
 .sidebar-rewind-card:hover .sidebar-rewind-glow {
   transform: scale(1.18);
 }
 
-.sidebar-rewind-card:hover .sidebar-rewind-arrow {
-  transform: translate(2px, -2px);
+.sidebar-rewind-card:hover .sidebar-rewind-arrow-wrap {
+  transform: translate(1px, -1px);
 }
 
 .sidebar-rewind-card:active {
@@ -1654,7 +1692,7 @@
 }
 
 .sidebar-rewind-card:focus-visible {
-  outline: 2px solid #60a5fa;
+  outline: 2px solid #e4e4e7;
   outline-offset: 2px;
 }
 
@@ -1666,7 +1704,7 @@
 
 .sidebar-rewind-row {
   position: relative;
-  z-index: 1;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1677,21 +1715,37 @@
 .sidebar-rewind-collapsed-icon {
   display: none;
   position: relative;
-  z-index: 1;
+  z-index: 3;
   color: #ffffff;
   flex-shrink: 0;
 }
 
-.sidebar-rewind-arrow {
+.sidebar-rewind-arrow-wrap {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
   margin-left: auto;
-  color: rgba(255, 255, 255, 0.72);
   flex-shrink: 0;
-  transition: transform 0.2s ease, color 0.2s ease;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  animation: sidebarRewindArrowFloat 5s ease-in-out infinite;
+  transition: transform 0.2s ease;
+}
+
+.sidebar-rewind-arrow {
+  color: #ffffff;
+  flex-shrink: 0;
 }
 
 .sidebar-rewind-text {
   position: relative;
-  z-index: 1;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1708,7 +1762,7 @@
 .sidebar-rewind-sub {
   font-size: 11.5px;
   font-weight: 400;
-  color: rgba(203, 213, 225, 0.78);
+  color: rgba(228, 228, 231, 0.78);
   line-height: 1.25;
 }
 
@@ -1738,11 +1792,77 @@
   display: block;
 }
 
+@keyframes sidebarRewindSwirl {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes sidebarRewindEdge {
+  0%,
+  100% {
+    border-color: rgba(255, 255, 255, 0.2);
+  }
+  50% {
+    border-color: rgba(255, 255, 255, 0.5);
+  }
+}
+
+@keyframes sidebarRewindGlowDrift {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+    opacity: 0.75;
+  }
+  30% {
+    transform: translate(-18px, 12px) scale(1.22);
+    opacity: 1;
+  }
+  60% {
+    transform: translate(-6px, 26px) scale(0.92);
+    opacity: 0.8;
+  }
+  80% {
+    transform: translate(10px, 6px) scale(1.12);
+    opacity: 1;
+  }
+}
+
+@keyframes sidebarRewindGlowDriftSecondary {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+    opacity: 0.5;
+  }
+  40% {
+    transform: translate(22px, -14px) scale(1.25);
+    opacity: 0.9;
+  }
+  70% {
+    transform: translate(10px, -24px) scale(0.95);
+    opacity: 0.6;
+  }
+}
+
+@keyframes sidebarRewindArrowFloat {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(2px, -2px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sidebar-rewind-card,
-  .sidebar-rewind-card::after,
+  .sidebar-rewind-card::before,
   .sidebar-rewind-glow,
-  .sidebar-rewind-arrow {
+  .sidebar-rewind-arrow-wrap {
+    animation: none;
     transition: none;
   }
 }

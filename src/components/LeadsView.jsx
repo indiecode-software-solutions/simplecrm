@@ -378,7 +378,35 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     setIsByUserMenuOpen(false);
   };
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const [openDrawerDropdown, setOpenDrawerDropdown] = useState(null); // null | 'scope' | 'date'
+  const [isMobileDrawerClosing, setIsMobileDrawerClosing] = useState(false);
+  const mobileDrawerCloseTimerRef = useRef(null);
   const filterDropdownRef = useRef(null);
+
+  const openMobileDrawer = useCallback(() => {
+    if (mobileDrawerCloseTimerRef.current) {
+      clearTimeout(mobileDrawerCloseTimerRef.current);
+      mobileDrawerCloseTimerRef.current = null;
+    }
+    setIsMobileDrawerClosing(false);
+    setIsMobileDrawerOpen(true);
+  }, []);
+
+  const closeMobileDrawer = useCallback(() => {
+    if (mobileDrawerCloseTimerRef.current) return;
+    setIsMobileDrawerClosing(true);
+    mobileDrawerCloseTimerRef.current = setTimeout(() => {
+      mobileDrawerCloseTimerRef.current = null;
+      setIsMobileDrawerOpen(false);
+      setIsMobileDrawerClosing(false);
+    }, 240);
+  }, []);
+
+  useEffect(() => () => {
+    if (mobileDrawerCloseTimerRef.current) {
+      clearTimeout(mobileDrawerCloseTimerRef.current);
+    }
+  }, []);
 
   // Screen size tracking to disable card drag-and-drop on mobile/touch devices
   const [isMobileScreen, setIsMobileScreen] = useState(() => {
@@ -640,7 +668,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     const backdropEl = detailBackdropRef.current;
     const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 
-    if (immediate || isMobileScreen || reducedMotion || !modalEl) {
+    if (immediate || reducedMotion || !modalEl) {
       if (morphCloseTimerRef.current) {
         clearTimeout(morphCloseTimerRef.current);
         morphCloseTimerRef.current = null;
@@ -650,6 +678,20 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       setMorphHasOrigin(false);
       setIsDetailClosing(false);
       setIsDetailOpen(false);
+      return;
+    }
+
+    if (isMobileScreen) {
+      isDetailClosingRef.current = true;
+      setIsDetailClosing(true);
+      morphCloseTimerRef.current = setTimeout(() => {
+        morphCloseTimerRef.current = null;
+        isDetailClosingRef.current = false;
+        morphOriginRectRef.current = null;
+        setMorphHasOrigin(false);
+        setIsDetailClosing(false);
+        setIsDetailOpen(false);
+      }, 260);
       return;
     }
 
@@ -1063,13 +1105,13 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   }, [selectedLead, isDetailOpen]);
 
   useEffect(() => {
-    if (isMobileDrawerOpen) {
+    if (isMobileDrawerOpen && !isMobileDrawerClosing) {
       return registerBackHandler(() => {
-        setIsMobileDrawerOpen(false);
+        closeMobileDrawer();
         return true;
       });
     }
-  }, [isMobileDrawerOpen]);
+  }, [isMobileDrawerOpen, isMobileDrawerClosing, closeMobileDrawer]);
 
   useEffect(() => {
     if (isModalOpen) {
@@ -3166,7 +3208,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       );
       await deleteFollowUp(followUpId, currentUser?.name);
       if (isDetailOpen && selectedLead?.id === followUpTarget.lead_id) {
-        setIsDetailOpen(false);
+        closeDetailModal();
       }
     } catch (err) {
       console.warn('Error deleting follow-up:', err);
@@ -4723,15 +4765,22 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         <div className="leads-mobile-toolbar-actions">
           <button
             type="button"
-            className={`leads-mobile-menu-btn ${isMobileDrawerOpen ? 'active' : ''}`}
+            className={`leads-mobile-menu-btn ${isMobileDrawerOpen && !isMobileDrawerClosing ? 'active' : ''}`}
             onClick={() => {
               haptic.light();
-              setIsMobileDrawerOpen((prev) => !prev);
+              if (isMobileDrawerOpen && !isMobileDrawerClosing) {
+                closeMobileDrawer();
+              } else {
+                openMobileDrawer();
+              }
             }}
-            aria-label={isMobileDrawerOpen ? 'Close filters and actions' : 'Open filters and actions'}
+            aria-label={isMobileDrawerOpen && !isMobileDrawerClosing ? 'Close filters and actions' : 'Open filters and actions'}
             title="Filters & Actions"
           >
-            {isMobileDrawerOpen ? <X size={18} strokeWidth={2} /> : <Menu size={18} strokeWidth={2} />}
+            <span className="leads-mobile-menu-icon-wrap" aria-hidden="true">
+              <Menu size={21} strokeWidth={2} className="leads-mobile-menu-icon leads-mobile-menu-icon-open" />
+              <X size={21} strokeWidth={2} className="leads-mobile-menu-icon leads-mobile-menu-icon-close" />
+            </span>
           </button>
         </div>
       </div>
@@ -4739,36 +4788,22 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       {/* Main Content Area: Board + Slide-Out Drawer bounded together */}
       <div className="leads-content-area">
         {/* Mobile Slide-Out Actions & Filters Drawer (Slides from Right) */}
-        {isMobileDrawerOpen && (
+        {(isMobileDrawerOpen || isMobileDrawerClosing) && (
           <>
             <div
-              className="leads-mobile-drawer-backdrop"
-              onClick={() => setIsMobileDrawerOpen(false)}
+              className={`leads-mobile-drawer-backdrop ${isMobileDrawerClosing ? 'is-closing' : ''}`}
+              onClick={closeMobileDrawer}
               aria-hidden="true"
             />
             <aside
-              className="leads-mobile-drawer"
+              className={`leads-mobile-drawer ${isMobileDrawerClosing ? 'is-closing' : ''}`}
               role="dialog"
               aria-modal="true"
               aria-label="Leads Controls and Filters"
             >
-              <div className="leads-drawer-header">
-                <div className="leads-drawer-title-wrap">
-                  {isFollowUpsView ? (
-                    <CalendarClock size={16} strokeWidth={2} style={{ color: '#0f172a' }} />
-                  ) : (
-                    <GitFork size={16} strokeWidth={2} style={{ color: '#2563eb' }} />
-                  )}
-                  <span className="leads-drawer-title">
-                    {isFollowUpsView ? 'Follow-ups & Filters' : 'Leads & Filters'}
-                  </span>
-                </div>
-              </div>
-
               <div className="leads-drawer-body">
                 {/* Search Bar */}
                 <div className="leads-drawer-section">
-                  <div className="leads-drawer-section-title">Search</div>
                   <div className="leads-drawer-search-wrap">
                     <Search size={15} strokeWidth={1.75} className="leads-drawer-search-icon" />
                     <input
@@ -4794,44 +4829,46 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 {/* View / Filter Scope */}
                 <div className="leads-drawer-section">
                   <div className="leads-drawer-section-title">View Scope</div>
-                  <div className="leads-drawer-filter-list">
-                    {isFollowUpsView ? (
-                      followUpFilterOptions.map((opt) => {
-                        const isSelected = followUpOwnerFilter === opt.value;
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            className={`leads-drawer-filter-item ${isSelected ? 'active' : ''}`}
-                            onClick={() => {
-                              setFollowUpOwnerFilter(opt.value);
-                              setSelectedFilterUser(null);
-                              setIsMobileDrawerOpen(false);
-                            }}
-                          >
-                            <span>{opt.label}</span>
-                            {isSelected && <Check size={15} strokeWidth={2.5} />}
-                          </button>
-                        );
-                      })
-                    ) : (
-                      userFilterOptions.map((opt) => {
-                        const isSelected = filterType === opt.value;
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            className={`leads-drawer-filter-item ${isSelected ? 'active' : ''}`}
-                            onClick={() => {
-                              setFilterType(opt.value);
-                              setIsMobileDrawerOpen(false);
-                            }}
-                          >
-                            <span>{opt.label}</span>
-                            {isSelected && <Check size={15} strokeWidth={2.5} />}
-                          </button>
-                        );
-                      })
+                  <div className="leads-drawer-dropdown">
+                    <button
+                      type="button"
+                      className={`leads-drawer-dropdown-trigger ${openDrawerDropdown === 'scope' ? 'open' : ''}`}
+                      onClick={() => setOpenDrawerDropdown((prev) => (prev === 'scope' ? null : 'scope'))}
+                      aria-expanded={openDrawerDropdown === 'scope'}
+                    >
+                      <span>
+                        {(isFollowUpsView ? followUpFilterOptions : userFilterOptions).find(
+                          (opt) => opt.value === (isFollowUpsView ? followUpOwnerFilter : filterType)
+                        )?.label || 'Select'}
+                      </span>
+                      <ChevronDown size={15} strokeWidth={2} className="leads-drawer-dropdown-chevron" />
+                    </button>
+                    {openDrawerDropdown === 'scope' && (
+                      <div className="leads-drawer-dropdown-menu">
+                        {(isFollowUpsView ? followUpFilterOptions : userFilterOptions).map((opt) => {
+                          const isSelected = (isFollowUpsView ? followUpOwnerFilter : filterType) === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              className={`leads-drawer-dropdown-option ${isSelected ? 'active' : ''}`}
+                              onClick={() => {
+                                if (isFollowUpsView) {
+                                  setFollowUpOwnerFilter(opt.value);
+                                  setSelectedFilterUser(null);
+                                } else {
+                                  setFilterType(opt.value);
+                                }
+                                setOpenDrawerDropdown(null);
+                                closeMobileDrawer();
+                              }}
+                            >
+                              <span>{opt.label}</span>
+                              {isSelected && <Check size={14} strokeWidth={2.5} />}
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -4855,28 +4892,55 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                       </button>
                     )}
                   </div>
-                  <div className="leads-drawer-date-presets">
-                    {[
-                      { id: 'all', label: 'All Time' },
-                      { id: 'today', label: 'Today' },
-                      { id: 'yesterday', label: 'Yesterday' },
-                      { id: '7days', label: '7 Days' },
-                      { id: '30days', label: '30 Days' },
-                      { id: 'this_month', label: 'This Month' },
-                      { id: 'custom', label: 'Custom' }
-                    ].map((item) => {
-                      const isSelected = dateFilter === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          className={`leads-drawer-date-chip ${isSelected ? 'active' : ''}`}
-                          onClick={() => setDateFilter(item.id)}
-                        >
-                          {item.label}
-                        </button>
-                      );
-                    })}
+                  <div className="leads-drawer-dropdown">
+                    <button
+                      type="button"
+                      className={`leads-drawer-dropdown-trigger ${openDrawerDropdown === 'date' ? 'open' : ''}`}
+                      onClick={() => setOpenDrawerDropdown((prev) => (prev === 'date' ? null : 'date'))}
+                      aria-expanded={openDrawerDropdown === 'date'}
+                    >
+                      <span>
+                        {[
+                          { id: 'all', label: 'All Time' },
+                          { id: 'today', label: 'Today' },
+                          { id: 'yesterday', label: 'Yesterday' },
+                          { id: '7days', label: 'Last 7 Days' },
+                          { id: '30days', label: 'Last 30 Days' },
+                          { id: 'this_month', label: 'This Month' },
+                          { id: 'custom', label: 'Custom Range' }
+                        ].find((item) => item.id === dateFilter)?.label || 'All Time'}
+                      </span>
+                      <ChevronDown size={15} strokeWidth={2} className="leads-drawer-dropdown-chevron" />
+                    </button>
+                    {openDrawerDropdown === 'date' && (
+                      <div className="leads-drawer-dropdown-menu">
+                        {[
+                          { id: 'all', label: 'All Time' },
+                          { id: 'today', label: 'Today' },
+                          { id: 'yesterday', label: 'Yesterday' },
+                          { id: '7days', label: 'Last 7 Days' },
+                          { id: '30days', label: 'Last 30 Days' },
+                          { id: 'this_month', label: 'This Month' },
+                          { id: 'custom', label: 'Custom Range' }
+                        ].map((item) => {
+                          const isSelected = dateFilter === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              className={`leads-drawer-dropdown-option ${isSelected ? 'active' : ''}`}
+                              onClick={() => {
+                                setDateFilter(item.id);
+                                setOpenDrawerDropdown(null);
+                              }}
+                            >
+                              <span>{item.label}</span>
+                              {isSelected && <Check size={14} strokeWidth={2.5} />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   {dateFilter === 'custom' && (
@@ -4910,7 +4974,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                         type="button"
                         className="leads-drawer-action-btn"
                         onClick={() => {
-                          setIsMobileDrawerOpen(false);
+                          closeMobileDrawer();
                           setFollowUpTargetLead(null);
                           setIsScheduleFollowUpOpen(true);
                         }}
@@ -4924,8 +4988,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                           type="button"
                           className="leads-drawer-action-btn"
                           onClick={() => {
-                            setIsMobileDrawerOpen(false);
-                            setIsModalOpen(true);
+                            closeMobileDrawer();
+                            setTimeout(() => setIsModalOpen(true), 220);
                           }}
                         >
                           <Plus size={15} strokeWidth={1.8} />
@@ -4939,7 +5003,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                         type="button"
                         className="leads-drawer-action-btn"
                         onClick={() => {
-                          setIsMobileDrawerOpen(false);
+                          closeMobileDrawer();
                           handleExportCSV();
                         }}
                       >
@@ -4953,7 +5017,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                         type="button"
                         className="leads-drawer-action-btn"
                         onClick={() => {
-                          setIsMobileDrawerOpen(false);
+                          closeMobileDrawer();
                           onNavigate('Admin', 'import');
                         }}
                       >
@@ -5286,7 +5350,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       </div>
 
         {/* Quick New Lead Modal */}
-        {isModalOpen && (
+        {isModalOpen && createPortal(
           <div className="lead-modal-backdrop" onClick={() => setIsModalOpen(false)}>
             <div
               className="lead-modal-container lead-properties-modal"
@@ -5532,7 +5596,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 </div>
               </form>
             </div>
-          </div>
+          </div>,
+          document.body
         )}
 
         {/* Full Lead Details & Form Questionnaire Modal */}
@@ -5749,7 +5814,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 </div>
               </form>
             </div>
-          </div>
+          </div>,
+          document.body
         )}
 
         {/* Sleek Floating Bulk Action Bar */}

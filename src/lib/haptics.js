@@ -1,8 +1,9 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
 
-// Reference custom native Android vibration fallback plugin.
+// Reference custom native Android vibration & tap sound plugins.
 const NativeVibration = registerPlugin('NativeVibration');
+const NativeTapSound = registerPlugin('NativeTapSound');
 
 const isNative = () => Capacitor.isNativePlatform();
 
@@ -50,6 +51,19 @@ const systemFirst = async (systemCall, fallbackKey) => {
   await vibrateFallback(pulse.duration, pulse.amplitude);
 };
 
+const TAP_SOUND_KEYS = new Set(['selection', 'light', 'medium', 'heavy']);
+
+const playNativeTapSound = () => {
+  if (!isNative()) return;
+  try {
+    if (NativeTapSound && NativeTapSound.playClick) {
+      NativeTapSound.playClick().catch(() => {});
+    }
+  } catch {
+    // Safe no-op
+  }
+};
+
 // Prevent duplicate pulses when a global click listener and an explicit
 // component handler both fire for the same tap.
 let lastHapticAt = 0;
@@ -58,6 +72,9 @@ const fire = (runner, fallbackKey, minInterval = 45) => {
   const now = Date.now();
   if (now - lastHapticAt < minInterval) return Promise.resolve();
   lastHapticAt = now;
+  if (TAP_SOUND_KEYS.has(fallbackKey)) {
+    playNativeTapSound();
+  }
   return systemFirst(runner, fallbackKey);
 };
 

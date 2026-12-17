@@ -29,7 +29,8 @@ const TENANT_DATA_CACHE_PREFIXES = [
   'crm_email_logs',
   'crm_whatsapp_messages',
   'simplecrm_notifications',
-  'simplecrm_last_active_tab'
+  'simplecrm_last_active_tab',
+  'simplecrm_company_branding'
 ];
 
 const UNNAMESPACED_LEGACY_KEYS = [
@@ -219,11 +220,24 @@ export function clearTenantCaches() {
 export function setActiveCompanyCache(company) {
   try {
     const previousCompanyId = getActiveCompanyId();
+    let existingCompany = null;
+    try {
+      const existingRaw = localStorage.getItem(ACTIVE_COMPANY_STORAGE_KEY);
+      existingCompany = existingRaw ? JSON.parse(existingRaw) : null;
+    } catch {}
     if (company?.id && previousCompanyId && previousCompanyId !== company.id) {
       clearTenantCaches();
     }
     if (company) {
-      localStorage.setItem(ACTIVE_COMPANY_STORAGE_KEY, JSON.stringify(company));
+      // Preserve white-label branding when partial company snapshots (e.g. billing) are cached.
+      const nextCompany =
+        company.id &&
+        existingCompany?.id === company.id &&
+        company.branding === undefined &&
+        existingCompany.branding !== undefined
+          ? { ...company, branding: existingCompany.branding }
+          : company;
+      localStorage.setItem(ACTIVE_COMPANY_STORAGE_KEY, JSON.stringify(nextCompany));
     } else {
       localStorage.removeItem(ACTIVE_COMPANY_STORAGE_KEY);
     }

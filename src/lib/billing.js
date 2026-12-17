@@ -148,7 +148,7 @@ export async function fetchCompanyBillingSnapshot(companyId) {
   const [companyRes, countRes, txRes] = await Promise.all([
     supabase
       .from('companies')
-      .select('id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_subscription_id')
+      .select('id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_subscription_id, branding, custom_domain')
       .eq('id', companyId)
       .maybeSingle(),
     supabase

@@ -36,7 +36,7 @@ import {
   MessageSquare,
   Layers,
   CalendarClock,
-  MoreHorizontal,
+  ChevronUp,
   Sparkles,
   AlertTriangle,
   RefreshCw,
@@ -58,7 +58,12 @@ import OperationsRootView, { OPERATIONS_SUBTABS } from './operations/OperationsR
 import { checkAndRunDiscoveryAutopilot } from '../lib/coldDiscoveryScraper';
 import { supabase } from '../lib/supabase';
 import { getActiveCompany, getActiveCompanyId, tenantStorageKey, readTenantCache, writeTenantCache, readTenantString } from '../lib/tenant';
-import { DEFAULT_BRANDING, getCachedDomainBranding } from '../lib/branding';
+import {
+  DEFAULT_BRANDING,
+  getCachedCompanyBranding,
+  getCachedDomainBranding,
+  hasCustomBranding
+} from '../lib/branding';
 import { getTrialDaysRemaining, isWithinRenewalGrace, getRenewalGraceDaysLeft } from '../lib/billing';
 import BillingSeatsView from './billing/BillingSeatsView';
 import '../styles/billing.css';
@@ -1452,11 +1457,76 @@ export default function DashboardView({
   const renewalGraceDaysLeft = showRenewalGraceBanner ? getRenewalGraceDaysLeft(renewalGraceCompany) : 0;
 
   const cachedDomainBrand = getCachedDomainBranding();
-  const activeCompanyBranding = (activeCompanyProp || getActiveCompany())?.branding;
-  const customBrandName = (activeCompanyBranding?.brand_name || cachedDomainBrand?.brand_name || '').trim();
-  const customBrandLogo = (activeCompanyBranding?.logo_url || cachedDomainBrand?.logo_url || '').trim();
+  const brandingCompany = activeCompanyProp || getActiveCompany();
+  const activeCompanyBranding = brandingCompany?.branding;
+  const cachedCompanyBranding = brandingCompany?.id
+    ? getCachedCompanyBranding(brandingCompany.id)
+    : null;
+  const resolvedCompanyBranding = hasCustomBranding(activeCompanyBranding)
+    ? activeCompanyBranding
+    : cachedCompanyBranding;
+  const customBrandName = (resolvedCompanyBranding?.brand_name || cachedDomainBrand?.brand_name || '').trim();
+  const customBrandLogo = (resolvedCompanyBranding?.logo_url || cachedDomainBrand?.logo_url || '').trim();
   const headerBrandName = customBrandName || DEFAULT_BRANDING.brand_name;
   const headerBrandLogo = customBrandLogo;
+
+  const mobileWorkspaceMenuItems = [
+    canViewMessages && {
+      key: 'messages',
+      label: 'Messages',
+      icon: MessageSquare,
+      active: activeTab === 'Messages',
+      onSelect: () => navigateTo('Messages')
+    },
+    ...toolsList.map((tool) => ({
+      key: `tool-${tool.name}`,
+      label: tool.label,
+      icon: tool.icon,
+      active: activeTab === tool.name,
+      onSelect: () => navigateTo(tool.name)
+    })),
+    {
+      key: 'ai-assistant',
+      label: 'AI Assistant',
+      icon: Zap,
+      onSelect: () => window.dispatchEvent(new CustomEvent('crm-open-ai-assistant'))
+    },
+    {
+      key: 'help-support',
+      label: 'Help & Support',
+      icon: Headset,
+      onSelect: () => setIsSupportDrawerOpen(true)
+    },
+    {
+      key: 'settings',
+      label: 'Settings',
+      icon: Settings,
+      active: activeTab === 'Settings',
+      onSelect: () => navigateTo('Settings', settingsSubTab || 'profile')
+    },
+    { key: 'divider', divider: true },
+    canManageBilling && {
+      key: 'billing',
+      label: 'Billing',
+      icon: CreditCard,
+      active: activeTab === 'Billing',
+      onSelect: () => navigateTo('Billing')
+    },
+    hasAdminAccess && {
+      key: 'admin',
+      label: 'Admin Settings',
+      icon: Settings,
+      active: activeTab === 'Admin',
+      onSelect: () => navigateTo('Admin', adminSubTab || 'users')
+    },
+    rewindLive && {
+      key: 'simply-rewind',
+      label: 'Simply Rewind',
+      icon: TrendingUp,
+      variant: 'rewind',
+      onSelect: () => setIsWrappedOpen(true)
+    }
+  ].filter(Boolean);
 
   return (
     <div className={`dashboard-root ${showRenewalGraceBanner ? 'has-top-banner' : ''} ${isFocusMode ? 'is-focus-mode' : ''} ${isFocusMode && isFocusPeekOpen ? 'is-focus-peek' : ''}`}>
@@ -1615,7 +1685,7 @@ export default function DashboardView({
           )}
           <button
             type="button"
-            className="header-icon-btn"
+            className="header-icon-btn header-help-btn"
             aria-label="Help & Support"
             onClick={() => setIsSupportDrawerOpen(true)}
             title="Help, Suggestions & Support"
@@ -1812,6 +1882,19 @@ export default function DashboardView({
               </div>
             )}
 
+            {hasAdminAccess && (
+              <div className="sidebar-bottom-item">
+                <button
+                  type="button"
+                  className={`nav-item-btn ${activeTab === 'Admin' ? 'active' : ''}`}
+                  onClick={() => navigateTo('Admin', adminSubTab || 'users')}
+                >
+                  <Settings size={20} strokeWidth={1.75} />
+                  <span>Admin</span>
+                </button>
+              </div>
+            )}
+
             {rewindLive && (
               <div className="sidebar-rewind-wrap">
                 <button
@@ -1822,27 +1905,17 @@ export default function DashboardView({
                   disabled={isConversionMode}
                 >
                   <span className="sidebar-rewind-glow" aria-hidden="true" />
+                  <span className="sidebar-rewind-glow is-secondary" aria-hidden="true" />
                   <div className="sidebar-rewind-row">
                     <div className="sidebar-rewind-text">
                       <span className="sidebar-rewind-title">Simply Rewind</span>
                       <span className="sidebar-rewind-sub">Your year in review</span>
                     </div>
-                    <ArrowUpRight size={15} strokeWidth={2.1} className="sidebar-rewind-arrow" aria-hidden="true" />
+                    <span className="sidebar-rewind-arrow-wrap" aria-hidden="true">
+                      <ArrowUpRight size={15} strokeWidth={2.1} className="sidebar-rewind-arrow" />
+                    </span>
                   </div>
                   <TrendingUp size={18} strokeWidth={2.1} className="sidebar-rewind-collapsed-icon" aria-hidden="true" />
-                </button>
-              </div>
-            )}
-
-            {hasAdminAccess && (
-              <div className="sidebar-bottom-item">
-                <button
-                  type="button"
-                  className={`nav-item-btn ${activeTab === 'Admin' ? 'active' : ''}`}
-                  onClick={() => navigateTo('Admin', adminSubTab || 'users')}
-                >
-                  <Settings size={20} strokeWidth={1.75} />
-                  <span>Admin</span>
                 </button>
               </div>
             )}
@@ -2836,162 +2909,28 @@ export default function DashboardView({
         </>
       )}
 
-      {/* Mobile 3-Dots Popover Menu */}
+      {/* Tap outside the expanded navbar to collapse it */}
       {isMobileMoreOpen && (
-        <>
-          <div
-            className="mobile-more-backdrop"
-            onClick={() => setIsMobileMoreOpen(false)}
-          />
-          <div className="mobile-more-popover" role="menu">
-            <div className="mobile-more-header">Workspace</div>
-            {canViewMessages && (
-              <button
-                type="button"
-                className={`mobile-more-item ${activeTab === 'Messages' ? 'active' : ''}`}
-                onClick={() => {
-                  setIsMobileMoreOpen(false);
-                  navigateTo('Messages');
-                }}
-                role="menuitem"
-              >
-                <div className="mobile-more-icon-wrap">
-                  <MessageSquare size={18} strokeWidth={1.75} />
-                </div>
-                <span>Messages</span>
-              </button>
-            )}
-            {toolsList.map((tool) => {
-              const ToolIcon = tool.icon;
-              return (
-                <button
-                  key={tool.name}
-                  type="button"
-                  className={`mobile-more-item ${activeTab === tool.name ? 'active' : ''}`}
-                  onClick={() => {
-                    setIsMobileMoreOpen(false);
-                    navigateTo(tool.name);
-                  }}
-                  role="menuitem"
-                >
-                  <div className="mobile-more-icon-wrap">
-                    <ToolIcon size={18} strokeWidth={1.75} />
-                  </div>
-                  <span>{tool.label}</span>
-                </button>
-              );
-            })}
-
-            {/* AI Assistant */}
-            <button
-              type="button"
-              className="mobile-more-item"
-              onClick={() => {
-                setIsMobileMoreOpen(false);
-                window.dispatchEvent(new CustomEvent('crm-open-ai-assistant'));
-              }}
-              role="menuitem"
-            >
-              <div className="mobile-more-icon-wrap">
-                <Sparkles size={18} strokeWidth={1.75} />
-              </div>
-              <span>AI Assistant</span>
-            </button>
-
-            {/* Simply Rewind */}
-            {rewindLive && (
-              <button
-                type="button"
-                className="mobile-more-item"
-                onClick={() => {
-                  setIsMobileMoreOpen(false);
-                  setIsWrappedOpen(true);
-                }}
-                role="menuitem"
-              >
-                <div className="mobile-more-icon-wrap">
-                  <TrendingUp size={18} strokeWidth={1.75} />
-                </div>
-                <span>Simply Rewind</span>
-              </button>
-            )}
-
-            {/* Help & Support */}
-            <button
-              type="button"
-              className="mobile-more-item"
-              onClick={() => {
-                setIsMobileMoreOpen(false);
-                setIsSupportDrawerOpen(true);
-              }}
-              role="menuitem"
-            >
-              <div className="mobile-more-icon-wrap">
-                <Headset size={18} strokeWidth={1.75} />
-              </div>
-              <span>Help & Support</span>
-            </button>
-
-            <div className="mobile-more-divider" />
-            <button
-              type="button"
-              className={`mobile-more-item ${activeTab === 'Settings' ? 'active' : ''}`}
-              onClick={() => {
-                setIsMobileMoreOpen(false);
-                navigateTo('Settings', settingsSubTab || 'profile');
-              }}
-              role="menuitem"
-            >
-              <div className="mobile-more-icon-wrap">
-                <Settings size={18} strokeWidth={1.75} />
-              </div>
-              <span>Settings</span>
-            </button>
-            {canManageBilling && (
-              <button
-                type="button"
-                className={`mobile-more-item ${activeTab === 'Billing' ? 'active' : ''}`}
-                onClick={() => {
-                  setIsMobileMoreOpen(false);
-                  navigateTo('Billing');
-                }}
-                role="menuitem"
-              >
-                <div className="mobile-more-icon-wrap">
-                  <CreditCard size={18} strokeWidth={1.75} />
-                </div>
-                <span>Billing</span>
-              </button>
-            )}
-            {hasAdminAccess && (
-              <button
-                type="button"
-                className={`mobile-more-item ${activeTab === 'Admin' ? 'active' : ''}`}
-                onClick={() => {
-                  setIsMobileMoreOpen(false);
-                  navigateTo('Admin', adminSubTab || 'users');
-                }}
-                role="menuitem"
-              >
-                <div className="mobile-more-icon-wrap">
-                  <Settings size={18} strokeWidth={1.75} />
-                </div>
-                <span>Admin Settings</span>
-              </button>
-            )}
-          </div>
-        </>
+        <div
+          className="mobile-more-backdrop"
+          onClick={() => setIsMobileMoreOpen(false)}
+          aria-hidden="true"
+        />
       )}
 
       {/* Fixed Mobile Bottom Navigation Bar (Icons Only, Full-Cell Hit Area) */}
-      <nav className="mobile-bottom-navbar" aria-label="Mobile Navigation">
+      <nav
+        className={`mobile-bottom-navbar ${isMobileMoreOpen ? 'is-expanded' : ''}`}
+        aria-label="Mobile Navigation"
+      >
+        <div className="mobile-nav-row">
         {/* 1. Dashboard */}
         <button
           type="button"
           aria-label="Dashboard"
           disabled={isConversionMode}
           style={isConversionMode ? { opacity: 0.35 } : undefined}
-          className={`mobile-nav-cell ${activeTab === 'Dashboard' || activeTab === 'Analytics' ? 'active' : ''}`}
+          className={`mobile-nav-cell ${!isMobileMoreOpen && (activeTab === 'Dashboard' || activeTab === 'Analytics') ? 'active' : ''}`}
           onClick={() => {
             setIsMobileActivityOpen(false);
             setIsMobileMoreOpen(false);
@@ -2999,7 +2938,7 @@ export default function DashboardView({
           }}
         >
           <div className="mobile-nav-icon-wrap">
-            <LayoutDashboard size={22} strokeWidth={1.75} fill={activeTab === 'Dashboard' || activeTab === 'Analytics' ? 'currentColor' : 'none'} />
+            <LayoutDashboard size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && (activeTab === 'Dashboard' || activeTab === 'Analytics') ? 'currentColor' : 'none'} />
           </div>
         </button>
 
@@ -3010,7 +2949,7 @@ export default function DashboardView({
             aria-label="Leads"
             disabled={isConversionMode}
             style={isConversionMode ? { opacity: 0.35 } : undefined}
-            className={`mobile-nav-cell ${activeTab === 'Leads' ? 'active' : ''}`}
+            className={`mobile-nav-cell ${!isMobileMoreOpen && activeTab === 'Leads' ? 'active' : ''}`}
             onClick={() => {
               setIsMobileActivityOpen(false);
               setIsMobileMoreOpen(false);
@@ -3018,7 +2957,7 @@ export default function DashboardView({
             }}
           >
             <div className="mobile-nav-icon-wrap">
-              <Users size={22} strokeWidth={1.75} fill={activeTab === 'Leads' ? 'currentColor' : 'none'} />
+              <Users size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && activeTab === 'Leads' ? 'currentColor' : 'none'} />
             </div>
           </button>
         )}
@@ -3030,7 +2969,7 @@ export default function DashboardView({
             aria-label="Follow-ups"
             disabled={isConversionMode}
             style={isConversionMode ? { opacity: 0.35 } : undefined}
-            className={`mobile-nav-cell ${activeTab === 'FollowUps' ? 'active' : ''}`}
+            className={`mobile-nav-cell ${!isMobileMoreOpen && activeTab === 'FollowUps' ? 'active' : ''}`}
             onClick={() => {
               setIsMobileActivityOpen(false);
               setIsMobileMoreOpen(false);
@@ -3040,7 +2979,7 @@ export default function DashboardView({
             <div className="mobile-nav-icon-wrap">
               <CalendarClock
                 size={22}
-                strokeWidth={activeTab === 'FollowUps' ? 2.1 : 1.75}
+                strokeWidth={!isMobileMoreOpen && activeTab === 'FollowUps' ? 2.1 : 1.75}
                 className="is-outline-active"
               />
               {dueFollowUpsCount > 0 && (
@@ -3058,7 +2997,7 @@ export default function DashboardView({
           aria-label="To-Do's"
           disabled={isConversionMode}
           style={isConversionMode ? { opacity: 0.35 } : undefined}
-          className={`mobile-nav-cell ${activeTab === 'Todos' ? 'active' : ''}`}
+          className={`mobile-nav-cell ${!isMobileMoreOpen && activeTab === 'Todos' ? 'active' : ''}`}
           onClick={() => {
             setIsMobileActivityOpen(false);
             setIsMobileMoreOpen(false);
@@ -3066,7 +3005,7 @@ export default function DashboardView({
           }}
         >
           <div className="mobile-nav-icon-wrap">
-            <StickyNote size={22} strokeWidth={1.75} fill={activeTab === 'Todos' ? 'currentColor' : 'none'} />
+            <StickyNote size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && activeTab === 'Todos' ? 'currentColor' : 'none'} />
           </div>
         </button>
 
@@ -3075,6 +3014,8 @@ export default function DashboardView({
           <button
             type="button"
             aria-label="Workspace Menu"
+            aria-expanded={isMobileMoreOpen}
+            aria-controls="mobile-workspace-menu"
             className={`mobile-nav-cell ${isMobileMoreOpen || activeTab === 'Settings' || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Messages' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'active' : ''}`}
             onClick={() => {
               haptic.selection();
@@ -3083,7 +3024,11 @@ export default function DashboardView({
             }}
           >
             <div className="mobile-nav-icon-wrap">
-              <MoreHorizontal size={22} strokeWidth={1.75} fill={isMobileMoreOpen || activeTab === 'Settings' || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Messages' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'currentColor' : 'none'} />
+              <ChevronUp
+                size={22}
+                strokeWidth={1.75}
+                className={`is-outline-active mobile-nav-chevron ${isMobileMoreOpen ? 'is-open' : ''}`}
+              />
             </div>
           </button>
         ) : toolsList.length === 1 ? (
@@ -3094,7 +3039,7 @@ export default function DashboardView({
               <button
                 type="button"
                 aria-label={singleTool.label}
-                className={`mobile-nav-cell ${activeTab === singleTool.name ? 'active' : ''}`}
+                className={`mobile-nav-cell ${!isMobileMoreOpen && activeTab === singleTool.name ? 'active' : ''}`}
                 onClick={() => {
                   setIsMobileActivityOpen(false);
                   setIsMobileMoreOpen(false);
@@ -3102,12 +3047,82 @@ export default function DashboardView({
                 }}
               >
                 <div className="mobile-nav-icon-wrap">
-                  <SingleToolIcon size={22} strokeWidth={1.75} fill={activeTab === singleTool.name ? 'currentColor' : 'none'} />
+                  <SingleToolIcon size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && activeTab === singleTool.name ? 'currentColor' : 'none'} />
                 </div>
               </button>
             );
           })()
         ) : null}
+        </div>
+
+        <div
+          id="mobile-workspace-menu"
+          className="mobile-nav-expand-panel"
+          aria-hidden={!isMobileMoreOpen}
+        >
+          <div className="mobile-nav-expand-inner">
+            <div className="mobile-more-header">Workspace</div>
+            <div className="mobile-more-grid" role="menu" aria-label="Workspace menu">
+              {mobileWorkspaceMenuItems.map((item) => {
+                if (item.divider) {
+                  return (
+                    <div
+                      key={item.key}
+                      className="mobile-more-divider"
+                      aria-hidden="true"
+                    />
+                  );
+                }
+                if (item.variant === 'rewind') {
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className="mobile-more-item mobile-more-rewind-item"
+                      onClick={() => {
+                        setIsMobileMoreOpen(false);
+                        item.onSelect();
+                      }}
+                      role="menuitem"
+                    >
+                      <span className="mobile-more-rewind-glow" aria-hidden="true" />
+                      <span className="mobile-more-rewind-glow is-secondary" aria-hidden="true" />
+                      <span className="mobile-more-rewind-text">
+                        <span className="mobile-more-rewind-title">{item.label}</span>
+                        <span className="mobile-more-rewind-sub">Your year in review</span>
+                      </span>
+                      <span className="mobile-more-rewind-arrow-wrap" aria-hidden="true">
+                        <ArrowUpRight
+                          size={15}
+                          strokeWidth={2.1}
+                          className="mobile-more-rewind-arrow"
+                        />
+                      </span>
+                    </button>
+                  );
+                }
+                const ItemIcon = item.icon;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className={`mobile-more-item ${item.active ? 'active' : ''}`}
+                    onClick={() => {
+                      setIsMobileMoreOpen(false);
+                      item.onSelect();
+                    }}
+                    role="menuitem"
+                  >
+                    <div className="mobile-more-icon-wrap">
+                      <ItemIcon size={18} strokeWidth={1.75} />
+                    </div>
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       </nav>
 
       {/* Discovery Autopilot Notification Toast */}

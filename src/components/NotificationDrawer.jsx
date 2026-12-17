@@ -55,6 +55,9 @@ export default function NotificationDrawer({
     <>
       <div className="notif-backdrop" onClick={onClose} aria-hidden="true" />
       <aside className="notif-drawer-panel" role="dialog" aria-label="Notifications Panel">
+        {/* Grab handle for mobile bottom sheet */}
+        <div className="notif-sheet-handle" aria-hidden="true" />
+
         {/* Header */}
         <div className="notif-drawer-header">
           <div className="notif-header-title-row">
@@ -65,28 +68,32 @@ export default function NotificationDrawer({
                 <span className="notif-unread-badge">{unreadCount}</span>
               )}
             </div>
-            <button
-              type="button"
-              className="notif-close-btn"
-              onClick={onClose}
-              aria-label="Close notifications"
-            >
-              <X size={18} strokeWidth={2} />
-            </button>
+            <div className="notif-header-controls">
+              {notifications.length > 0 && (
+                <button
+                  type="button"
+                  className="notif-clear-all-btn"
+                  onClick={onClearAll}
+                  title="Clear all notifications"
+                >
+                  <Trash2 size={13} strokeWidth={1.75} />
+                  <span>Clear All</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="notif-close-btn"
+                onClick={onClose}
+                aria-label="Close notifications"
+              >
+                <X size={18} strokeWidth={2} />
+              </button>
+            </div>
           </div>
 
           {notifications.length > 0 && (
             <div className="notif-header-actions-row">
               <span className="notif-count-subtitle">{notifications.length} alerts & updates</span>
-              <button
-                type="button"
-                className="notif-clear-all-btn"
-                onClick={onClearAll}
-                title="Clear all notifications"
-              >
-                <Trash2 size={13} strokeWidth={1.75} />
-                <span>Clear All</span>
-              </button>
             </div>
           )}
         </div>

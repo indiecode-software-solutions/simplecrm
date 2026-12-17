@@ -15,11 +15,36 @@
     <script>
       (function () {
         try {
-          var host = (window.location && window.location.hostname ? window.location.hostname : 'default').toLowerCase();
-          var raw = localStorage.getItem('simplecrm_domain_branding:' + host);
-          if (!raw) return;
-          var b = JSON.parse(raw);
-          if (!b || typeof b !== 'object') return;
+          var b = null;
+          var hasCustom = function (v) {
+            return !!(v && typeof v === 'object' && (v.brand_name || v.logo_url || v.login_hero_url || v.favicon_url));
+          };
+          // 1. Preferred in native app: branding saved for the active company.
+          var activeRaw = localStorage.getItem('simplecrm_active_company');
+          var activeCompany = activeRaw ? JSON.parse(activeRaw) : null;
+          if (activeCompany && activeCompany.id) {
+            if (hasCustom(activeCompany.branding)) {
+              b = activeCompany.branding;
+            } else {
+              var companyRaw = localStorage.getItem('simplecrm_company_branding:' + activeCompany.id);
+              var companyBrand = companyRaw ? JSON.parse(companyRaw) : null;
+              if (hasCustom(companyBrand)) b = companyBrand;
+            }
+          }
+          // 2. Web fallback: custom domain branding (never used in native app).
+          if (!b) {
+            var native = false;
+            try {
+              native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+            } catch (e) {}
+            if (!native) {
+              var host = (window.location && window.location.hostname ? window.location.hostname : 'default').toLowerCase();
+              var raw = localStorage.getItem('simplecrm_domain_branding:' + host);
+              var domainBrand = raw ? JSON.parse(raw) : null;
+              if (hasCustom(domainBrand)) b = domainBrand;
+            }
+          }
+          if (!b) return;
           if (b.brand_name) document.title = b.brand_name;
           var icon = b.favicon_url || b.logo_url;
           if (icon) {
