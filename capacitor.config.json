@@ -13,7 +13,8 @@
       "showSpinner": false
     },
     "StatusBar": {
-      "style": "DEFAULT",
+      "style": "LIGHT",
+      "backgroundColor": "#f3f4f4",
       "overlaysWebView": false
     },
     "Keyboard": {

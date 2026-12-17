@@ -13,6 +13,9 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <!-- CRM chrome is always light: match header background with dark status-bar icons. -->
+        <item name="android:statusBarColor">#F3F4F4</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 
 

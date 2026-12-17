@@ -190,12 +190,28 @@ export default function LeadDetailsModal({
 
   const [isInlineAiPrepOpen, setIsInlineAiPrepOpen] = useState(false);
   const [openChannelMenu, setOpenChannelMenu] = useState(null);
+  const [channelMenuPos, setChannelMenuPos] = useState(null);
   const [userTemplates, setUserTemplates] = useState([]);
   const channelMenuRef = useRef(null);
+
+  const toggleChannelMenu = (menu, event) => {
+    if (openChannelMenu === menu) {
+      setOpenChannelMenu(null);
+      setChannelMenuPos(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuWidth = Math.min(240, Math.max(180, window.innerWidth - 16));
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
+    const top = Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 180));
+    setChannelMenuPos({ top, left, width: menuWidth });
+    setOpenChannelMenu(menu);
+  };
 
   useEffect(() => {
     if (!isOpen) {
       setOpenChannelMenu(null);
+      setChannelMenuPos(null);
       return;
     }
     const userId = currentUser?.id;
@@ -215,9 +231,10 @@ export default function LeadDetailsModal({
   useEffect(() => {
     if (!openChannelMenu) return;
     const handleOutside = (e) => {
-      if (channelMenuRef.current && !channelMenuRef.current.contains(e.target)) {
-        setOpenChannelMenu(null);
-      }
+      if (channelMenuRef.current && channelMenuRef.current.contains(e.target)) return;
+      if (e.target instanceof Element && e.target.closest('.lead-channel-dropdown')) return;
+      setOpenChannelMenu(null);
+      setChannelMenuPos(null);
     };
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
@@ -757,7 +774,7 @@ export default function LeadDetailsModal({
                             <button
                               type="button"
                               className="lead-prop-action-btn"
-                              onClick={() => setOpenChannelMenu((prev) => (prev === 'whatsapp' ? null : 'whatsapp'))}
+                              onClick={(e) => toggleChannelMenu('whatsapp', e)}
                               title="Open in WhatsApp"
                               aria-label="Open in WhatsApp"
                             >
@@ -768,19 +785,22 @@ export default function LeadDetailsModal({
                               <span>WhatsApp</span>
                               <ChevronDown size={13} />
                             </button>
-                            {openChannelMenu === 'whatsapp' && (
+                            {openChannelMenu === 'whatsapp' && channelMenuPos && createPortal(
                               <div
+                                className="lead-channel-dropdown"
                                 style={{
-                                  position: 'absolute',
-                                  top: 'calc(100% + 6px)',
-                                  left: 0,
-                                  minWidth: 210,
+                                  position: 'fixed',
+                                  top: channelMenuPos.top,
+                                  left: channelMenuPos.left,
+                                  width: channelMenuPos.width,
+                                  maxHeight: `calc(100dvh - ${channelMenuPos.top + 16}px)`,
+                                  overflowY: 'auto',
                                   background: '#ffffff',
                                   border: '1px solid #e2e8f0',
                                   borderRadius: 10,
                                   boxShadow: '0 10px 25px rgba(15, 23, 42, 0.12)',
                                   padding: 4,
-                                  zIndex: 50
+                                  zIndex: 2000
                                 }}
                               >
                                 {whatsappTemplates.map((tpl) => {
@@ -793,7 +813,10 @@ export default function LeadDetailsModal({
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="template-dropdown-item"
-                                      onClick={() => setOpenChannelMenu(null)}
+                                      onClick={() => {
+                                        setOpenChannelMenu(null);
+                                        setChannelMenuPos(null);
+                                      }}
                                       style={{
                                         display: 'block',
                                         padding: '8px 10px',
@@ -816,7 +839,10 @@ export default function LeadDetailsModal({
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="template-dropdown-item"
-                                  onClick={() => setOpenChannelMenu(null)}
+                                  onClick={() => {
+                                    setOpenChannelMenu(null);
+                                    setChannelMenuPos(null);
+                                  }}
                                   style={{
                                     display: 'block',
                                     padding: '8px 10px',
@@ -828,7 +854,8 @@ export default function LeadDetailsModal({
                                 >
                                   Fresh Chat
                                 </a>
-                              </div>
+                              </div>,
+                              document.body
                             )}
                           </div>
                         ) : (
@@ -854,7 +881,7 @@ export default function LeadDetailsModal({
                             <button
                               type="button"
                               className="lead-prop-action-btn"
-                              onClick={() => setOpenChannelMenu((prev) => (prev === 'email' ? null : 'email'))}
+                              onClick={(e) => toggleChannelMenu('email', e)}
                               title="Compose in Gmail"
                               aria-label="Compose in Gmail"
                             >
@@ -862,19 +889,22 @@ export default function LeadDetailsModal({
                               <span>Email</span>
                               <ChevronDown size={13} />
                             </button>
-                            {openChannelMenu === 'email' && (
+                            {openChannelMenu === 'email' && channelMenuPos && createPortal(
                               <div
+                                className="lead-channel-dropdown"
                                 style={{
-                                  position: 'absolute',
-                                  top: 'calc(100% + 6px)',
-                                  left: 0,
-                                  minWidth: 210,
+                                  position: 'fixed',
+                                  top: channelMenuPos.top,
+                                  left: channelMenuPos.left,
+                                  width: channelMenuPos.width,
+                                  maxHeight: `calc(100dvh - ${channelMenuPos.top + 16}px)`,
+                                  overflowY: 'auto',
                                   background: '#ffffff',
                                   border: '1px solid #e2e8f0',
                                   borderRadius: 10,
                                   boxShadow: '0 10px 25px rgba(15, 23, 42, 0.12)',
                                   padding: 4,
-                                  zIndex: 50
+                                  zIndex: 2000
                                 }}
                               >
                                 {emailTemplates.map((tpl) => {
@@ -888,7 +918,10 @@ export default function LeadDetailsModal({
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="template-dropdown-item"
-                                      onClick={() => setOpenChannelMenu(null)}
+                                      onClick={() => {
+                                        setOpenChannelMenu(null);
+                                        setChannelMenuPos(null);
+                                      }}
                                       style={{
                                         display: 'block',
                                         padding: '8px 10px',
@@ -911,7 +944,10 @@ export default function LeadDetailsModal({
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="template-dropdown-item"
-                                  onClick={() => setOpenChannelMenu(null)}
+                                  onClick={() => {
+                                    setOpenChannelMenu(null);
+                                    setChannelMenuPos(null);
+                                  }}
                                   style={{
                                     display: 'block',
                                     padding: '8px 10px',
@@ -923,7 +959,8 @@ export default function LeadDetailsModal({
                                 >
                                   Fresh Email
                                 </a>
-                              </div>
+                              </div>,
+                              document.body
                             )}
                           </div>
                         ) : (

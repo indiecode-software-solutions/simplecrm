@@ -5503,7 +5503,7 @@
   }
 
   .lead-properties-header {
-    padding: 10px 14px 12px !important;
+    padding: 10px 12px 12px !important;
     min-height: 44px !important;
     border-bottom: 1px solid #eef2f6;
     display: flex !important;
@@ -5512,36 +5512,74 @@
     width: 100% !important;
     max-width: 100% !important;
     box-sizing: border-box !important;
+    overflow: visible !important;
   }
 
   .lead-properties-header-content {
     padding: 0 !important;
-    flex: 1 !important;
+    flex: 1 1 auto !important;
     flex-direction: row !important;
+    flex-wrap: nowrap !important;
     align-items: center !important;
-    gap: 10px !important;
+    gap: 0 !important;
+    width: 100% !important;
     min-width: 0 !important;
     box-sizing: border-box !important;
   }
 
+  .lead-properties-header-left {
+    flex: 1 1 auto !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    overflow: visible !important;
+  }
+
+  .lead-properties-header-left .lead-properties-modal-title {
+    width: 100%;
+    font-size: 17px;
+  }
+
   .lead-properties-header-right {
-    width: auto;
-    justify-content: flex-end;
+    display: none !important;
+  }
+
+  .lead-properties-close-btn {
+    display: none !important;
+  }
+
+  .lead-properties-header-actions {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    gap: 8px !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding: 2px 0 !important;
+  }
+
+  .lead-properties-header-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .lead-properties-header-actions > * {
+    flex: 0 0 auto;
   }
 
   .lead-prop-action-btn {
+    flex: 0 0 auto;
     width: auto;
     height: 34px;
     padding: 0 10px;
     gap: 5px;
     font-size: 12.5px;
-  }
-
-  .lead-properties-close-btn {
-    display: inline-flex !important;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
   }
 
   .lead-properties-body {

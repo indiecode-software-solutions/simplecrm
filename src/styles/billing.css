@@ -2265,6 +2265,12 @@
   .billing-plan-actions-row {
     flex-direction: column;
     align-items: stretch;
+    gap: 8px;
+  }
+
+  .billing-plan-footnote {
+    flex: 0 0 auto;
+    width: 100%;
   }
 
   .billing-plan-cta-btn,
