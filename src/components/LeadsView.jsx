@@ -3801,7 +3801,6 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         onDragEnd={isFollowUpCol || isMobileScreen ? undefined : handleDragEnd}
         onClick={(e) => handleLeadClick(lead, e)}
         style={{
-          cursor: 'pointer',
           ...(shouldEnter ? { '--lead-enter-delay': `${enterDelayMs}ms` } : {}),
           ...(isOpen ? { zIndex: 100 } : {})
         }}

@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NativeVibrationPlugin.class);
         registerPlugin(NativeTapSoundPlugin.class);
         registerPlugin(NativePushBridgePlugin.class);
+        registerPlugin(NativeAppUpdatePlugin.class);
         super.onCreate(savedInstanceState);
         NativePushBridgePlugin.ensureNotificationChannels(this);
 

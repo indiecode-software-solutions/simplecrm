@@ -1,8 +1,10 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { processBackButton } from './backButton';
+
+const NativeAppUpdate = registerPlugin('NativeAppUpdate');
 
 export const initCapacitor = async () => {
   if (!Capacitor.isNativePlatform()) {
@@ -28,6 +30,10 @@ export const initCapacitor = async () => {
     await SplashScreen.hide();
   } catch (err) {
     console.warn('SplashScreen hide skipped:', err);
+  }
+
+  if (Capacitor.getPlatform() === 'android') {
+    NativeAppUpdate.checkAndPrompt().catch(() => {});
   }
 
   try {

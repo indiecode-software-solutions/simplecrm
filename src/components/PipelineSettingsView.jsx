@@ -821,16 +821,15 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
       }
     }
 
-    // Normalize active weights so they cleanly sum to 100%
+    // Normalize active weights in clean 5% increments summing to 100%
     const activeR = finalRules.filter(r => r.enabled !== false);
     const sumW = activeR.reduce((sum, r) => sum + (Number(r.weight) || 0), 0);
     if (activeR.length > 0 && sumW !== 100) {
-      const eq = Math.floor(100 / activeR.length);
-      const rem = 100 - (eq * activeR.length);
+      const shares = distributeEvenlyInMultiplesOf5(activeR.length);
       finalRules = finalRules.map(r => {
         if (r.enabled === false) return { ...r, weight: 0 };
         const aIdx = activeR.findIndex(a => a.id === r.id);
-        return { ...r, weight: eq + (aIdx === 0 ? rem : 0) };
+        return { ...r, weight: shares[aIdx] ?? 0 };
       });
     }
 
@@ -877,17 +876,23 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
     setInitialDiscoveryConfig(pipeDiscovery);
   };
 
+  const distributeEvenlyInMultiplesOf5 = (count) => {
+    if (count <= 0) return [];
+    const totalUnits = 20; // 20 x 5% = 100%
+    const baseUnits = Math.floor(totalUnits / count);
+    const remUnits = totalUnits - baseUnits * count;
+    return Array.from({ length: count }, (_, idx) => (baseUnits + (idx < remUnits ? 1 : 0)) * 5);
+  };
+
   const handleMemberToggle = (id, checked) => {
     let updated = distRules.map(r => r.id === id ? { ...r, enabled: checked } : r);
     const active = updated.filter(r => r.enabled !== false);
     if (active.length > 0) {
-      const equalShare = Math.floor(100 / active.length);
-      const remainder = 100 - (equalShare * active.length);
+      const shares = distributeEvenlyInMultiplesOf5(active.length);
       updated = updated.map(r => {
         if (r.enabled === false) return { ...r, weight: 0 };
         const activeIdx = active.findIndex(a => a.id === r.id);
-        const w = equalShare + (activeIdx === 0 ? remainder : 0);
-        return { ...r, weight: w };
+        return { ...r, weight: shares[activeIdx] ?? 0 };
       });
     } else {
       updated = updated.map(r => ({ ...r, weight: 0 }));

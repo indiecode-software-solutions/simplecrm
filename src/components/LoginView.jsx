@@ -211,8 +211,8 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
             )}
 
             <div className="login-version-note">
-              <span className="login-version-desktop">{displayBrandName} v1.0.26 (Secure Auth)</span>
-              <span className="login-version-mobile">v1.0.26</span>
+              <span className="login-version-desktop">{displayBrandName} v1.0.27 (Secure Auth)</span>
+              <span className="login-version-mobile">v1.0.27</span>
             </div>
           </div>
         </div>

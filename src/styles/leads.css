@@ -913,7 +913,6 @@
   backface-visibility: hidden;
   transition: background-color 0.15s ease, box-shadow 0.15s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
   flex-shrink: 0;
-  cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -4583,10 +4582,6 @@
 }
 
 /* No-drag card interactions & simplified typography */
-.lead-card-item.no-drag,
-.lead-card-item.no-drag .lead-card-header-handle {
-  cursor: pointer !important;
-}
 
 .leads-board.followups-mode .lead-card-header-handle {
   padding-bottom: 2px;
@@ -5188,9 +5183,7 @@
     margin: 4px 16px 14px 16px;
   }
 
-  .lead-card-header-handle {
-    cursor: pointer !important;
-  }
+
 
   .leads-board {
     touch-action: pan-x pan-y !important;
