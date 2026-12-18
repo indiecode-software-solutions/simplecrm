@@ -22,11 +22,19 @@ import {
   ChevronUp,
   ArrowLeft,
   Menu,
-  MoreVertical
+  MoreVertical,
+  Lock,
+  Clock
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { getActiveCompanyId } from '../lib/tenant';
-import { fetchWhatsAppMessages } from '../lib/whatsapp';
+import { getActiveCompanyId, readTenantCache, writeTenantCache } from '../lib/tenant';
+import {
+  fetchWhatsAppMessages,
+  getWhatsAppConfig,
+  fetchWhatsAppTemplates,
+  sendWhatsAppTextMessage,
+  sendWhatsAppMessage
+} from '../lib/whatsapp';
 import { fetchEmailLogs, fetchEmailTemplates, sendEmailViaResend, renderEmailVariables } from '../lib/email';
 import { getMessagesScope, isLeadAssignedToUser, hasPermission } from '../lib/permissions';
 import CustomSelect from './common/CustomSelect';
@@ -147,6 +155,7 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
   const [leadsList, setLeadsList] = useState([]);
   const [selectedContactId, setSelectedContactId] = useState(null);
   const [selectedChannelFilter, setSelectedChannelFilter] = useState('all'); // 'all' | 'whatsapp' | 'email'
+  const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [isChannelDropdownOpen, setIsChannelDropdownOpen] = useState(false);
   const channelDropdownRef = useRef(null);
   const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
@@ -211,6 +220,32 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
 
   // Set of email message IDs expanded by the user
   const [expandedEmailIds, setExpandedEmailIds] = useState(new Set());
+
+  // WhatsApp two-way reply state
+  const [waTemplates, setWaTemplates] = useState([]);
+  const [waTemplatesLoaded, setWaTemplatesLoaded] = useState(false);
+  const [waComposerMode, setWaComposerMode] = useState('text'); // 'text' | 'template'
+  const [waReplyText, setWaReplyText] = useState('');
+  const [waSelectedTemplateName, setWaSelectedTemplateName] = useState('');
+  const [waSending, setWaSending] = useState(false);
+  const [waSendError, setWaSendError] = useState(null);
+  const [windowNow, setWindowNow] = useState(() => Date.now());
+
+  // Locally tracked read state per conversation (keyed per user) for unread counts
+  const [readMap, setReadMap] = useState(() => {
+    const stored = readTenantCache('simplecrm_wa_read_map', {});
+    return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+  });
+
+  // Pending conversation focus from notification click
+  const [pendingFocus, setPendingFocus] = useState(() => {
+    try {
+      const raw = localStorage.getItem('crm_pending_message_focus');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const toggleEmailExpand = (msgId) => {
     setExpandedEmailIds((prev) => {
@@ -430,6 +465,8 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
 
     // WhatsApp Messages
     rawWhatsAppMessages.forEach((msg) => {
+      const isInbound = String(msg.direction || 'outbound').toLowerCase() === 'inbound';
+      const status = String(msg.status || (isInbound ? 'received' : 'sent')).toLowerCase();
       list.push({
         id: String(msg.id),
         channel: 'whatsapp',
@@ -442,8 +479,12 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
         templateName: msg.template_name || '',
         subject: null,
         body: msg.message_body || '',
-        status: msg.status || 'sent',
-        errorMessage: null,
+        direction: isInbound ? 'inbound' : 'outbound',
+        status,
+        wamid: msg.wamid || null,
+        sentBy: msg.sent_by || null,
+        sentByUserId: msg.sent_by_user_id || null,
+        errorMessage: msg.error_message || null,
         isAutomated: Boolean(msg.is_automated),
         createdAt: msg.created_at || new Date().toISOString()
       });
@@ -464,6 +505,7 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
         subject: log.subject || '(No subject)',
         body: log.body || '',
         status: log.status || 'sent',
+        direction: 'outbound',
         errorMessage: log.error_message || null,
         isAutomated: Boolean(log.is_automated),
         createdAt: log.created_at || new Date().toISOString()
@@ -495,8 +537,12 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
         }
       }
 
-      // Permissions check
-      if (!canViewAll && lead) {
+      // Permissions check:
+      // - Reps only see conversations linked to a lead assigned to them.
+      // - Unmatched numbers (no lead) are only visible to admins/all-scope users
+      //   and appear in the Unassigned bucket.
+      if (!canViewAll) {
+        if (!lead) return;
         if (!isLeadAssignedToUser(lead, currentUser)) return;
       }
 
@@ -540,8 +586,10 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
         groups.set(groupKey, {
           id: groupKey,
           leadId: lead?.id || msg.leadId || null,
+          isUnassigned: !(lead?.id || msg.leadId),
           leadName: contactName,
           phone: contactPhone,
+          waPhone: msg.channel === 'whatsapp' ? msg.phone || '' : '',
           displayPhone: contactPhone,
           email: contactEmail,
           pipelineId: pipeId,
@@ -561,16 +609,25 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
 
         // Keep most complete phone/email/leadName
         if (!existing.phone && contactPhone) existing.phone = contactPhone;
+        if (msg.channel === 'whatsapp' && msg.phone && (!existing.waPhone || new Date(msg.createdAt) > new Date(existing.latestMessage.createdAt))) {
+          existing.waPhone = msg.phone;
+        }
         if (!existing.displayPhone && contactPhone) existing.displayPhone = contactPhone;
         if (!existing.email && contactEmail) existing.email = contactEmail;
         if ((!existing.leadName || existing.leadName === 'Contact') && contactName !== 'Contact') {
           existing.leadName = contactName;
         }
 
+        if (lead?.id || msg.leadId) {
+          existing.leadId = lead?.id || msg.leadId;
+          existing.isUnassigned = false;
+        }
+
         if (new Date(msg.createdAt) > new Date(existing.latestMessage.createdAt)) {
           existing.latestMessage = msg;
           if (lead?.id || msg.leadId) {
             existing.leadId = lead?.id || msg.leadId;
+            existing.isUnassigned = false;
           }
           if (contactName && contactName !== 'Contact') {
             existing.leadName = contactName;
@@ -611,9 +668,34 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
     };
   }, [conversationGroups]);
 
+  const unassignedCount = useMemo(
+    () => conversationGroups.filter((c) => c.isUnassigned).length,
+    [conversationGroups]
+  );
+
+  // Unread inbound WhatsApp counts per conversation (tracked per user locally)
+  const unreadCounts = useMemo(() => {
+    const map = new Map();
+    const userId = currentUser?.id || currentUser?.email || 'anon';
+    conversationGroups.forEach((conv) => {
+      const readAtKey = readMap[`${userId}:${conv.id}`];
+      const readAtMs = readAtKey ? new Date(readAtKey).getTime() : 0;
+      const unread = conv.messagesList.filter((m) => {
+        if (m.channel !== 'whatsapp' || m.direction !== 'inbound') return false;
+        const ts = new Date(m.createdAt || 0).getTime();
+        return Number.isFinite(ts) && ts > (Number.isFinite(readAtMs) ? readAtMs : 0);
+      }).length;
+      map.set(conv.id, unread);
+    });
+    return map;
+  }, [conversationGroups, readMap, currentUser?.id, currentUser?.email]);
+
   // Filter conversations by Search, Channel, Pipeline, Stage, Date
   const filteredConversations = useMemo(() => {
     return conversationGroups.filter((conv) => {
+      // Unassigned bucket filter (admin/all-scope only)
+      if (unassignedOnly && !conv.isUnassigned) return false;
+
       // Channel Filter
       if (selectedChannelFilter !== 'all') {
         if (!conv.channels.has(selectedChannelFilter)) return false;
@@ -660,6 +742,7 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
     });
   }, [
     conversationGroups,
+    unassignedOnly,
     selectedChannelFilter,
     searchQuery,
     selectedPipelineId,
@@ -708,6 +791,209 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
       chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
   }, [activeConversation?.id, activeMessages.length]);
+
+  // Keep the WhatsApp 24h customer-service window state fresh
+  useEffect(() => {
+    const timer = window.setInterval(() => setWindowNow(Date.now()), 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Latest inbound WhatsApp message determines the 24-hour free-form reply window
+  const waWindow = useMemo(() => {
+    if (!activeConversation) return { isOpen: false, lastInboundAt: null, expiresAt: null };
+    const latestMs = activeConversation.messagesList.reduce((max, m) => {
+      if (m.channel !== 'whatsapp' || m.direction !== 'inbound') return max;
+      const ts = new Date(m.createdAt || 0).getTime();
+      return Number.isFinite(ts) && ts > max ? ts : max;
+    }, 0);
+    if (!latestMs) return { isOpen: false, lastInboundAt: null, expiresAt: null };
+    const expiresMs = latestMs + 24 * 60 * 60 * 1000;
+    return {
+      isOpen: windowNow < expiresMs,
+      lastInboundAt: new Date(latestMs).toISOString(),
+      expiresAt: new Date(expiresMs).toISOString()
+    };
+  }, [activeConversation, windowNow]);
+
+  // Load approved WhatsApp templates once a WhatsApp conversation is opened
+  useEffect(() => {
+    let isMounted = true;
+    if (!activeConversation?.phone) {
+      setWaTemplates([]);
+      setWaTemplatesLoaded(false);
+      return;
+    }
+    if (waTemplatesLoaded) return;
+
+    (async () => {
+      try {
+        const cfg = await getWhatsAppConfig();
+        let list = Array.isArray(cfg?.whatsapp_templates) ? cfg.whatsapp_templates : [];
+        let hasApproved = list.some((t) => String(t.status || 'APPROVED').toUpperCase() === 'APPROVED');
+        if (!hasApproved && cfg?.whatsapp_business_account_id && cfg?.whatsapp_access_token) {
+          try {
+            list = await fetchWhatsAppTemplates({
+              wabaId: cfg.whatsapp_business_account_id,
+              token: cfg.whatsapp_access_token
+            });
+          } catch (err) {
+            console.warn('Could not refresh WhatsApp templates:', err);
+          }
+        }
+        const approved = list.filter(
+          (t) => String(t.status || 'APPROVED').toUpperCase() === 'APPROVED'
+        );
+        if (isMounted) {
+          setWaTemplates(approved);
+          setWaTemplatesLoaded(true);
+          setWaSelectedTemplateName((prev) =>
+            prev && approved.some((t) => t.name === prev) ? prev : approved[0]?.name || ''
+          );
+        }
+      } catch (err) {
+        console.warn('Failed loading WhatsApp templates:', err);
+        if (isMounted) setWaTemplatesLoaded(true);
+      }
+    })();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activeConversation?.phone, waTemplatesLoaded]);
+
+  // Reset composer state when switching conversations / window state
+  useEffect(() => {
+    setWaReplyText('');
+    setWaSendError(null);
+    setWaComposerMode(waWindow.isOpen ? 'text' : 'template');
+  }, [activeConversation?.id, waWindow.isOpen]);
+
+  // Mark active conversation as read up to its latest message timestamp
+  useEffect(() => {
+    if (!activeConversation) return;
+    const latestTs = activeConversation.messagesList.reduce((max, m) => {
+      const ts = new Date(m.createdAt || 0).getTime();
+      return Number.isFinite(ts) && ts > max ? ts : max;
+    }, 0);
+    if (!latestTs) return;
+
+    const userId = currentUser?.id || currentUser?.email || 'anon';
+    const mapKey = `${userId}:${activeConversation.id}`;
+    setReadMap((prev) => {
+      const existingMs = prev[mapKey] ? new Date(prev[mapKey]).getTime() : 0;
+      if (Number.isFinite(existingMs) && existingMs >= latestTs) return prev;
+      const next = { ...prev, [mapKey]: new Date(latestTs).toISOString() };
+      try {
+        writeTenantCache('simplecrm_wa_read_map', next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, [
+    activeConversation?.id,
+    activeConversation?.messagesList.length,
+    currentUser?.id,
+    currentUser?.email
+  ]);
+
+  // Select a conversation when navigated from a notification / elsewhere
+  useEffect(() => {
+    const handleOpenThread = (e) => {
+      const detail = e?.detail || {};
+      if (detail.phone || detail.leadId || detail.lead_id) {
+        setPendingFocus(detail);
+      }
+    };
+    window.addEventListener('crm-open-whatsapp-conversation', handleOpenThread);
+    return () => window.removeEventListener('crm-open-whatsapp-conversation', handleOpenThread);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingFocus || conversationGroups.length === 0) return;
+    const targetPhoneDigits = String(pendingFocus.phone || '').replace(/\D/g, '');
+    const targetKey = targetPhoneDigits.length >= 10 ? targetPhoneDigits.slice(-10) : targetPhoneDigits;
+    const targetLeadId = pendingFocus.leadId || pendingFocus.lead_id || null;
+
+    const match = conversationGroups.find((c) => {
+      if (targetLeadId && c.leadId && String(c.leadId) === String(targetLeadId)) return true;
+      if (targetKey) {
+        const digits = String(c.phone || '').replace(/\D/g, '');
+        const key = digits.length >= 10 ? digits.slice(-10) : digits;
+        if (key && key === targetKey) return true;
+      }
+      return false;
+    });
+
+    if (match) {
+      setSelectedContactId(match.id);
+      setPendingFocus(null);
+      try {
+        localStorage.removeItem('crm_pending_message_focus');
+      } catch {
+        // ignore
+      }
+    }
+  }, [pendingFocus, conversationGroups]);
+
+  const senderDisplayName =
+    currentUser?.name || currentUser?.full_name || currentUser?.email || 'User';
+
+  const activeWhatsAppPhone = activeConversation?.waPhone || activeConversation?.phone || '';
+
+  const handleSendWhatsAppReply = async (e) => {
+    e?.preventDefault?.();
+    if (!activeWhatsAppPhone || !waReplyText.trim() || waSending) return;
+    setWaSending(true);
+    setWaSendError(null);
+    try {
+      await sendWhatsAppTextMessage({
+        to: activeWhatsAppPhone,
+        text: waReplyText.trim(),
+        leadId: activeConversation.leadId,
+        leadName: activeConversation.leadName,
+        pipelineId: activeConversation.pipelineId,
+        stageId: activeConversation.stageId,
+        templateName: 'Direct message',
+        sentBy: senderDisplayName,
+        sentByUserId: currentUser?.id || null
+      });
+      setWaReplyText('');
+    } catch (err) {
+      setWaSendError(err?.message || 'Failed to send WhatsApp reply.');
+    } finally {
+      setWaSending(false);
+    }
+  };
+
+  const handleSendWhatsAppTemplate = async (e) => {
+    e?.preventDefault?.();
+    if (!activeWhatsAppPhone || !waSelectedTemplateName || waSending) return;
+    setWaSending(true);
+    setWaSendError(null);
+    try {
+      await sendWhatsAppMessage({
+        to: activeWhatsAppPhone,
+        leadName: activeConversation.leadName,
+        templateName: waSelectedTemplateName,
+        leadId: activeConversation.leadId,
+        pipelineId: activeConversation.pipelineId,
+        stageId: activeConversation.stageId,
+        isAutomated: false,
+        sentBy: senderDisplayName,
+        sentByUserId: currentUser?.id || null
+      });
+    } catch (err) {
+      setWaSendError(err?.message || 'Failed to send WhatsApp template.');
+    } finally {
+      setWaSending(false);
+    }
+  };
+
+  const selectedWaTemplate = waTemplates.find((t) => t.name === waSelectedTemplateName) || null;
+  const selectedWaTemplatePreview = selectedWaTemplate?.bodyText
+    ? String(selectedWaTemplate.bodyText).replace(/\{\{\s*1\s*\}\}/g, activeConversation?.leadName || 'there')
+    : '';
 
   // Pipeline stage options for filter dropdown
   const stageFilterOptions = useMemo(() => {
@@ -865,6 +1151,20 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
               );
             })}
           </div>
+
+          {canViewAll && (
+            <button
+              type="button"
+              className={`messages-unassigned-filter-btn ${unassignedOnly ? 'is-active' : ''}`}
+              onClick={() => setUnassignedOnly((prev) => !prev)}
+              aria-pressed={unassignedOnly}
+              title="Show WhatsApp numbers not linked to any lead"
+            >
+              <Shield size={13} strokeWidth={2} />
+              <span>Unassigned</span>
+              <span className="messages-unassigned-filter-count">{unassignedCount}</span>
+            </button>
+          )}
         </div>
 
         {/* Filters */}
@@ -1012,6 +1312,25 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                       );
                     })}
                   </div>
+                  {canViewAll && (
+                    <button
+                      type="button"
+                      className={`messages-drawer-channel-btn ${unassignedOnly ? 'active' : ''}`}
+                      onClick={() => {
+                        setUnassignedOnly((prev) => !prev);
+                        setIsMobileDrawerOpen(false);
+                      }}
+                    >
+                      <div className="messages-drawer-channel-btn-left">
+                        <Shield size={14} className="messages-drawer-channel-icon" />
+                        <span>Unassigned</span>
+                      </div>
+                      <div className="messages-drawer-channel-btn-right">
+                        <span className="messages-drawer-channel-count">{unassignedCount}</span>
+                        {unassignedOnly && <Check size={14} strokeWidth={2.5} />}
+                      </div>
+                    </button>
+                  )}
                 </div>
 
                 {/* Pipeline & Stage Filters */}
@@ -1235,12 +1554,16 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
               {filteredConversations.map((conv) => {
                 const isSelected = activeConversation?.id === conv.id;
                 const latest = conv.latestMessage;
+                const unreadCount = unreadCounts.get(conv.id) || 0;
 
                 return (
                   <li
                     key={conv.id}
-                    className={`messages-contact-item ${isSelected ? 'is-selected' : ''}`}
-                    onClick={() => setSelectedContactId(conv.id)}
+                    className={`messages-contact-item ${isSelected ? 'is-selected' : ''} ${unreadCount > 0 ? 'has-unread' : ''}`}
+                    onClick={() => {
+                      setSelectedContactId(conv.id);
+                      setPendingFocus(null);
+                    }}
                   >
                     <div className="messages-avatar">
                       {getInitials(conv.leadName)}
@@ -1249,6 +1572,9 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                     <div className="messages-contact-details">
                       <div className="messages-contact-row-top">
                         <span className="messages-contact-name">{conv.leadName}</span>
+                        {conv.isUnassigned && (
+                          <span className="messages-contact-unassigned-tag">Unassigned</span>
+                        )}
                         <span className="messages-contact-time">
                           {latest ? formatRelativeDate(latest.createdAt) : ''}
                         </span>
@@ -1259,8 +1585,13 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                           {conv.phone || conv.email || 'No contact info'}
                         </span>
                         <div className="messages-contact-channel-icons">
+                          {unreadCount > 0 && (
+                            <span className="messages-contact-unread-badge" title={`${unreadCount} unread message${unreadCount === 1 ? '' : 's'}`}>
+                              {unreadCount > 99 ? '99+' : unreadCount}
+                            </span>
+                          )}
                           {conv.channels.has('whatsapp') && (
-                            <span className="messages-channel-mini-tag whatsapp" title="WhatsApp message sent">
+                            <span className="messages-channel-mini-tag whatsapp" title="WhatsApp conversation">
                               <MessageSquare size={11} strokeWidth={2.2} />
                             </span>
                           )}
@@ -1302,6 +1633,9 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                       <span className="messages-chat-contact-name">
                         {activeConversation.leadName}
                       </span>
+                      {activeConversation.isUnassigned && (
+                        <span className="messages-chat-unassigned-pill">Unassigned</span>
+                      )}
                     </div>
                     <div className="messages-chat-contact-meta">
                       {activeConversation.phone && (
@@ -1357,7 +1691,7 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
 
                         {activeConversation.phone && (
                           <a
-                            href={`https://wa.me/${String(activeConversation.phone).replace(/\D/g, '')}`}
+                            href={`https://wa.me/${String(activeWhatsAppPhone).replace(/\D/g, '')}`}
                             target="_blank"
                             rel="noreferrer"
                             role="menuitem"
@@ -1421,11 +1755,19 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
 
                           {/* WhatsApp Message Card */}
                           {msg.channel === 'whatsapp' ? (
-                            <div className="messages-bubble-row">
+                            <div
+                              className={`messages-bubble-row whatsapp ${
+                                msg.direction === 'inbound' ? 'is-inbound' : 'is-outbound'
+                              }`}
+                            >
                               <div className="messages-bubble">
                                 <div className="messages-bubble-badge-row">
                                   <span className="messages-bubble-template-name">
-                                    {msg.templateName || (msg.isAutomated ? 'WhatsApp Automation' : 'WhatsApp')}
+                                    {msg.direction === 'inbound'
+                                      ? 'Inbound WhatsApp reply'
+                                      : `${msg.templateName || (msg.isAutomated ? 'WhatsApp Automation' : 'WhatsApp')}${
+                                          msg.sentBy ? ` · ${msg.sentBy}` : ''
+                                        }`}
                                   </span>
                                   <span className="messages-bubble-time">
                                     {formatMessageTime(msg.createdAt)}
@@ -1436,17 +1778,33 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                                   {msg.body || `[Template: ${msg.templateName}]`}
                                 </div>
 
-                                <div className="messages-card-delivery-footer">
-                                  {msg.status === 'failed' ? (
-                                    <span className="messages-delivery-icon failed" title="Failed to send">
-                                      <X size={13} strokeWidth={2.4} />
-                                    </span>
-                                  ) : (
-                                    <span className="messages-delivery-icon sent" title="Sent via WhatsApp Cloud API">
-                                      <CheckCheck size={14} strokeWidth={2.3} />
-                                    </span>
-                                  )}
-                                </div>
+                                {msg.direction === 'outbound' && (
+                                  <div className="messages-card-delivery-footer">
+                                    {msg.status === 'failed' ? (
+                                      <span
+                                        className="messages-delivery-icon failed"
+                                        title={msg.errorMessage || 'Failed to send'}
+                                      >
+                                        <X size={13} strokeWidth={2.4} />
+                                      </span>
+                                    ) : msg.status === 'read' ? (
+                                      <span className="messages-delivery-icon read" title="Read">
+                                        <CheckCheck size={14} strokeWidth={2.3} />
+                                      </span>
+                                    ) : msg.status === 'delivered' ? (
+                                      <span className="messages-delivery-icon delivered" title="Delivered">
+                                        <CheckCheck size={14} strokeWidth={2.3} />
+                                      </span>
+                                    ) : (
+                                      <span
+                                        className="messages-delivery-icon sent"
+                                        title={msg.status === 'received' ? 'Received' : 'Sent via WhatsApp Cloud API'}
+                                      >
+                                        <Check size={14} strokeWidth={2.3} />
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           ) : (
@@ -1513,6 +1871,134 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                 <div ref={chatEndRef} />
               </div>
 
+              {/* WhatsApp Reply Composer */}
+              {activeWhatsAppPhone && (
+                <div className="messages-composer-shell">
+                  {waSendError && (
+                    <div className="messages-composer-error" role="alert">
+                      <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                      <span>{waSendError}</span>
+                      <button
+                        type="button"
+                        className="messages-composer-error-close"
+                        onClick={() => setWaSendError(null)}
+                        aria-label="Dismiss error"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="messages-composer-tabs">
+                    {waWindow.isOpen ? (
+                      <>
+                        <div className="messages-composer-tab-group" role="tablist" aria-label="WhatsApp reply type">
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={waComposerMode === 'text'}
+                            className={`messages-composer-tab-btn ${waComposerMode === 'text' ? 'is-active' : ''}`}
+                            onClick={() => setWaComposerMode('text')}
+                          >
+                            Text reply
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={waComposerMode === 'template'}
+                            className={`messages-composer-tab-btn ${waComposerMode === 'template' ? 'is-active' : ''}`}
+                            onClick={() => setWaComposerMode('template')}
+                          >
+                            Template
+                          </button>
+                        </div>
+                        <span className="messages-composer-window-note">
+                          <Clock size={11} strokeWidth={2} />
+                          <span>Free-form window open</span>
+                        </span>
+                      </>
+                    ) : (
+                      <span className="messages-composer-window-closed">
+                        <Lock size={12} strokeWidth={2} />
+                        <span>24h reply window closed — use an approved template</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {waComposerMode === 'text' && waWindow.isOpen ? (
+                    <form className="messages-composer-form" onSubmit={handleSendWhatsAppReply}>
+                      <textarea
+                        className="messages-composer-input"
+                        placeholder={`Reply to ${activeConversation.leadName} on WhatsApp…`}
+                        rows={1}
+                        value={waReplyText}
+                        onChange={(e) => setWaReplyText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            handleSendWhatsAppReply();
+                          }
+                        }}
+                        disabled={waSending}
+                      />
+                      <button
+                        type="submit"
+                        className="messages-composer-send-btn"
+                        disabled={waSending || !waReplyText.trim()}
+                        aria-label="Send WhatsApp reply"
+                        title="Send reply"
+                      >
+                        {waSending ? <Loader2 size={16} className="messages-spin" /> : <Send size={16} strokeWidth={2.2} />}
+                      </button>
+                    </form>
+                  ) : (
+                    <form className="messages-composer-form is-template" onSubmit={handleSendWhatsAppTemplate}>
+                      <select
+                        className="messages-composer-select"
+                        value={waSelectedTemplateName}
+                        onChange={(e) => setWaSelectedTemplateName(e.target.value)}
+                        disabled={waSending}
+                        aria-label="Approved WhatsApp template"
+                      >
+                        {waTemplates.length === 0 ? (
+                          <option value="">No approved templates available</option>
+                        ) : (
+                          <>
+                            {!waSelectedTemplateName && <option value="">Select approved template…</option>}
+                            {waTemplates.map((t) => (
+                              <option key={t.id || t.name} value={t.name}>
+                                {t.name}
+                              </option>
+                            ))}
+                          </>
+                        )}
+                      </select>
+                      <button
+                        type="submit"
+                        className="messages-composer-send-btn"
+                        disabled={waSending || !waSelectedTemplateName}
+                        aria-label="Send WhatsApp template"
+                        title="Send template"
+                      >
+                        {waSending ? <Loader2 size={16} className="messages-spin" /> : <Send size={16} strokeWidth={2.2} />}
+                      </button>
+                    </form>
+                  )}
+
+                  {waComposerMode !== 'text' || !waWindow.isOpen ? (
+                    selectedWaTemplatePreview ? (
+                      <div className="messages-composer-template-preview">
+                        <span>{selectedWaTemplatePreview}</span>
+                      </div>
+                    ) : waTemplates.length === 0 ? (
+                      <div className="messages-composer-template-hint">
+                        Sync approved templates in Settings → Integrations to reply outside the 24h window.
+                      </div>
+                    ) : null
+                  ) : null}
+                </div>
+              )}
+
               {/* Chat Panel Footer Actions */}
               <div className="messages-chat-footer">
                 {activeConversation.leadId && (
@@ -1526,9 +2012,9 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                   </button>
                 )}
 
-                {activeConversation.phone && (
+                {activeWhatsAppPhone && (
                   <a
-                    href={`https://wa.me/${String(activeConversation.phone).replace(/\D/g, '')}`}
+                    href={`https://wa.me/${String(activeWhatsAppPhone).replace(/\D/g, '')}`}
                     target="_blank"
                     rel="noreferrer"
                     className="btn-messages-footer-action btn-whatsapp"

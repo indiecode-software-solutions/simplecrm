@@ -60,6 +60,7 @@ import {
   exchangeForLongLivedUserToken,
   loginWithWhatsApp,
   fetchUserWhatsAppAccounts,
+  subscribeWhatsAppWebhook,
   fetchAdAccountBudget
 } from '../lib/metaSdk';
 import {
@@ -2035,32 +2036,20 @@ export default function MetaIntegrationView({ currentUser }) {
       const accounts = await fetchUserWhatsAppAccounts(effectiveToken);
 
       if (accounts.length === 0) {
-        // Fallback check against known App WABA/Phone ID
-        const targetPhoneId = waPhoneId || config.whatsapp_phone_number_id || '1299473363256876';
-        const targetWabaId = waWabaId || config.whatsapp_business_account_id || '1641109674374831';
-        try {
-          const testRes = await testWhatsAppCredentials({ phoneId: targetPhoneId, token: effectiveToken });
-          await finalizeWhatsAppConnection({
-            phoneId: targetPhoneId,
-            wabaId: targetWabaId,
-            verifiedName: testRes.displayName || 'WhatsApp Business',
-            displayNumber: testRes.phoneNumber
-          }, effectiveToken);
-          return;
-        } catch (testErr) {
-          setWaFeedback({
-            type: 'error',
-            text: 'Connected with Meta, but no WhatsApp Business accounts were found on this Meta account.'
-          });
-          return;
-        }
+        setWaFeedback({
+          type: 'error',
+          text: 'Connected with Meta, but no WhatsApp numbers were found. Make sure you are an admin of the Meta Business Portfolio that owns the WhatsApp Business Account, approve all requested permissions, and verify the phone number in WhatsApp Manager.'
+        });
+        return;
       }
 
-      if (accounts.length === 1) {
+      if (accounts.length === 1 && !waIsConnected) {
         await finalizeWhatsAppConnection(accounts[0], effectiveToken);
       } else {
         setDiscoveredWaAccounts(accounts);
-        setSelectedWaAccountKey(`${accounts[0].wabaId}:::${accounts[0].phoneId}`);
+        // Don't preselect anything: the user must explicitly choose which
+        // number to connect, so the old/test number can't be re-saved by accident.
+        setSelectedWaAccountKey('');
         setIsWaAssetModalOpen(true);
       }
     } catch (err) {
@@ -2128,7 +2117,17 @@ export default function MetaIntegrationView({ currentUser }) {
 
       await persistWaDisplayNumber(displayNumber, targetRowId, companyId);
 
-      // Auto-sync templates immediately
+      // Subscribe WABA for inbound messages/status callbacks, then auto-sync templates.
+      let webhookNote = '';
+      try {
+        const subRes = await subscribeWhatsAppWebhook(account.wabaId, token);
+        if (!subRes.ok && subRes.error) {
+          webhookNote = ` Inbound webhook subscription failed: ${subRes.error}`;
+        }
+      } catch (subErr) {
+        console.warn('Initial WhatsApp webhook subscribe error:', subErr);
+      }
+
       try {
         const templates = await fetchWhatsAppTemplates({ wabaId: account.wabaId, token });
         setWaTemplates(templates);
@@ -2141,8 +2140,8 @@ export default function MetaIntegrationView({ currentUser }) {
 
       setIsWaAssetModalOpen(false);
       setWaFeedback({
-        type: 'success',
-        text: `Connected successfully to "${name}"${displayNumber ? ` (${displayNumber})` : ''}!`
+        type: webhookNote ? 'error' : 'success',
+        text: `Connected successfully to "${name}"${displayNumber ? ` (${displayNumber})` : ''}!${webhookNote}`
       });
       setTimeout(() => setWaFeedback(null), 5000);
     } catch (err) {
@@ -2226,8 +2225,17 @@ export default function MetaIntegrationView({ currentUser }) {
       setWaDisplayNumber(displayNumber || '');
       await persistWaDisplayNumber(displayNumber, targetRowId, companyId);
 
-      // If WABA ID is provided, auto-sync templates
+      // If WABA ID is provided, subscribe webhook and auto-sync templates
+      let webhookNote = '';
       if (waWabaId.trim() && waToken.trim()) {
+        try {
+          const subRes = await subscribeWhatsAppWebhook(waWabaId.trim(), waToken.trim());
+          if (!subRes.ok && subRes.error) {
+            webhookNote = ` Inbound webhook subscription failed: ${subRes.error}`;
+          }
+        } catch (subErr) {
+          console.warn('WhatsApp webhook subscribe error:', subErr);
+        }
         try {
           const templates = await fetchWhatsAppTemplates({ wabaId: waWabaId.trim(), token: waToken.trim() });
           setWaTemplates(templates);
@@ -2239,7 +2247,10 @@ export default function MetaIntegrationView({ currentUser }) {
         }
       }
 
-      setWaFeedback({ type: 'success', text: `WhatsApp Cloud API credentials saved successfully for "${accountName}"!` });
+      setWaFeedback({
+        type: webhookNote ? 'error' : 'success',
+        text: `WhatsApp Cloud API credentials saved successfully for "${accountName}"!${webhookNote}`
+      });
       setTimeout(() => setWaFeedback(null), 4000);
     } catch (err) {
       setWaFeedback({ type: 'error', text: err.message || 'Failed to save WhatsApp credentials.' });
@@ -2279,6 +2290,16 @@ export default function MetaIntegrationView({ currentUser }) {
     setWaFeedback(null);
 
     try {
+      let webhookNote = '';
+      try {
+        const subRes = await subscribeWhatsAppWebhook(waWabaId, waToken);
+        if (!subRes.ok && subRes.error) {
+          webhookNote = ` Inbound webhook subscription failed: ${subRes.error}`;
+        }
+      } catch (subErr) {
+        console.warn('WhatsApp webhook subscribe error:', subErr);
+      }
+
       const templates = await fetchWhatsAppTemplates({ wabaId: waWabaId, token: waToken });
       setWaTemplates(templates);
 
@@ -2301,8 +2322,8 @@ export default function MetaIntegrationView({ currentUser }) {
       }
 
       setWaFeedback({
-        type: 'success',
-        text: `Successfully synced ${templates.length} message template${templates.length === 1 ? '' : 's'} from Meta!`
+        type: webhookNote ? 'error' : 'success',
+        text: `Successfully synced ${templates.length} message template${templates.length === 1 ? '' : 's'} from Meta!${webhookNote}`
       });
       setTimeout(() => setWaFeedback(null), 5000);
     } catch (err) {
@@ -4083,10 +4104,11 @@ export default function MetaIntegrationView({ currentUser }) {
                 We discovered multiple WhatsApp Business numbers on your Meta account. Select the phone number to connect to this CRM:
               </p>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '55vh', overflowY: 'auto' }}>
                 {discoveredWaAccounts.map((acc) => {
                   const key = `${acc.wabaId}:::${acc.phoneId}`;
                   const isSelected = selectedWaAccountKey === key;
+                  const isCurrent = acc.phoneId === waPhoneId;
                   return (
                     <label
                       key={key}
@@ -4101,13 +4123,24 @@ export default function MetaIntegrationView({ currentUser }) {
                         onChange={() => setSelectedWaAccountKey(key)}
                       />
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: '13px', fontWeight: 500, color: '#0f172a' }}>
-                          {acc.verifiedName || acc.wabaName || 'WhatsApp Number'}
+                        <div style={{ fontSize: '13px', fontWeight: 500, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span>{acc.verifiedName || acc.wabaName || 'WhatsApp Number'}</span>
+                          {isCurrent && (
+                            <span style={{ fontSize: '10px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', padding: '2px 6px', borderRadius: '999px', background: '#e2e8f0', color: '#475569' }}>
+                              Current
+                            </span>
+                          )}
                         </div>
-                        <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                           <span>Phone: {acc.displayNumber}</span>
                           <span>•</span>
                           <span>WABA ID: {acc.wabaId}</span>
+                          {acc.status && acc.status !== 'VERIFIED' && (
+                            <>
+                              <span>•</span>
+                              <span style={{ color: '#d97706' }}>{acc.status}</span>
+                            </>
+                          )}
                         </div>
                       </div>
                     </label>
@@ -4127,13 +4160,18 @@ export default function MetaIntegrationView({ currentUser }) {
               <button
                 type="button"
                 className="meta-modal-btn-confirm"
+                disabled={!selectedWaAccountKey}
                 onClick={() => {
-                  const chosen =
-                    discoveredWaAccounts.find(a => `${a.wabaId}:::${a.phoneId}` === selectedWaAccountKey) ||
-                    discoveredWaAccounts[0];
+                  const chosen = discoveredWaAccounts.find(
+                    a => `${a.wabaId}:::${a.phoneId}` === selectedWaAccountKey
+                  );
                   if (chosen) finalizeWhatsAppConnection(chosen, tempWaToken);
                 }}
-                style={{ backgroundColor: '#25D366', borderColor: '#25D366' }}
+                style={{
+                  backgroundColor: selectedWaAccountKey ? '#25D366' : '#cbd5e1',
+                  borderColor: selectedWaAccountKey ? '#25D366' : '#cbd5e1',
+                  cursor: selectedWaAccountKey ? 'pointer' : 'not-allowed'
+                }}
               >
                 Connect Selected Number
               </button>

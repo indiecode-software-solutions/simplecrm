@@ -66,6 +66,482 @@ function parseMetaCreatedTime(isoStr?: string | null): Date | null {
   return Number.isNaN(dt.getTime()) ? null : dt;
 }
 
+// ---------------------------------------------------------------------------
+// WhatsApp Cloud API inbound helpers
+// ---------------------------------------------------------------------------
+
+function normalizeWhatsAppDigits(value: unknown): string {
+  return String(value ?? "").replace(/\D/g, "");
+}
+
+function getWhatsAppPhoneKey(value: unknown): string {
+  const digits = normalizeWhatsAppDigits(value);
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function metaTimestampToIso(ts: unknown): string {
+  const sec = Number(ts);
+  const ms = Number.isFinite(sec) && sec > 0 ? sec * 1000 : Date.now();
+  const dt = new Date(ms);
+  return Number.isNaN(dt.getTime()) ? new Date().toISOString() : dt.toISOString();
+}
+
+function extractWhatsAppMessageText(msg: Record<string, any> | null | undefined): string {
+  if (!msg) return "[Message]";
+  const type = String(msg.type || "text").toLowerCase();
+  if (type === "text") return String(msg.text?.body || "").trim() || "[Text message]";
+  if (type === "button") return String(msg.button?.text || "").trim() || "[Button reply]";
+  if (type === "interactive") {
+    const inter = msg.interactive || {};
+    return (
+      String(inter.button_reply?.title || inter.list_reply?.title || inter.nfm_reply?.response_json || "").trim() ||
+      "[Interactive reply]"
+    );
+  }
+  if (["image", "video", "audio", "document", "sticker"].includes(type)) {
+    const media = msg[type] || {};
+    const caption = String(media.caption || "").trim();
+    if (caption) return caption;
+    return `[${type.charAt(0).toUpperCase()}${type.slice(1)}]`;
+  }
+  if (type === "location") {
+    const loc = msg.location || {};
+    const label = String(loc.name || loc.address || "").trim();
+    const coords = loc.latitude != null && loc.longitude != null ? `${loc.latitude}, ${loc.longitude}` : "";
+    return `[Location] ${[label, coords].filter(Boolean).join(" · ")}`.trim();
+  }
+  if (type === "contacts") {
+    const names = (msg.contacts || [])
+      .map((c: any) => String(c?.name?.formatted_name || c?.name?.first_name || "").trim())
+      .filter(Boolean);
+    return `[Contact] ${names.join(", ")}`.trim();
+  }
+  if (type === "reaction") return `${msg.reaction?.emoji || "👍"} Reacted to your message`;
+  if (type === "order") return "[Order]";
+  return `[${type.charAt(0).toUpperCase()}${type.slice(1)} message]`;
+}
+
+async function findLeadForWhatsAppInbound(
+  adminClient: any,
+  companyId: string,
+  phoneDigits: string
+): Promise<Record<string, any> | null> {
+  const key = getWhatsAppPhoneKey(phoneDigits);
+  if (!key) return null;
+
+  try {
+    const { data, error } = await adminClient.rpc("find_lead_by_phone_digits", {
+      p_company_id: companyId,
+      p_phone: key,
+    });
+    if (!error && Array.isArray(data) && data.length > 0) {
+      return data[0];
+    }
+  } catch {
+    // Fallback to client-side scan below if migration helper is unavailable.
+  }
+
+  try {
+    const { data } = await adminClient
+      .from("leads")
+      .select("id,name,phone,assigned_to,pipeline_id,stage")
+      .eq("company_id", companyId)
+      .not("phone", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(5000);
+    return (
+      (data || []).find((lead: any) => {
+        const leadKey = getWhatsAppPhoneKey(lead?.phone);
+        return leadKey && leadKey === key;
+      }) || null
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function insertWhatsAppMessageRow(
+  adminClient: any,
+  row: Record<string, any>
+): Promise<{ ok: boolean; degraded?: boolean; error?: any }> {
+  const first = await adminClient.from("whatsapp_messages").insert([row]);
+  if (!first.error) return { ok: true };
+
+  const msg = String(first.error?.message || "");
+  if (/column|schema cache|does not exist/i.test(msg)) {
+    const fallback = { ...row };
+    delete fallback.wamid;
+    delete fallback.sent_by;
+    delete fallback.sent_by_user_id;
+    delete fallback.error_message;
+    const retry = await adminClient.from("whatsapp_messages").insert([fallback]);
+    if (!retry.error) return { ok: true, degraded: true };
+    return { ok: false, error: retry.error };
+  }
+  return { ok: false, error: first.error };
+}
+
+function resolveCrmUserByAssignee(
+  users: Array<Record<string, any>>,
+  assignee: unknown
+): Record<string, any> | null {
+  const key = String(assignee ?? "").trim().toLowerCase();
+  if (!key || key === "unassigned" || key === "none" || key === "unassigned pool") return null;
+  return (
+    users.find((u) => {
+      const name = String(u.name || "").trim().toLowerCase();
+      const first = name.split(/\s+/)[0] || "";
+      const email = String(u.email || "").trim().toLowerCase();
+      const id = String(u.id || "").trim().toLowerCase();
+      return key === name || (first && key === first) || (email && key === email) || (id && key === id);
+    }) || null
+  );
+}
+
+async function notifyWhatsAppInbound({
+  adminClient,
+  companyId,
+  lead,
+  profileName,
+  phoneDigits,
+  bodyText,
+  wamid,
+}: {
+  adminClient: any;
+  companyId: string;
+  lead: Record<string, any> | null;
+  profileName: string;
+  phoneDigits: string;
+  bodyText: string;
+  wamid: string;
+}) {
+  try {
+    const { data: users, error: usersErr } = await adminClient
+      .from("crm_users")
+      .select("id,name,email,role")
+      .eq("company_id", companyId);
+    if (usersErr || !Array.isArray(users) || users.length === 0) return;
+
+    let recipients: Array<Record<string, any>> = [];
+    const assignedUser = resolveCrmUserByAssignee(users, lead?.assigned_to);
+    if (assignedUser) {
+      recipients = [assignedUser];
+    } else {
+      // Unmatched numbers and unassigned leads belong to the admin-only
+      // "Unassigned" bucket, so notify workspace admins.
+      recipients = users.filter((u) => String(u.role || "").toLowerCase() === "admin");
+    }
+    if (recipients.length === 0) return;
+
+    const key = getWhatsAppPhoneKey(phoneDigits);
+    const displayPhone = `+${normalizeWhatsAppDigits(phoneDigits) || phoneDigits}`;
+    const preview = String(bodyText || "").replace(/\s+/g, " ").trim().slice(0, 160);
+    const title = lead
+      ? `New WhatsApp reply from ${lead.name || profileName || displayPhone}`
+      : `New unassigned WhatsApp reply from ${displayPhone}`;
+    const metadata = {
+      action_tab: "messages",
+      lead_id: lead?.id || null,
+      phone: normalizeWhatsAppDigits(phoneDigits),
+      conversation_key: `phone_${key}`,
+      direction: "inbound",
+    };
+
+    const rows = recipients.map((u) => ({
+      company_id: companyId,
+      user_id: u.id,
+      event_type: "whatsapp_inbound",
+      type: "info",
+      title,
+      message: preview || "You received a new WhatsApp message.",
+      lead_id: lead?.id || null,
+      pipeline_id: lead?.pipeline_id || null,
+      dedup_key: `whatsapp_inbound:${wamid}:${u.id}`,
+      metadata,
+    }));
+
+    const { error } = await adminClient.from("user_notifications").insert(rows);
+    if (error && error.code !== "23505") {
+      console.warn("[Meta Webhook] Failed to create WhatsApp inbound notification:", error);
+    }
+  } catch (err) {
+    console.warn("[Meta Webhook] WhatsApp notification error:", err);
+  }
+}
+
+async function applyWhatsAppStatusUpdate(
+  adminClient: any,
+  companyId: string,
+  statusObj: Record<string, any>
+): Promise<boolean> {
+  const wamid = String(statusObj?.id || "").trim();
+  const nextStatus = String(statusObj?.status || "").trim().toLowerCase();
+  const ranks: Record<string, number> = { sent: 1, delivered: 2, read: 3, failed: 4 };
+  if (!wamid || !ranks[nextStatus]) return false;
+
+  try {
+    const { data: existing } = await adminClient
+      .from("whatsapp_messages")
+      .select("id,status")
+      .eq("company_id", companyId)
+      .eq("wamid", wamid)
+      .limit(1)
+      .maybeSingle();
+    if (!existing?.id) return false;
+
+    const existingStatus = String(existing.status || "").toLowerCase();
+    if (existingStatus === nextStatus) return false;
+    if (nextStatus !== "failed" && (ranks[existingStatus] || 0) >= ranks[nextStatus]) return false;
+
+    const update: Record<string, any> = { status: nextStatus };
+    if (nextStatus === "failed") {
+      const failure = Array.isArray(statusObj?.errors) ? statusObj.errors[0] : null;
+      update.error_message = String(
+        failure?.error_data?.details || failure?.title || failure?.message || "WhatsApp message failed"
+      ).slice(0, 500);
+    }
+
+    let { error } = await adminClient
+      .from("whatsapp_messages")
+      .update(update)
+      .eq("id", existing.id)
+      .eq("company_id", companyId);
+    if (error && Object.prototype.hasOwnProperty.call(update, "error_message")) {
+      delete update.error_message;
+      const retry = await adminClient
+        .from("whatsapp_messages")
+        .update(update)
+        .eq("id", existing.id)
+        .eq("company_id", companyId);
+      error = retry.error;
+    }
+    if (error) {
+      console.warn("[Meta Webhook] Failed updating WhatsApp status:", error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn("[Meta Webhook] WhatsApp status update error:", err);
+    return false;
+  }
+}
+
+async function handleWhatsAppWebhook({
+  adminClient,
+  payload,
+  rawBody,
+  signatureHeader,
+  platformAppSecret,
+}: {
+  adminClient: any;
+  payload: Record<string, any>;
+  rawBody: string;
+  signatureHeader: string;
+  platformAppSecret: string;
+}): Promise<Response> {
+  const entries = Array.isArray(payload?.entry) ? payload.entry : [];
+  const firstEntry = entries[0] || {};
+  const firstChange = Array.isArray(firstEntry.changes) ? firstEntry.changes[0] : null;
+  const value = firstChange?.value || {};
+  const wabaId = String(firstEntry.id || "").trim();
+  const phoneNumberId = String(value?.metadata?.phone_number_id || "").trim();
+
+  let candidateConfigs: Array<Record<string, any>> = [];
+  if (phoneNumberId) {
+    const { data } = await adminClient
+      .from("meta_config")
+      .select("*")
+      .eq("whatsapp_phone_number_id", phoneNumberId)
+      .order("updated_at", { ascending: false })
+      .limit(5);
+    if (Array.isArray(data) && data.length > 0) candidateConfigs = data;
+  }
+  if (candidateConfigs.length === 0 && wabaId) {
+    const { data } = await adminClient
+      .from("meta_config")
+      .select("*")
+      .eq("whatsapp_business_account_id", wabaId)
+      .order("updated_at", { ascending: false })
+      .limit(5);
+    if (Array.isArray(data) && data.length > 0) candidateConfigs = data;
+  }
+  candidateConfigs = candidateConfigs.filter((cfg) => cfg?.company_id);
+
+  if (candidateConfigs.length === 0) {
+    console.warn(`[Meta Webhook] WhatsApp event for unmapped WABA=${wabaId || "none"} phone_id=${phoneNumberId || "none"}`);
+    return jsonResponse({
+      status: "EVENT_RECEIVED",
+      processed: 0,
+      skipped: "unmapped_whatsapp_account",
+    });
+  }
+
+  // Verify X-Hub-Signature-256 against the platform app secret or a tenant secret.
+  if (signatureHeader) {
+    let sigValid = platformAppSecret
+      ? await verifyMetaSignature(rawBody, signatureHeader, platformAppSecret)
+      : false;
+    if (!sigValid) {
+      for (const cfg of candidateConfigs) {
+        const tenantSecret = cfg?.app_secret ? String(cfg.app_secret).trim() : "";
+        if (!tenantSecret) continue;
+        if (await verifyMetaSignature(rawBody, signatureHeader, tenantSecret)) {
+          sigValid = true;
+          break;
+        }
+      }
+    }
+    if (!sigValid) {
+      console.warn("[Meta Webhook] Invalid X-Hub-Signature-256 for WhatsApp event");
+      return jsonResponse({ error: "Invalid webhook signature." }, 403);
+    }
+  }
+
+  const primaryConfig =
+    candidateConfigs.find(
+      (cfg) => String(cfg.whatsapp_phone_number_id || "").trim() === phoneNumberId
+    ) || candidateConfigs[0];
+  const companyId = String(primaryConfig.company_id);
+
+  try {
+    const { data: billingRecord } = await adminClient
+      .from("companies")
+      .select("id, subscription_status, trial_ends_at, is_billing_exempt, current_period_end")
+      .eq("id", companyId)
+      .maybeSingle();
+    if (!isCompanySubscriptionActive(billingRecord, { allowPastDue: true })) {
+      console.warn(`[Meta Webhook] Skipping WhatsApp event for inactive company=${companyId}`);
+      return jsonResponse({
+        status: "EVENT_RECEIVED",
+        processed: 0,
+        skipped: "subscription_inactive",
+      });
+    }
+  } catch (err) {
+    console.warn("[Meta Webhook] WhatsApp billing check warning:", err);
+  }
+
+  let processed = 0;
+  let statusesUpdated = 0;
+  const skippedReasons: string[] = [];
+  const seenWamids = new Set<string>();
+
+  for (const entry of entries) {
+    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+      if (change?.field !== "messages") continue;
+      const changeValue = change.value || {};
+      const metadataPhoneId = String(changeValue?.metadata?.phone_number_id || "").trim();
+      if (
+        phoneNumberId &&
+        metadataPhoneId &&
+        metadataPhoneId !== phoneNumberId
+      ) {
+        // A single webhook payload can include multiple phone numbers if the
+        // app is subscribed at WABA level; only handle the connected number here.
+        if (String(primaryConfig.whatsapp_phone_number_id || "").trim() && metadataPhoneId !== phoneNumberId) {
+          skippedReasons.push("other_phone_number");
+          continue;
+        }
+      }
+
+      const contacts = Array.isArray(changeValue.contacts) ? changeValue.contacts : [];
+      const messages = Array.isArray(changeValue.messages) ? changeValue.messages : [];
+      const statuses = Array.isArray(changeValue.statuses) ? changeValue.statuses : [];
+
+      for (const msg of messages) {
+        if (!msg) continue;
+        const fromDigits = normalizeWhatsAppDigits(msg.from);
+        const wamid = String(msg.id || "").trim();
+        if (!fromDigits || !wamid) continue;
+        if (seenWamids.has(wamid)) {
+          skippedReasons.push("duplicate_inbound");
+          continue;
+        }
+        seenWamids.add(wamid);
+
+        try {
+          const { data: existingMsg } = await adminClient
+            .from("whatsapp_messages")
+            .select("id")
+            .eq("company_id", companyId)
+            .eq("wamid", wamid)
+            .limit(1)
+            .maybeSingle();
+          if (existingMsg?.id) {
+            skippedReasons.push("duplicate_inbound");
+            continue;
+          }
+        } catch {
+          // Column may not exist yet before migration; insert will still run.
+        }
+
+        const lead = await findLeadForWhatsAppInbound(adminClient, companyId, fromDigits);
+        const contact =
+          contacts.find((c: any) => normalizeWhatsAppDigits(c?.wa_id) === fromDigits) ||
+          contacts.find((c: any) => String(c?.wa_id || "") === String(msg.from || ""));
+        const profileName = String(contact?.profile?.name || contact?.name || "").trim();
+        const bodyText = extractWhatsAppMessageText(msg);
+        const row = {
+          company_id: companyId,
+          lead_id: lead?.id || null,
+          lead_name: lead?.name || profileName || `+${fromDigits}`,
+          phone: fromDigits,
+          pipeline_id: lead?.pipeline_id || null,
+          stage_id: lead?.stage || null,
+          template_name: null,
+          message_body: bodyText,
+          direction: "inbound",
+          status: "received",
+          is_automated: false,
+          wamid,
+          created_at: metaTimestampToIso(msg.timestamp),
+        };
+
+        const insertResult = await insertWhatsAppMessageRow(adminClient, row);
+        if (!insertResult.ok) {
+          console.error(`[Meta Webhook] Failed to store inbound WhatsApp message for company=${companyId}:`, insertResult.error);
+          skippedReasons.push("whatsapp_insert_failed");
+          continue;
+        }
+        if (insertResult.degraded) {
+          console.warn("[Meta Webhook] Stored inbound WhatsApp message without wamid (run 20261218_whatsapp_inbound_two_way.sql for delivery tracking + dedupe).");
+        }
+
+        processed++;
+        await notifyWhatsAppInbound({
+          adminClient,
+          companyId,
+          lead,
+          profileName,
+          phoneDigits: fromDigits,
+          bodyText,
+          wamid,
+        });
+        console.log(
+          `[Meta Webhook] Stored WhatsApp inbound: company=${companyId} lead=${lead?.id || "unmatched"} phone=+${fromDigits} wamid=${wamid}`
+        );
+      }
+
+      // Delivery/read status callbacks for outbound messages.
+      try {
+        for (const statusObj of statuses) {
+          const updated = await applyWhatsAppStatusUpdate(adminClient, companyId, statusObj);
+          if (updated) statusesUpdated++;
+        }
+      } catch (err) {
+        console.warn("[Meta Webhook] WhatsApp status loop warning:", err);
+      }
+    }
+  }
+
+  return jsonResponse({
+    status: "EVENT_RECEIVED",
+    processed,
+    statuses_updated: statusesUpdated,
+    ...(skippedReasons.length > 0 ? { skipped_reasons: skippedReasons } : {}),
+  });
+}
+
 async function ingestMetaLead({
   adminClient,
   companyId,
@@ -403,7 +879,7 @@ Deno.serve(async (req) => {
     return new Response("Forbidden: Verify token mismatch", { status: 403 });
   }
 
-  // 2. Incoming Webhook Event (POST)
+      // 2. Meta Webhook Event (POST)
   if (req.method === "POST") {
     try {
       const rawBody = await req.text();
@@ -412,6 +888,19 @@ Deno.serve(async (req) => {
         payload = JSON.parse(rawBody);
       } catch {
         return jsonResponse({ error: "Invalid JSON payload." }, 400);
+      }
+
+      // WhatsApp Cloud API events (messages + delivery statuses).
+      if (payload.object === "whatsapp_business_account") {
+        const signatureHeader = (req.headers.get("x-hub-signature-256") ?? "").trim();
+        const platformAppSecret = (Deno.env.get("META_APP_SECRET") ?? "").trim();
+        return await handleWhatsAppWebhook({
+          adminClient,
+          payload,
+          rawBody,
+          signatureHeader,
+          platformAppSecret,
+        });
       }
 
       const metaConfigCache = new Map<string, Record<string, any> | null>();

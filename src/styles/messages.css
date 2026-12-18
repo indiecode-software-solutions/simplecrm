@@ -1638,6 +1638,7 @@
 
   /* Move inline channel, search, and filters out of the mobile toolbar */
   .messages-toolbar-left .messages-channel-segmented,
+  .messages-toolbar-left .messages-unassigned-filter-btn,
   .messages-toolbar-left .messages-channel-dropdown-wrap,
   .messages-toolbar-left .messages-search-box,
   .messages-toolbar-filters {
@@ -2199,3 +2200,350 @@
 }
 
 
+
+/* ==========================================================================
+   WhatsApp two-way messaging additions (inbound bubbles, unread, composer)
+   ========================================================================== */
+
+.messages-unassigned-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.messages-unassigned-filter-btn:hover {
+  background: #fef3c7;
+}
+
+.messages-unassigned-filter-btn.is-active {
+  background: #f59e0b;
+  border-color: #f59e0b;
+  color: #ffffff;
+}
+
+.messages-unassigned-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(146, 64, 14, 0.12);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.messages-unassigned-filter-btn.is-active .messages-unassigned-filter-count {
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.messages-contact-row-top .messages-contact-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.messages-contact-unassigned-tag {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 600;
+  color: #92400e;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  padding: 1px 5px;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+
+.messages-chat-unassigned-pill {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #92400e;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  padding: 2px 7px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.messages-contact-item.has-unread .messages-contact-name {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.messages-contact-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+/* Inbound vs outbound WhatsApp bubbles */
+.messages-bubble-row.whatsapp.is-outbound {
+  align-items: flex-end;
+}
+
+.messages-bubble-row.whatsapp.is-inbound {
+  align-items: flex-start;
+}
+
+.messages-bubble-row.whatsapp.is-inbound .messages-bubble {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-bottom-left-radius: 4px;
+  border-bottom-right-radius: 16px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.messages-bubble-row.whatsapp.is-inbound .messages-bubble-badge-row {
+  border-bottom-color: #f1f5f9;
+}
+
+.messages-bubble-row.whatsapp.is-inbound .messages-bubble-template-name {
+  color: #15803d;
+  font-weight: 500;
+}
+
+.messages-delivery-icon.delivered {
+  color: #64748b;
+}
+
+.messages-delivery-icon.read {
+  color: #2563eb;
+}
+
+/* WhatsApp Reply Composer */
+.messages-composer-shell {
+  background: #ffffff;
+  border-top: 1px solid #e2e8f0;
+  padding: 10px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.messages-composer-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.messages-composer-error-close {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px;
+}
+
+.messages-composer-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.messages-composer-tab-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #f1f5f9;
+  border-radius: 8px;
+  padding: 2px;
+}
+
+.messages-composer-tab-btn {
+  border: none;
+  background: transparent;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748b;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+  white-space: nowrap;
+}
+
+.messages-composer-tab-btn:hover {
+  color: #0f172a;
+}
+
+.messages-composer-tab-btn.is-active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.messages-composer-window-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.messages-composer-window-closed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.messages-composer-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.messages-composer-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 120px;
+  padding: 9px 12px;
+  font-size: 13.5px;
+  font-family: inherit;
+  line-height: 1.45;
+  color: #0f172a;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  resize: none;
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.messages-composer-input:focus {
+  background: #ffffff;
+  border-color: #475569;
+  box-shadow: 0 0 0 3px rgba(100, 116, 139, 0.14);
+}
+
+.messages-composer-input:disabled {
+  opacity: 0.65;
+}
+
+.messages-composer-select {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-family: inherit;
+  color: #0f172a;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  outline: none;
+}
+
+.messages-composer-select:focus {
+  background: #ffffff;
+  border-color: #475569;
+}
+
+.messages-composer-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #ffffff;
+  cursor: pointer;
+  transition: background-color 0.14s ease, opacity 0.14s ease;
+}
+
+.messages-composer-send-btn:hover:not(:disabled) {
+  background: #1e293b;
+}
+
+.messages-composer-send-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.messages-composer-template-preview {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #475569;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.messages-composer-template-hint {
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+@media (max-width: 768px) {
+  .messages-composer-shell {
+    padding: 8px 10px 10px;
+    gap: 6px;
+  }
+
+  .messages-composer-window-note {
+    display: none;
+  }
+
+  .messages-composer-input {
+    font-size: 14px;
+  }
+
+  .messages-unassigned-filter-btn {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+}

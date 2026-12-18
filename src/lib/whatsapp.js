@@ -137,8 +137,14 @@ export async function recordWhatsAppMessage({
   stageId,
   templateName,
   messageBody,
+  direction = 'outbound',
+  status = 'sent',
   isAutomated = true,
-  status = 'sent'
+  wamid = null,
+  sentBy = null,
+  sentByUserId = null,
+  errorMessage = null,
+  createdAt = null
 }) {
   const clientUuid =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -153,16 +159,20 @@ export async function recordWhatsAppMessage({
     stage_id: stageId || null,
     template_name: templateName,
     message_body: messageBody || `[Template: ${templateName}]`,
-    direction: 'outbound',
+    direction,
     status,
     is_automated: Boolean(isAutomated),
-    created_at: new Date().toISOString()
+    wamid: wamid || null,
+    sent_by: sentBy || null,
+    sent_by_user_id: sentByUserId || null,
+    error_message: errorMessage || null,
+    created_at: createdAt || new Date().toISOString()
   };
 
   // 1. Save to localStorage immediately
   try {
     const current = getStoredWhatsAppMessages();
-    const updated = [newMsg, ...current.filter(m => m.id !== newMsg.id)].slice(0, 500);
+    const updated = [newMsg, ...current.filter(m => m.id !== newMsg.id)].slice(0, 1000);
     writeTenantCache(MESSAGES_STORAGE_KEY, updated);
   } catch (err) {
     console.warn('Error caching whatsapp message:', err);
@@ -180,7 +190,7 @@ export async function recordWhatsAppMessage({
     const companyId = getActiveCompanyId();
     if (companyId) {
       const isUuid = leadId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(leadId);
-      const payload = {
+      const basePayload = {
         ...(clientUuid ? { id: clientUuid } : {}),
         company_id: companyId,
         lead_id: isUuid ? leadId : null,
@@ -190,15 +200,31 @@ export async function recordWhatsAppMessage({
         stage_id: newMsg.stage_id,
         template_name: newMsg.template_name,
         message_body: newMsg.message_body,
-        direction: 'outbound',
+        direction: newMsg.direction,
         status: newMsg.status,
         is_automated: newMsg.is_automated
       };
-      const { data, error } = await supabase
-        .from('whatsapp_messages')
-        .insert([payload])
-        .select('id, created_at')
-        .maybeSingle();
+      const extendedPayload = {
+        ...basePayload,
+        ...(wamid ? { wamid } : {}),
+        sent_by: sentBy || null,
+        sent_by_user_id: sentByUserId || null,
+        error_message: errorMessage || null
+      };
+      const insertOne = async (payloadToInsert) => {
+        const res = await supabase
+          .from('whatsapp_messages')
+          .insert([payloadToInsert])
+          .select('id, created_at')
+          .maybeSingle();
+        return res;
+      };
+      let { data, error } = await insertOne(extendedPayload);
+      if (error && /column|schema cache|does not exist/i.test(String(error.message || ''))) {
+        const retry = await insertOne(basePayload);
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (!error && data?.id && data.id !== newMsg.id) {
         const previousId = newMsg.id;
@@ -229,7 +255,7 @@ export async function fetchWhatsAppMessages() {
       .select('*')
       .eq('company_id', companyId)
       .order('created_at', { ascending: false })
-      .limit(200);
+      .limit(1000);
 
     if (!error && Array.isArray(data) && data.length > 0) {
       // Merge unique messages
@@ -243,7 +269,7 @@ export async function fetchWhatsAppMessages() {
         (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
       );
       try {
-        writeTenantCache(MESSAGES_STORAGE_KEY, merged.slice(0, 500));
+        writeTenantCache(MESSAGES_STORAGE_KEY, merged.slice(0, 1000));
       } catch (e) { }
       return merged;
     }
@@ -265,7 +291,9 @@ export async function sendWhatsAppMessage({
   leadId,
   pipelineId,
   stageId,
-  isAutomated = false
+  isAutomated = false,
+  sentBy = null,
+  sentByUserId = null
 }) {
   const config = overrideConfig || (await getWhatsAppConfig());
 
@@ -418,8 +446,12 @@ export async function sendWhatsAppMessage({
     stageId,
     templateName: template,
     messageBody: renderedBody,
+    direction: 'outbound',
     isAutomated: Boolean(isAutomated),
-    status: 'sent'
+    status: 'sent',
+    wamid: data.messages?.[0]?.id || null,
+    sentBy,
+    sentByUserId
   });
 
   return {
@@ -450,7 +482,10 @@ export async function sendWhatsAppTextMessage({
   leadName = 'Lead',
   pipelineId = null,
   stageId = null,
-  overrideConfig = null
+  templateName = 'ai_copilot_direct',
+  overrideConfig = null,
+  sentBy = null,
+  sentByUserId = null
 }) {
   const config = overrideConfig || (await getWhatsAppConfig());
   if (!config) {
@@ -504,10 +539,14 @@ export async function sendWhatsAppTextMessage({
     phone: cleanPhone,
     pipelineId,
     stageId,
-    templateName: 'ai_copilot_direct',
+    templateName,
     messageBody,
+    direction: 'outbound',
     isAutomated: false,
-    status: 'sent'
+    status: 'sent',
+    wamid: data.messages?.[0]?.id || null,
+    sentBy,
+    sentByUserId
   });
 
   return {

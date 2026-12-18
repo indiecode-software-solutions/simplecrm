@@ -2,6 +2,7 @@ import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } fr
 import { createPortal } from 'react-dom';
 import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Video, Maximize2, Minimize2, Flame } from 'lucide-react';
 import { getHotLeadSettings } from '../lib/hotLeadSettings';
+import { getGeneralSettings } from '../lib/generalSettings';
 import { isReducedMotionActive } from '../lib/motionSettings';
 import LeadInlineAiPrep from './LeadInlineAiPrep';
 import { supabase } from '../lib/supabase';
@@ -289,6 +290,17 @@ const buildColumnLeadsQuery = ({
 
 export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, pipelineType = 'sales', viewMode = 'leads', isMaximized = false, onToggleMaximize = null }) {
   const isFollowUpsView = viewMode === 'followups';
+  const [generalSettings, setGeneralSettings] = useState(() => getGeneralSettings());
+
+  useEffect(() => {
+    const syncGeneralSettings = () => setGeneralSettings(getGeneralSettings());
+    window.addEventListener('generalSettingsChanged', syncGeneralSettings);
+    window.addEventListener('crm-preferences-hydrated', syncGeneralSettings);
+    return () => {
+      window.removeEventListener('generalSettingsChanged', syncGeneralSettings);
+      window.removeEventListener('crm-preferences-hydrated', syncGeneralSettings);
+    };
+  }, []);
   const activeCompanyId = getActiveCompanyId() || currentUser?.company_id || null;
   const activePipelineIdKey = pipelineType === 'cold' ? 'crm_active_cold_pipeline_id' : 'crm_active_pipeline_id';
   const cachedPipelinesKey = pipelineType === 'cold' ? 'crm_cached_pipelines_cold' : 'crm_cached_pipelines';
@@ -3784,8 +3796,15 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     const assignedUser = resolveAssignee(lead.assigned_to || lead.assignedTo);
     const createdMs = lead.created_at ? new Date(lead.created_at).getTime() : NaN;
     const hotLeadSettings = getHotLeadSettings();
+    const entryStageColumn =
+      columns.find((c) => c.is_entry) || columns.find((c) => c.id === 'new') || columns[0] || null;
+    const isInEntryStage = Boolean(
+      entryStageColumn &&
+        (lead.stage === entryStageColumn.id || !columns.some((c) => c.id === lead.stage))
+    );
     const isHotLead =
       hotLeadSettings.enabled &&
+      isInEntryStage &&
       Number.isFinite(createdMs) &&
       Date.now() - createdMs <= hotLeadSettings.hours * 60 * 60 * 1000;
     const isCardSelected = selectedLeadIds.has(lead.id);
@@ -3804,7 +3823,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       <div
         key={cardReactKey}
         data-lead-id={lead.id}
-        className={`lead-card-item ${animClass} ${isOpen ? 'has-open-dropdown' : ''} ${draggedLeadId === lead.id ? 'is-dragging' : ''} ${isFollowUpCol || isMobileScreen ? 'no-drag' : ''} ${isCardSelected ? 'is-selected' : ''} ${isMorphHidden ? 'is-morph-hidden' : ''}`}
+        className={`lead-card-item ${generalSettings.compactCards ? 'is-compact' : ''} ${animClass} ${isOpen ? 'has-open-dropdown' : ''} ${draggedLeadId === lead.id ? 'is-dragging' : ''} ${isFollowUpCol || isMobileScreen ? 'no-drag' : ''} ${isCardSelected ? 'is-selected' : ''} ${isMorphHidden ? 'is-morph-hidden' : ''}`}
         draggable={!isFollowUpCol && !isMobileScreen}
         onDragStart={isFollowUpCol || isMobileScreen ? undefined : (e) => handleDragStart(e, lead)}
         onDragEnd={isFollowUpCol || isMobileScreen ? undefined : handleDragEnd}
@@ -3992,7 +4011,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         </div>
 
         <div className="lead-card-footer">
-          {!isFollowUpCol && (
+          {!isFollowUpCol && generalSettings.showCardTimestamps && (
             <div className="lead-card-timestamp-col">
               <span className="lead-card-date">{formatDate(lead.date || lead.created_at)}</span>
               {formatTime(lead.created_at || lead.date) && (
@@ -5258,12 +5277,14 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                           )}
                         </div>
                         <div className="lead-card-footer">
+                          {generalSettings.showCardTimestamps && (
                           <div className="lead-card-timestamp-col">
                             <span className="lead-card-date">{formatDate(draggedLead.date || draggedLead.created_at)}</span>
                             {formatTime(draggedLead.created_at || draggedLead.date) && (
                               <span className="lead-card-time">{formatTime(draggedLead.created_at || draggedLead.date)}</span>
                             )}
                           </div>
+                          )}
                           <div className="lead-card-actions">
                             <span className="lead-card-stage-btn" style={{ pointerEvents: 'none' }}>
                               <span className="lead-card-stage-label">{column.label}</span>
@@ -5888,17 +5909,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 )}
 
                 {/* Assign To Dropdown */}
-                {isHotLead && (
-            <span
-              className="lead-card-hot-badge"
-              title={`Hot lead · Created within last ${hotLeadSettings.hours}h`}
-              aria-label="Hot lead"
-            >
-              <Flame size={15} strokeWidth={2.1} />
-            </span>
-          )}
-
-          {isAdmin && (
+                {isAdmin && (
                   <div className="leads-bulk-dropdown-wrap" ref={bulkAssigneeDropdownRef}>
                     <button
                       type="button"

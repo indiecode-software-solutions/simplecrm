@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Bell, Check, Flame, Zap } from 'lucide-react';
+import { Bell, Check, Flame, Smartphone, Zap } from 'lucide-react';
 import { getHotLeadSettings, saveHotLeadSettings } from '../lib/hotLeadSettings';
 import { getReducedAnimations, saveReducedAnimations } from '../lib/motionSettings';
+import { getGeneralSettings, saveGeneralSettings } from '../lib/generalSettings';
+import { pushUserPreferences } from '../lib/userPreferences';
 import {
   BROWSER_NOTIFICATION_CATEGORIES,
   getAppNotificationSettings,
@@ -65,10 +67,11 @@ function SquareSwitch({ checked, onClick, ariaLabel }) {
   );
 }
 
-export default function SettingsGeneralView() {
+export default function SettingsGeneralView({ currentUser }) {
   const isNative = Capacitor.isNativePlatform();
   const [settings, setSettings] = useState(() => getHotLeadSettings());
   const [reducedAnimations, setReducedAnimations] = useState(() => getReducedAnimations());
+  const [generalSettings, setGeneralSettings] = useState(() => getGeneralSettings());
   const [notifSettings, setNotifSettings] = useState(() =>
     isNative ? getAppNotificationSettings() : getBrowserNotificationSettings()
   );
@@ -78,6 +81,28 @@ export default function SettingsGeneralView() {
   const [testSent, setTestSent] = useState(false);
   const [savedSection, setSavedSection] = useState(null);
   const notifSupported = isNative || isBrowserNotificationSupported();
+
+  // Refresh local state if settings are hydrated from the user's synced profile
+  useEffect(() => {
+    const refreshSettings = () => {
+      setSettings(getHotLeadSettings());
+      setReducedAnimations(getReducedAnimations());
+      setGeneralSettings(getGeneralSettings());
+      setNotifSettings(isNative ? getAppNotificationSettings() : getBrowserNotificationSettings());
+    };
+    const events = [
+      'hotLeadSettingsChanged',
+      'reducedAnimationsChanged',
+      'generalSettingsChanged',
+      'browserNotificationSettingsChanged',
+      'appNotificationSettingsChanged',
+      'crm-preferences-hydrated'
+    ];
+    events.forEach((name) => window.addEventListener(name, refreshSettings));
+    return () => {
+      events.forEach((name) => window.removeEventListener(name, refreshSettings));
+    };
+  }, [isNative]);
 
   useEffect(() => {
     if (!isNative) return undefined;
@@ -103,20 +128,36 @@ export default function SettingsGeneralView() {
     }, 1800);
   };
 
+  const syncToProfile = () => {
+    if (currentUser?.id) pushUserPreferences(currentUser.id);
+  };
+
   const updateSettings = (patch) => {
     const next = saveHotLeadSettings({ ...settings, ...patch });
     setSettings(next);
     flashSaved('lead-cards');
+    syncToProfile();
+  };
+
+  const updateGeneralSettings = (patch, section = 'lead-cards') => {
+    const next = saveGeneralSettings({ ...generalSettings, ...patch });
+    setGeneralSettings(next);
+    flashSaved(section);
+    syncToProfile();
   };
 
   const toggleReducedAnimations = () => {
     const next = saveReducedAnimations(!reducedAnimations);
     setReducedAnimations(next);
     flashSaved('performance');
+    syncToProfile();
   };
 
-  const persistNotifSettings = (next) =>
-    isNative ? saveAppNotificationSettings(next) : saveBrowserNotificationSettings(next);
+  const persistNotifSettings = (next) => {
+    const saved = isNative ? saveAppNotificationSettings(next) : saveBrowserNotificationSettings(next);
+    syncToProfile();
+    return saved;
+  };
 
   const handleToggleNotifications = async () => {
     if (notifSettings.enabled && notifPerm === 'granted') {
@@ -213,7 +254,7 @@ export default function SettingsGeneralView() {
               <div className="lead-admin-field">Hot Lead Indicator</div>
               <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
                 <span style={{ fontSize: 13, color: '#64748b' }}>
-                  Show a flame icon on newly created lead cards
+                  Show a flame icon on newly created leads in the entry stage
                 </span>
                 <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
                   <SquareSwitch
@@ -273,6 +314,38 @@ export default function SettingsGeneralView() {
                 </div>
               </div>
             )}
+
+            <div className="lead-admin-row">
+              <div className="lead-admin-field">Compact Cards</div>
+              <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
+                <span style={{ fontSize: 13, color: '#64748b' }}>
+                  Tighter spacing and smaller text so more leads fit on each board column
+                </span>
+                <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
+                  <SquareSwitch
+                    checked={generalSettings.compactCards}
+                    onClick={() => updateGeneralSettings({ compactCards: !generalSettings.compactCards })}
+                    ariaLabel="Toggle compact lead cards"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="lead-admin-row">
+              <div className="lead-admin-field">Card Timestamps</div>
+              <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
+                <span style={{ fontSize: 13, color: '#64748b' }}>
+                  Show the created date and time in the card footer
+                </span>
+                <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
+                  <SquareSwitch
+                    checked={generalSettings.showCardTimestamps}
+                    onClick={() => updateGeneralSettings({ showCardTimestamps: !generalSettings.showCardTimestamps })}
+                    ariaLabel="Toggle card timestamps"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -325,6 +398,74 @@ export default function SettingsGeneralView() {
             </div>
           </div>
         </div>
+
+        {/* Mobile Feedback Section (Native only) */}
+        {isNative && (
+          <div className="lead-admin-panel" style={{ marginTop: 18 }}>
+            <div
+              className="lead-admin-list-head"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+            >
+              <span className="lead-admin-list-head-cell" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Smartphone size={14} strokeWidth={2.2} style={{ color: '#0f172a' }} />
+                Mobile Feedback
+              </span>
+              <span
+                className="lead-admin-list-head-cell"
+                style={{
+                  minWidth: 80,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'flex-end',
+                  lineHeight: 1
+                }}
+              >
+                {savedSection === 'feedback' ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#15803d', fontWeight: 600 }}>
+                    <Check size={13} strokeWidth={2.5} />
+                    Saved
+                  </span>
+                ) : (
+                  'Device'
+                )}
+              </span>
+            </div>
+
+            <div className="lead-admin-rows profile-table-rows">
+              <div className="lead-admin-row">
+                <div className="lead-admin-field">Haptic Feedback</div>
+                <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
+                  <span style={{ fontSize: 13, color: '#64748b' }}>
+                    Vibrate when tapping buttons and actions
+                  </span>
+                  <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
+                    <SquareSwitch
+                      checked={generalSettings.hapticsEnabled}
+                      onClick={() => updateGeneralSettings({ hapticsEnabled: !generalSettings.hapticsEnabled }, 'feedback')}
+                      ariaLabel="Toggle haptic feedback"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="lead-admin-row">
+                <div className="lead-admin-field">Tap Sounds</div>
+                <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
+                  <span style={{ fontSize: 13, color: '#64748b' }}>
+                    Play a click sound when tapping buttons and actions
+                  </span>
+                  <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
+                    <SquareSwitch
+                      checked={generalSettings.tapSoundsEnabled}
+                      onClick={() => updateGeneralSettings({ tapSoundsEnabled: !generalSettings.tapSoundsEnabled }, 'feedback')}
+                      ariaLabel="Toggle tap sounds"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Notifications Section (Browser on web, App Notifications on mobile) */}
         {notifSupported && (
@@ -452,6 +593,10 @@ export default function SettingsGeneralView() {
             </div>
           </div>
         )}
+
+        <div style={{ margin: '14px 4px 0', fontSize: 12, color: '#94a3b8', lineHeight: 1.5 }}>
+          General settings sync to your profile and apply across signed-in devices.
+        </div>
       </div>
     </div>
   );

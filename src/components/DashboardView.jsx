@@ -110,6 +110,7 @@ import {
 import { fetchAdAccountBudget } from '../lib/metaSdk';
 import { checkAndRunDailyAutoBackup } from '../lib/backups';
 import { haptic } from '../lib/haptics';
+import { hydrateUserPreferences } from '../lib/userPreferences';
 import { registerBackHandler } from '../lib/backButton';
 import Skeleton from './common/Skeleton';
 import '../styles/dashboard.css';
@@ -733,7 +734,25 @@ export default function DashboardView({
       setNotifications(e.detail || getStoredNotifications());
     };
     const handleNotifNavigate = (e) => {
-      const { actionTab, leadId } = e?.detail || {};
+      const { actionTab, leadId, lead_id, phone } = e?.detail || {};
+      const targetLeadId = leadId || lead_id || null;
+      if (actionTab === 'messages') {
+        try {
+          localStorage.setItem(
+            'crm_pending_message_focus',
+            JSON.stringify({ phone: phone || null, leadId: targetLeadId })
+          );
+        } catch {
+          // ignore storage errors
+        }
+        navigateTo('Messages');
+        window.dispatchEvent(
+          new CustomEvent('crm-open-whatsapp-conversation', {
+            detail: { phone: phone || null, leadId: targetLeadId }
+          })
+        );
+        return;
+      }
       if (actionTab === 'followups') {
         navigateTo('FollowUps');
       } else if (actionTab === 'meta') {
@@ -741,11 +760,11 @@ export default function DashboardView({
       } else {
         navigateTo('Leads');
       }
-      if (leadId) {
+      if (targetLeadId) {
         setTimeout(() => {
           window.dispatchEvent(
             new CustomEvent('crm-open-lead-detail', {
-              detail: { leadId }
+              detail: { leadId: targetLeadId }
             })
           );
         }, 120);
@@ -817,6 +836,12 @@ export default function DashboardView({
 
   // Fetch live leads & deals & users & pipelines from Supabase + subscribe to realtime
   const activeCompanyId = getActiveCompanyId() || user?.company_id || null;
+
+  // Hydrate synced General settings from the signed-in user's profile
+  useEffect(() => {
+    if (!user?.id) return;
+    hydrateUserPreferences(user.id);
+  }, [user?.id]);
 
   // Mobile Push + Persistent Notification Inbox Sync (Supabase user_notifications)
   useEffect(() => {
@@ -2721,7 +2746,7 @@ export default function DashboardView({
                   </div>
                   <div key={settingsSubTab} className="settings-content-pane tab-pane-animated">
                     {settingsSubTab === 'general' ? (
-                      <SettingsGeneralView />
+                      <SettingsGeneralView currentUser={user} />
                     ) : settingsSubTab === 'profile' ? (
                       <SettingsProfileView currentUser={user} companyName={activeCompanyProp?.name} />
                     ) : settingsSubTab === 'templates' ? (

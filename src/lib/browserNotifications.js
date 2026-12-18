@@ -201,9 +201,10 @@ export function showBrowserNotification({
           extra?.action_tab ||
           (String(eventType || '').startsWith('followup') ? 'followups' : 'leads');
         const leadId = extra?.leadId || extra?.lead_id || null;
+        const phone = extra?.phone || extra?.sender_phone || null;
         window.dispatchEvent(
           new CustomEvent('crm-notification-navigate', {
-            detail: { actionTab, leadId }
+            detail: { actionTab, leadId, phone }
           })
         );
         notif.close();

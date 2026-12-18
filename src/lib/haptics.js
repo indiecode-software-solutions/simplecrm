@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+import { getGeneralSettings } from './generalSettings';
 
 // Reference custom native Android vibration & tap sound plugins.
 const NativeVibration = registerPlugin('NativeVibration');
@@ -68,13 +69,26 @@ const playNativeTapSound = () => {
 // component handler both fire for the same tap.
 let lastHapticAt = 0;
 
+// Cache the feedback toggles so taps don't re-parse localStorage every time.
+let cachedFeedbackSettings = getGeneralSettings();
+if (typeof window !== 'undefined') {
+  const refreshFeedbackSettings = () => {
+    cachedFeedbackSettings = getGeneralSettings();
+  };
+  window.addEventListener('generalSettingsChanged', refreshFeedbackSettings);
+  window.addEventListener('crm-preferences-hydrated', refreshFeedbackSettings);
+}
+
 const fire = (runner, fallbackKey, minInterval = 45) => {
   const now = Date.now();
   if (now - lastHapticAt < minInterval) return Promise.resolve();
+  const { hapticsEnabled, tapSoundsEnabled } = cachedFeedbackSettings;
+  if (!hapticsEnabled && !tapSoundsEnabled) return Promise.resolve();
   lastHapticAt = now;
-  if (TAP_SOUND_KEYS.has(fallbackKey)) {
+  if (tapSoundsEnabled && TAP_SOUND_KEYS.has(fallbackKey)) {
     playNativeTapSound();
   }
+  if (!hapticsEnabled) return Promise.resolve();
   return systemFirst(runner, fallbackKey);
 };
 

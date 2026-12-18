@@ -81,9 +81,10 @@ export function getChannelIdForEvent(eventType) {
 function dispatchNavigationFromData(data = {}) {
   const actionTab = data.actionTab || data.action_tab || (String(data.eventType || '').startsWith('followup') ? 'followups' : 'leads');
   const leadId = data.leadId || data.lead_id || null;
+  const phone = data.phone || data.sender_phone || null;
   window.dispatchEvent(
     new CustomEvent('crm-notification-navigate', {
-      detail: { actionTab, leadId }
+      detail: { actionTab, leadId, phone }
     })
   );
 }

@@ -16,7 +16,7 @@ const getOAuthBrokerOrigin = () => {
   return OAUTH_BROKER_ORIGIN;
 };
 
-const openMetaOAuthPopup = ({ appId = DEFAULT_APP_ID, scope }) => {
+const openMetaOAuthPopup = ({ appId = DEFAULT_APP_ID, scope, forceReauth = false }) => {
   return new Promise((resolve, reject) => {
     const brokerOrigin = getOAuthBrokerOrigin();
     const redirectUri = `${brokerOrigin}/meta-oauth-callback.html`;
@@ -29,7 +29,8 @@ const openMetaOAuthPopup = ({ appId = DEFAULT_APP_ID, scope }) => {
       `&redirect_uri=${encodeURIComponent(redirectUri)}` +
       `&response_type=token` +
       `&scope=${encodeURIComponent(scope)}` +
-      `&state=${encodeURIComponent(state)}`;
+      `&state=${encodeURIComponent(state)}` +
+      (forceReauth ? '&auth_type=reauthorize' : '');
 
     const width = 600;
     const height = 700;
@@ -398,6 +399,40 @@ export const subscribePageWebhook = async (pageId, pageAccessToken, userAccessTo
 };
 
 /**
+ * Subscribe the CRM Meta app to a WhatsApp Business Account so inbound
+ * `messages` webhook events (replies + delivery statuses) are delivered.
+ */
+export const subscribeWhatsAppWebhook = async (wabaId, accessToken) => {
+  const cleanWaba = String(wabaId || '').trim();
+  const cleanToken = String(accessToken || '').trim();
+  if (!cleanWaba || !cleanToken) {
+    return { ok: false, error: 'Missing WhatsApp Business Account ID or access token.' };
+  }
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(cleanWaba)}/subscribed_apps`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cleanToken}`,
+          'Content-Type': 'application/json'
+        }
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success !== false && !data?.error) {
+      return { ok: true, error: null };
+    }
+    return {
+      ok: false,
+      error: data?.error?.message || `Meta rejected WhatsApp webhook subscription (HTTP ${res.status}).`
+    };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to subscribe WhatsApp webhook.' };
+  }
+};
+
+/**
  * Fetch all active lead forms for a given Page from Meta Graph API
  */
 export const fetchPageLeadForms = async (pageId, pageAccessToken) => {
@@ -671,7 +706,12 @@ export const exchangeForLongLivedUserToken = async (shortUserToken, appId = DEFA
 export const loginWithWhatsApp = async (appId = DEFAULT_APP_ID) => {
   const auth = await openMetaOAuthPopup({
     appId,
-    scope: 'whatsapp_business_management,whatsapp_business_messaging'
+    // business_management is required by /me/businesses; without it the
+    // WhatsApp number discovery below returns no accounts.
+    scope: 'whatsapp_business_management,whatsapp_business_messaging,business_management',
+    // Force Meta to re-ask for permissions instead of reusing previous
+    // settings (which can silently omit newly added scopes).
+    forceReauth: true
   });
   return {
     authResponse: auth,
@@ -680,75 +720,99 @@ export const loginWithWhatsApp = async (appId = DEFAULT_APP_ID) => {
   };
 };
 
+const WA_PHONE_FIELDS =
+  'phone_numbers{id,display_phone_number,verified_name,code_verification_status,quality_rating}';
+
+const mapWabaPhones = (accounts, waba, business = null) => {
+  const phones = waba?.phone_numbers?.data || [];
+  phones.forEach((phone) => {
+    accounts.push({
+      businessId: business?.id || waba.id,
+      businessName: business?.name || waba.name,
+      wabaId: waba.id,
+      wabaName: waba.name || business?.name || 'WhatsApp Business',
+      phoneId: phone.id,
+      displayNumber: phone.display_phone_number || phone.id,
+      verifiedName: phone.verified_name || waba.name || business?.name || 'WhatsApp Business',
+      status: phone.code_verification_status || 'VERIFIED',
+      qualityRating: phone.quality_rating || 'UNKNOWN'
+    });
+  });
+};
+
 /**
  * Fetch WhatsApp Business Accounts (WABAs) and phone numbers accessible by the authenticated user
  */
 export const fetchUserWhatsAppAccounts = async (userAccessToken) => {
   const accounts = [];
+  const seenPhoneIds = new Set();
+  const addWaba = (waba, business = null) => {
+    const before = accounts.length;
+    mapWabaPhones(accounts, waba, business);
+    for (let i = before; i < accounts.length; i += 1) {
+      const phoneId = accounts[i].phoneId;
+      if (seenPhoneIds.has(phoneId)) {
+        accounts.splice(i, 1);
+        i -= 1;
+      } else {
+        seenPhoneIds.add(phoneId);
+      }
+    }
+  };
 
-  // Query businesses with owned WhatsApp Business Accounts & phone numbers
+  // Query businesses the user belongs to, then pull both owned and client
+  // (shared) WhatsApp Business Accounts for each business.
   try {
-    const res = await fetch(
-      `https://graph.facebook.com/${API_VERSION}/me/businesses?fields=id,name,owned_whatsapp_business_accounts{id,name,phone_numbers{id,display_phone_number,verified_name,code_verification_status,quality_rating}}&limit=50&access_token=${userAccessToken}`
+    const bizRes = await fetch(
+      `https://graph.facebook.com/${API_VERSION}/me/businesses?fields=id,name&limit=50&access_token=${encodeURIComponent(userAccessToken)}`
     );
-    const data = await res.json();
+    const bizData = await bizRes.json();
+    if (bizData?.error) {
+      console.warn('Meta businesses lookup error:', bizData.error.message || bizData.error);
+    }
 
-    if (data.data && Array.isArray(data.data)) {
-      data.data.forEach((biz) => {
-        const wabas = biz.owned_whatsapp_business_accounts?.data || [];
-        wabas.forEach((waba) => {
-          const phones = waba.phone_numbers?.data || [];
-          phones.forEach((phone) => {
-            accounts.push({
-              businessId: biz.id,
-              businessName: biz.name,
-              wabaId: waba.id,
-              wabaName: waba.name || biz.name,
-              phoneId: phone.id,
-              displayNumber: phone.display_phone_number || phone.id,
-              verifiedName: phone.verified_name || waba.name || biz.name,
-              status: phone.code_verification_status || 'VERIFIED',
-              qualityRating: phone.quality_rating || 'UNKNOWN'
-            });
-          });
-        });
-      });
+    const businesses = Array.isArray(bizData?.data) ? bizData.data : [];
+    for (const biz of businesses) {
+      for (const edge of ['owned_whatsapp_business_accounts', 'client_whatsapp_business_accounts']) {
+        try {
+          const res = await fetch(
+            `https://graph.facebook.com/${API_VERSION}/${biz.id}/${edge}?fields=id,name,${WA_PHONE_FIELDS}&limit=50&access_token=${encodeURIComponent(userAccessToken)}`
+          );
+          const data = await res.json();
+          if (data?.error) {
+            // client_* edges may not be available for regular business users.
+            if (edge === 'owned_whatsapp_business_accounts') {
+              console.warn(`Meta ${edge} error:`, data.error.message || data.error);
+            }
+            continue;
+          }
+          (data?.data || []).forEach((waba) => addWaba(waba, biz));
+        } catch (err) {
+          console.warn(`Error querying ${edge} for business ${biz.id}:`, err);
+        }
+      }
     }
   } catch (err) {
     console.warn('Error querying businesses for WhatsApp accounts:', err);
   }
 
-  // Also query client / shared WhatsApp Business Accounts
+  // Fallback: check WABAs shared directly with the user (partners / client accounts)
   if (accounts.length === 0) {
     try {
       const res = await fetch(
-        `https://graph.facebook.com/${API_VERSION}/me/client_whatsapp_business_accounts?fields=id,name,phone_numbers{id,display_phone_number,verified_name,code_verification_status,quality_rating}&limit=50&access_token=${userAccessToken}`
+        `https://graph.facebook.com/${API_VERSION}/me/client_whatsapp_business_accounts?fields=id,name,${WA_PHONE_FIELDS}&limit=50&access_token=${encodeURIComponent(userAccessToken)}`
       );
       const data = await res.json();
-
-      if (data.data && Array.isArray(data.data)) {
-        data.data.forEach((waba) => {
-          const phones = waba.phone_numbers?.data || [];
-          phones.forEach((phone) => {
-            accounts.push({
-              businessId: waba.id,
-              businessName: waba.name,
-              wabaId: waba.id,
-              wabaName: waba.name,
-              phoneId: phone.id,
-              displayNumber: phone.display_phone_number || phone.id,
-              verifiedName: phone.verified_name || waba.name,
-              status: phone.code_verification_status || 'VERIFIED',
-              qualityRating: phone.quality_rating || 'UNKNOWN'
-            });
-          });
-        });
+      if (data?.error) {
+        console.warn('Meta client WhatsApp accounts error:', data.error.message || data.error);
       }
+      (data?.data || []).forEach((waba) => addWaba(waba));
     } catch (err) {
       console.warn('Error querying client WhatsApp accounts:', err);
     }
   }
 
+  console.info(`[WhatsApp] Discovered ${accounts.length} phone number(s):`, accounts.map((a) => `${a.verifiedName} ${a.displayNumber} (${a.phoneId})`));
   return accounts;
 };
 
