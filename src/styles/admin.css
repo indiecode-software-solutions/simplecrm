@@ -1389,7 +1389,7 @@ line-height: 1.2;
 
 .profile-table-rows .lead-admin-row {
   min-height: 54px;
-  grid-template-columns: minmax(220px, 260px) 1fr;
+  grid-template-columns: minmax(185px, 215px) 1fr;
 }
 
 .profile-table-rows .lead-admin-field {

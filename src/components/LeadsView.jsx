@@ -1,6 +1,8 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Video, Maximize2, Minimize2 } from 'lucide-react';
+import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Video, Maximize2, Minimize2, Flame } from 'lucide-react';
+import { getHotLeadSettings } from '../lib/hotLeadSettings';
+import { isReducedMotionActive } from '../lib/motionSettings';
 import LeadInlineAiPrep from './LeadInlineAiPrep';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
@@ -639,7 +641,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       rect.width > 0 &&
       rect.height > 0 &&
       !isMobileScreen &&
-      !(typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)
+      !isReducedMotionActive()
     );
 
     if (canMorph) {
@@ -666,7 +668,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
     const modalEl = detailModalRef.current;
     const backdropEl = detailBackdropRef.current;
-    const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    const reducedMotion = isReducedMotionActive();
 
     if (immediate || reducedMotion || !modalEl) {
       if (morphCloseTimerRef.current) {
@@ -3762,6 +3764,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     // Only animate above-the-fold cards (first 7 per column) so large boards render at 120fps without compositor flicker
     const shouldEnter =
       !anim &&
+      !isReducedMotionActive() &&
       colIndex < 8 &&
       cardIndex < 7 &&
       !suppressEntranceRef.current.has(lead.id);
@@ -3779,6 +3782,12 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     const isAssigneeOpen = openAssigneeLeadId === lead.id;
     const isOpen = isStageOpen || isAssigneeOpen;
     const assignedUser = resolveAssignee(lead.assigned_to || lead.assignedTo);
+    const createdMs = lead.created_at ? new Date(lead.created_at).getTime() : NaN;
+    const hotLeadSettings = getHotLeadSettings();
+    const isHotLead =
+      hotLeadSettings.enabled &&
+      Number.isFinite(createdMs) &&
+      Date.now() - createdMs <= hotLeadSettings.hours * 60 * 60 * 1000;
     const isCardSelected = selectedLeadIds.has(lead.id);
     const isMorphHidden = Boolean(
       isDetailOpen &&
@@ -3821,6 +3830,16 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               </span>
             )}
           </div>
+
+          {isHotLead && (
+            <span
+              className="lead-card-hot-badge"
+              title={`Hot lead · Created within last ${hotLeadSettings.hours}h`}
+              aria-label="Hot lead"
+            >
+              <Flame size={15} strokeWidth={2.1} />
+            </span>
+          )}
 
           {isAdmin && (
             <div className="lead-card-assign-wrap" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
@@ -4005,8 +4024,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                         </>
                       ) : (
                         <>
-                          <Check size={11} strokeWidth={2.6} />
-                          <span>Done</span>
+                          <Check size={12} strokeWidth={2.2} />
+                          <span>Mark Done</span>
                         </>
                       )}
                     </button>
@@ -4021,7 +4040,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                         title="Reschedule follow-up"
                         aria-label="Reschedule follow-up"
                       >
-                        <CalendarClock size={11} strokeWidth={2.2} />
+                        <CalendarClock size={12} strokeWidth={2.2} />
                         <span>Reschedule</span>
                       </button>
                     )}
@@ -5869,7 +5888,17 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 )}
 
                 {/* Assign To Dropdown */}
-                {isAdmin && (
+                {isHotLead && (
+            <span
+              className="lead-card-hot-badge"
+              title={`Hot lead · Created within last ${hotLeadSettings.hours}h`}
+              aria-label="Hot lead"
+            >
+              <Flame size={15} strokeWidth={2.1} />
+            </span>
+          )}
+
+          {isAdmin && (
                   <div className="leads-bulk-dropdown-wrap" ref={bulkAssigneeDropdownRef}>
                     <button
                       type="button"

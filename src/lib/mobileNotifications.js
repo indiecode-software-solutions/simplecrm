@@ -4,6 +4,11 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { supabase } from './supabase';
 import { upsertRemoteNotification } from './notifications';
+import {
+  getAppNotificationSettings,
+  mapEventTypeToCategory,
+  showBrowserNotification
+} from './browserNotifications';
 import { isLeadAssignedToUser } from './permissions';
 import { getFollowUpUrgency } from './followups';
 import { getActiveCompanyId } from './tenant';
@@ -184,9 +189,19 @@ export async function showInstantLocalNotification({
   title,
   body,
   eventType = 'info',
-  extra = {}
+  extra = {},
+  bypassSettings = false
 }) {
-  if (!isNative()) return;
+  if (!isNative()) {
+    showBrowserNotification({ idKey, title, body, eventType, extra, bypassSettings });
+    return;
+  }
+  if (!bypassSettings) {
+    const appSettings = getAppNotificationSettings();
+    if (!appSettings.enabled) return;
+    const category = mapEventTypeToCategory(eventType);
+    if (category && appSettings.categories[category] === false) return;
+  }
   if (idKey && wasSystemNotifShown(idKey)) return;
 
   try {
@@ -389,6 +404,11 @@ export async function syncFollowUpLocalNotifications(followUps = [], leads = [],
 
     if (existingFollowupIds.length > 0) {
       await LocalNotifications.cancel({ notifications: existingFollowupIds });
+    }
+
+    const appSettings = getAppNotificationSettings();
+    if (!appSettings.enabled || appSettings.categories.followups === false) {
+      return;
     }
 
     const userNameLower = String(user?.name || '').trim().toLowerCase();

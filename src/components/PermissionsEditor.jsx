@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { isReducedMotionActive } from '../lib/motionSettings';
 import {
   UserCheck,
   GitFork,
@@ -156,9 +157,7 @@ export default function PermissionsEditor({
 
   if (prevIsAdmin !== isAdmin) {
     setPrevIsAdmin(isAdmin);
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const prefersReducedMotion = isReducedMotionActive();
     setRowsExpandedSettled(!isAdmin && Boolean(prefersReducedMotion));
     setBillingExpandedSettled(isAdmin && Boolean(prefersReducedMotion));
   }

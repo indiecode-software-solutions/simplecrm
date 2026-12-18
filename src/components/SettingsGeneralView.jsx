@@ -1,0 +1,458 @@
+import React, { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { Bell, Check, Flame, Zap } from 'lucide-react';
+import { getHotLeadSettings, saveHotLeadSettings } from '../lib/hotLeadSettings';
+import { getReducedAnimations, saveReducedAnimations } from '../lib/motionSettings';
+import {
+  BROWSER_NOTIFICATION_CATEGORIES,
+  getAppNotificationSettings,
+  getBrowserNotificationPermission,
+  getBrowserNotificationSettings,
+  isBrowserNotificationSupported,
+  requestBrowserNotificationPermission,
+  saveAppNotificationSettings,
+  saveBrowserNotificationSettings,
+  showBrowserNotification
+} from '../lib/browserNotifications';
+import {
+  getMobileNotificationPermissionState,
+  requestOrOpenNotificationSettings,
+  showInstantLocalNotification
+} from '../lib/mobileNotifications';
+import '../styles/leads.css';
+
+const PRESET_WINDOWS = [
+  { label: '12h', title: '12 hours', hours: 12 },
+  { label: '24h', title: '24 hours', hours: 24 },
+  { label: '48h', title: '48 hours', hours: 48 }
+];
+
+function SquareSwitch({ checked, onClick, ariaLabel }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      onClick={onClick}
+      style={{
+        width: 44,
+        height: 24,
+        borderRadius: 6,
+        border: checked ? '1px solid #0f172a' : '1px solid #cbd5e1',
+        background: checked ? '#0f172a' : '#e2e8f0',
+        position: 'relative',
+        cursor: 'pointer',
+        transition: 'background-color 0.15s ease, border-color 0.15s ease',
+        flexShrink: 0,
+        padding: 0
+      }}
+    >
+      <span
+        style={{
+          position: 'absolute',
+          top: 2,
+          left: checked ? 22 : 2,
+          width: 18,
+          height: 18,
+          borderRadius: 4,
+          background: '#ffffff',
+          transition: 'left 0.15s ease',
+          boxShadow: '0 1px 2px rgba(15, 23, 42, 0.18)'
+        }}
+      />
+    </button>
+  );
+}
+
+export default function SettingsGeneralView() {
+  const isNative = Capacitor.isNativePlatform();
+  const [settings, setSettings] = useState(() => getHotLeadSettings());
+  const [reducedAnimations, setReducedAnimations] = useState(() => getReducedAnimations());
+  const [notifSettings, setNotifSettings] = useState(() =>
+    isNative ? getAppNotificationSettings() : getBrowserNotificationSettings()
+  );
+  const [notifPerm, setNotifPerm] = useState(() =>
+    isNative ? 'prompt' : getBrowserNotificationPermission()
+  );
+  const [testSent, setTestSent] = useState(false);
+  const [savedSection, setSavedSection] = useState(null);
+  const notifSupported = isNative || isBrowserNotificationSupported();
+
+  useEffect(() => {
+    if (!isNative) return undefined;
+    let active = true;
+    getMobileNotificationPermissionState().then((state) => {
+      if (active) setNotifPerm(state);
+    });
+    const handlePermChanged = (e) => {
+      const nextStatus = e?.detail?.status;
+      if (nextStatus) setNotifPerm(nextStatus);
+    };
+    window.addEventListener('crm-notification-permission-changed', handlePermChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('crm-notification-permission-changed', handlePermChanged);
+    };
+  }, [isNative]);
+
+  const flashSaved = (section) => {
+    setSavedSection(section);
+    setTimeout(() => {
+      setSavedSection((prev) => (prev === section ? null : prev));
+    }, 1800);
+  };
+
+  const updateSettings = (patch) => {
+    const next = saveHotLeadSettings({ ...settings, ...patch });
+    setSettings(next);
+    flashSaved('lead-cards');
+  };
+
+  const toggleReducedAnimations = () => {
+    const next = saveReducedAnimations(!reducedAnimations);
+    setReducedAnimations(next);
+    flashSaved('performance');
+  };
+
+  const persistNotifSettings = (next) =>
+    isNative ? saveAppNotificationSettings(next) : saveBrowserNotificationSettings(next);
+
+  const handleToggleNotifications = async () => {
+    if (notifSettings.enabled && notifPerm === 'granted') {
+      const next = persistNotifSettings({ ...notifSettings, enabled: false });
+      setNotifSettings(next);
+      flashSaved('notifications');
+      return;
+    }
+
+    const perm = isNative
+      ? await requestOrOpenNotificationSettings()
+      : await requestBrowserNotificationPermission();
+    setNotifPerm(perm);
+
+    if (perm === 'granted') {
+      const next = persistNotifSettings({ ...notifSettings, enabled: true });
+      setNotifSettings(next);
+      flashSaved('notifications');
+    } else {
+      const next = persistNotifSettings({ ...notifSettings, enabled: false });
+      setNotifSettings(next);
+    }
+  };
+
+  const handleToggleCategory = (categoryKey) => {
+    const nextCategories = {
+      ...notifSettings.categories,
+      [categoryKey]: !notifSettings.categories[categoryKey]
+    };
+    const next = persistNotifSettings({
+      ...notifSettings,
+      categories: nextCategories
+    });
+    setNotifSettings(next);
+    flashSaved('notifications');
+  };
+
+  const handleSendTest = async () => {
+    if (isNative) {
+      await showInstantLocalNotification({
+        title: 'Notifications Active',
+        body: 'App alerts are enabled for your selected CRM events.',
+        bypassSettings: true
+      });
+    } else {
+      showBrowserNotification({
+        title: 'Notifications Active',
+        body: 'Browser alerts are enabled for your selected CRM events.',
+        bypassSettings: true
+      });
+    }
+    setTestSent(true);
+    setTimeout(() => setTestSent(false), 1600);
+  };
+
+  const notifsActive = notifSettings.enabled && notifPerm === 'granted';
+
+  return (
+    <div className="admin-view-container">
+      <div className="admin-view-inner" style={{ maxWidth: 820 }}>
+        {/* Lead Cards Section */}
+        <div className="lead-admin-panel">
+          <div
+            className="lead-admin-list-head"
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+          >
+            <span className="lead-admin-list-head-cell" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Flame size={14} strokeWidth={2.2} style={{ color: '#ea580c' }} />
+              Lead Cards
+            </span>
+            <span
+              className="lead-admin-list-head-cell"
+              style={{
+                minWidth: 80,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'flex-end',
+                lineHeight: 1
+              }}
+            >
+              {savedSection === 'lead-cards' ? (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#15803d', fontWeight: 600 }}>
+                  <Check size={13} strokeWidth={2.5} />
+                  Saved
+                </span>
+              ) : (
+                'Display'
+              )}
+            </span>
+          </div>
+
+          <div className="lead-admin-rows profile-table-rows">
+            <div className="lead-admin-row">
+              <div className="lead-admin-field">Hot Lead Indicator</div>
+              <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
+                <span style={{ fontSize: 13, color: '#64748b' }}>
+                  Show a flame icon on newly created lead cards
+                </span>
+                <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
+                  <SquareSwitch
+                    checked={settings.enabled}
+                    onClick={() => updateSettings({ enabled: !settings.enabled })}
+                    ariaLabel="Toggle hot lead indicator"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {settings.enabled && (
+              <div className="lead-admin-row">
+                <div className="lead-admin-field">Freshness Window</div>
+                <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
+                  <span style={{ fontSize: 13, color: '#64748b' }}>
+                    Leads created within this window show the flame
+                  </span>
+                  <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        background: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        padding: 3,
+                        borderRadius: 7,
+                        gap: 3,
+                        flexShrink: 0
+                      }}
+                    >
+                      {PRESET_WINDOWS.map((preset) => {
+                        const active = settings.hours === preset.hours;
+                        return (
+                          <button
+                            key={preset.hours}
+                            type="button"
+                            title={preset.title}
+                            onClick={() => updateSettings({ hours: preset.hours })}
+                            style={{
+                              padding: '5px 12px',
+                              fontSize: 12,
+                              fontWeight: active ? 600 : 500,
+                              borderRadius: 5,
+                              border: 'none',
+                              background: active ? '#0f172a' : 'transparent',
+                              color: active ? '#ffffff' : '#475569',
+                              cursor: 'pointer',
+                              transition: 'all 0.15s ease'
+                            }}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Performance Section */}
+        <div className="lead-admin-panel" style={{ marginTop: 18 }}>
+          <div
+            className="lead-admin-list-head"
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+          >
+            <span className="lead-admin-list-head-cell" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Zap size={14} strokeWidth={2.2} style={{ color: '#0f172a' }} />
+              Performance
+            </span>
+            <span
+              className="lead-admin-list-head-cell"
+              style={{
+                minWidth: 80,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'flex-end',
+                lineHeight: 1
+              }}
+            >
+              {savedSection === 'performance' ? (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#15803d', fontWeight: 600 }}>
+                  <Check size={13} strokeWidth={2.5} />
+                  Saved
+                </span>
+              ) : (
+                'Motion'
+              )}
+            </span>
+          </div>
+
+          <div className="lead-admin-rows profile-table-rows">
+            <div className="lead-admin-row">
+              <div className="lead-admin-field">Reduced Animations</div>
+              <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
+                <span style={{ fontSize: 13, color: '#64748b' }}>
+                  Stop UI animations and transitions for smoother performance on low-end devices
+                </span>
+                <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
+                  <SquareSwitch
+                    checked={reducedAnimations}
+                    onClick={toggleReducedAnimations}
+                    ariaLabel="Toggle reduced animations"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Notifications Section (Browser on web, App Notifications on mobile) */}
+        {notifSupported && (
+          <div className="lead-admin-panel" style={{ marginTop: 18 }}>
+            <div
+              className="lead-admin-list-head"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+            >
+              <span className="lead-admin-list-head-cell" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Bell size={14} strokeWidth={2.2} style={{ color: '#0f172a' }} />
+                Notifications
+              </span>
+              <span
+                className="lead-admin-list-head-cell"
+                style={{
+                  minWidth: 80,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'flex-end',
+                  lineHeight: 1
+                }}
+              >
+                {savedSection === 'notifications' ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#15803d', fontWeight: 600 }}>
+                    <Check size={13} strokeWidth={2.5} />
+                    Saved
+                  </span>
+                ) : (
+                  isNative ? 'Mobile' : 'Browser'
+                )}
+              </span>
+            </div>
+
+            <div className="lead-admin-rows profile-table-rows">
+              <div className="lead-admin-row">
+                <div className="lead-admin-field">
+                  {isNative ? 'App Notifications' : 'Browser Notifications'}
+                </div>
+                <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
+                  <div>
+                    <div style={{ fontSize: 13, color: '#64748b' }}>
+                      {isNative
+                        ? 'Show push and reminder notifications on this device'
+                        : 'Show desktop notifications while this CRM tab is open'}
+                    </div>
+                    {notifPerm === 'denied' && (
+                      <div style={{ fontSize: 12, color: '#dc2626', marginTop: 4 }}>
+                        {isNative
+                          ? 'Notifications are blocked in Android settings. Tap Open Settings to allow them.'
+                          : 'Permission is blocked in your browser. Allow notifications from the site settings icon in your address bar, then toggle on again.'}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ width: 170, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, flexShrink: 0 }}>
+                    {isNative && notifPerm === 'denied' && (
+                      <button
+                        type="button"
+                        className="general-test-btn"
+                        onClick={handleToggleNotifications}
+                      >
+                        Open Settings
+                      </button>
+                    )}
+                    {notifsActive && (
+                      <button
+                        type="button"
+                        className={`general-test-btn ${testSent ? 'is-sent' : ''}`}
+                        onClick={handleSendTest}
+                      >
+                        {testSent ? (
+                          <>
+                            <Check size={12} strokeWidth={2.5} />
+                            <span>Sent</span>
+                          </>
+                        ) : (
+                          'Test'
+                        )}
+                      </button>
+                    )}
+                    <SquareSwitch
+                      checked={notifsActive}
+                      onClick={handleToggleNotifications}
+                      ariaLabel={isNative ? 'Toggle app notifications' : 'Toggle browser notifications'}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {notifsActive && (
+                <div className="lead-admin-row general-subrows-row">
+                  <div className="lead-admin-field is-top">Notify Me About</div>
+                  <div className="lead-admin-val">
+                    {BROWSER_NOTIFICATION_CATEGORIES.map((cat) => {
+                      const isChecked = notifSettings.categories[cat.key] !== false;
+                      return (
+                        <div
+                          key={cat.key}
+                          className="general-subrow"
+                          onClick={() => handleToggleCategory(cat.key)}
+                        >
+                          <div>
+                            <div style={{ fontSize: 13, fontWeight: 500, color: '#0f172a' }}>
+                              {cat.label}
+                            </div>
+                            <div style={{ fontSize: 12, fontWeight: 400, color: '#64748b', marginTop: 1 }}>
+                              {cat.description}
+                            </div>
+                          </div>
+                          <div
+                            style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <SquareSwitch
+                              checked={isChecked}
+                              onClick={() => handleToggleCategory(cat.key)}
+                              ariaLabel={`Toggle ${cat.label} notifications`}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

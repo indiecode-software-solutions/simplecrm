@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { isReducedMotionActive } from '../lib/motionSettings';
 import {
   CheckCircle2,
   XCircle,
@@ -101,9 +102,7 @@ function MorphCollapse({ isOpen, children, className = '', collapseMarginTop = 0
     prevOpenRef.current = isOpen;
     if (wasOpen === isOpen) return;
 
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    const prefersReduced = isReducedMotionActive();
 
     if (prefersReduced) {
       el.style.transition = 'none';

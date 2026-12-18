@@ -38,6 +38,7 @@ public class MainActivity extends BridgeActivity {
                 );
             }
             getBridge().getWebView().getSettings().setSaveFormData(false);
+            getBridge().getWebView().getSettings().setTextZoom(100);
             getBridge().getWebView().setSoundEffectsEnabled(true);
             getBridge().getWebView().clearCache(true);
 

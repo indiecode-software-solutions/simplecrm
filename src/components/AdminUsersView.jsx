@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { isReducedMotionActive } from '../lib/motionSettings';
 import {
   Plus,
   Search,
@@ -402,9 +403,7 @@ export default function AdminUsersView({
     }
   };
 
-  const prefersReducedMotion = () =>
-    typeof window !== 'undefined' &&
-    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const prefersReducedMotion = () => isReducedMotionActive();
 
   const openPermissionsEditor = (user, { toggle = true } = {}) => {
     if (toggle && expandedPermissionsUserId === user.id) {

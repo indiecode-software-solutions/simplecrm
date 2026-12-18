@@ -2945,6 +2945,74 @@
   background-color: #f8fafc;
 }
 
+.lead-admin-row.general-subrows-row:hover {
+  background-color: #ffffff;
+}
+
+.lead-admin-row.general-subrows-row .lead-admin-val {
+  padding: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.general-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 13px 22px;
+  border-top: 1px solid #eef2f6;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.general-subrow:first-child {
+  border-top: none;
+}
+
+.general-subrow:hover {
+  background-color: #f8fafc;
+}
+
+.lead-admin-row.general-subrows-row:last-child .general-subrow:last-child {
+  border-bottom-right-radius: 13px;
+}
+
+.general-test-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #334155;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+  white-space: nowrap;
+}
+
+.general-test-btn:hover {
+  background-color: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.general-test-btn:active {
+  background-color: #e2e8f0;
+  transform: scale(0.96);
+}
+
+.general-test-btn.is-sent {
+  background-color: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #15803d;
+}
+
 .lead-admin-row:has(.pipeline-custom-select-wrap.is-open) {
   z-index: 40;
 }
@@ -3548,6 +3616,16 @@
   color: #0f172a;
 }
 
+.lead-card-hot-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  align-self: stretch;
+  flex-shrink: 0;
+  color: #ea580c;
+}
+
 .lead-card-assignee-badge {
   display: flex;
   align-items: center;
@@ -3772,6 +3850,14 @@
 /* =========================================================
    REFINED LEAD CARD FOLLOW-UP NOTIFICATION (LIGHT ACCENT)
    ========================================================= */
+.lead-card-footer:not(:last-child) + .lead-card-followup-footer,
+.lead-card-footer:not(:last-child) + .lead-card-automation-strips,
+.lead-card-footer:not(:last-child) + .lead-card-reassigned-footer,
+.lead-card-automation-strips.has-followup-below + .lead-card-followup-footer,
+.lead-card-reassigned-footer.has-followup-below + .lead-card-followup-footer {
+  margin-top: -7px;
+}
+
 .lead-card-followup-footer {
   margin: 6px -10px -8px -10px;
   padding: 6px 10px 6px 9px;
@@ -4574,8 +4660,8 @@
 }
 
 .leads-board.followups-mode .leads-column.followups-column {
-  flex: 1 1 320px;
-  min-width: 320px;
+  flex: 1;
+  min-width: 340px;
   max-width: none;
   display: flex;
   flex-direction: column;
@@ -4612,16 +4698,24 @@
 }
 
 .leads-board.followups-mode .lead-card-footer {
-  margin-top: 4px;
+  margin-top: 0;
+  padding-left: 0;
+  gap: 0;
   min-height: 36px;
 }
 
 .leads-board.followups-mode .lead-card-actions {
+  width: 100%;
   align-items: stretch;
+  gap: 0;
 }
 
 .leads-board.followups-mode .lead-card-followup-btn-group {
-  align-items: center;
+  display: flex;
+  align-items: stretch;
+  flex: 1;
+  min-width: 0;
+  gap: 0;
 }
 
 .leads-board.followups-mode .lead-card-followup-title {
@@ -4636,67 +4730,77 @@
 .lead-card-followup-toggle-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 9px;
-  font-size: 11.5px;
-  font-weight: 600;
-  border-radius: 6px;
-  border: 1px solid transparent;
+  justify-content: center;
+  flex: 1;
+  min-height: 36px;
+  gap: 5px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 0;
+  border: none;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
   line-height: 1.2;
 }
 
 .lead-card-followup-toggle-btn.is-pending {
-  background: #f0fdf4;
+  background-color: #f0fdf4;
   color: #16a34a;
-  border-color: #bbf7d0;
 }
 
 .lead-card-followup-toggle-btn.is-pending:hover {
-  background: #dcfce7;
-  border-color: #86efac;
+  background-color: #dcfce7;
   color: #15803d;
 }
 
 .lead-card-followup-toggle-btn.is-done {
-  background: #f8fafc;
-  color: #64748b;
-  border-color: #e2e8f0;
+  background-color: rgba(0, 0, 0, 0.04);
+  color: #475569;
 }
 
 .lead-card-followup-toggle-btn.is-done:hover {
-  background: #f1f5f9;
-  border-color: #cbd5e1;
-  color: #334155;
+  background-color: rgba(0, 0, 0, 0.08);
+  color: #0f172a;
 }
 
 .lead-card-followup-btn-group {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  align-items: stretch;
+  gap: 0;
 }
 
 .lead-card-followup-reschedule-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  font-size: 11.5px;
+  justify-content: center;
+  flex: 1;
+  min-height: 36px;
+  gap: 5px;
+  padding: 0 12px;
+  font-size: 12px;
   font-weight: 500;
-  border-radius: 6px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
+  border-radius: 0;
+  border: none;
+  border-left: 1px solid #d7dce2;
+  background-color: rgba(0, 0, 0, 0.04);
   color: #334155;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
   line-height: 1.2;
 }
 
 .lead-card-followup-reschedule-btn:hover {
-  background: #f8fafc;
-  border-color: #cbd5e1;
+  background-color: rgba(0, 0, 0, 0.08);
   color: #0f172a;
+}
+
+.leads-board.followups-mode .lead-card-footer:last-child .lead-card-followup-toggle-btn:first-child {
+  border-bottom-left-radius: 7px;
+}
+
+.leads-board.followups-mode .lead-card-footer:last-child .lead-card-actions > .lead-card-followup-btn-group:last-child > button:last-child {
+  border-bottom-right-radius: 7px;
 }
 
 .lead-card-followup-time-group {

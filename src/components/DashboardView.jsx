@@ -80,6 +80,7 @@ import MetaIntegrationView from './MetaIntegrationView';
 import PipelineSettingsView from './PipelineSettingsView';
 import SettingsTemplatesView from './SettingsTemplatesView';
 import SettingsProfileView from './SettingsProfileView';
+import SettingsGeneralView from './SettingsGeneralView';
 import SettingsSecurityView from './SettingsSecurityView';
 import SettingsDailyReportView from './SettingsDailyReportView';
 import CsvImportView from './CsvImportView';
@@ -2656,6 +2657,7 @@ export default function DashboardView({
                   <div className="settings-subnav-pane">
                     {(() => {
                       const settingsItems = [
+                        { id: 'general', label: 'General', icon: Settings },
                         { id: 'profile', label: 'Profile', icon: User },
                         { id: 'templates', label: 'Templates', icon: FileText },
                         ...(hasPermission(user, 'work_reports', 'view')
@@ -2718,7 +2720,9 @@ export default function DashboardView({
                     })()}
                   </div>
                   <div key={settingsSubTab} className="settings-content-pane tab-pane-animated">
-                    {settingsSubTab === 'profile' ? (
+                    {settingsSubTab === 'general' ? (
+                      <SettingsGeneralView />
+                    ) : settingsSubTab === 'profile' ? (
                       <SettingsProfileView currentUser={user} companyName={activeCompanyProp?.name} />
                     ) : settingsSubTab === 'templates' ? (
                       <SettingsTemplatesView currentUser={user} />

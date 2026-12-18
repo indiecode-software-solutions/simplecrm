@@ -4,7 +4,9 @@ import './index.css'
 import App from './App.jsx'
 import { initCapacitor } from './lib/capacitor.js'
 import { installGlobalHaptics } from './lib/haptics.js'
+import { applyReducedAnimationsClass } from './lib/motionSettings.js'
 
+applyReducedAnimationsClass();
 initCapacitor();
 installGlobalHaptics();
 

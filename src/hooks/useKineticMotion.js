@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
+import { isReducedMotionActive } from '../lib/motionSettings';
 
-const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const SCROLL_TIMELINE_SUPPORT = '(animation-timeline: view()) and (animation-range: entry)';
 const SIBLING_INDEX_SUPPORT = 'animation-delay: calc(sibling-index() * 0.1s)';
 
@@ -13,7 +13,7 @@ export function useScrollReveal(containerRef) {
     const root = containerRef.current;
     if (!root || typeof window === 'undefined') return undefined;
 
-    if (window.matchMedia(REDUCED_MOTION_QUERY).matches) {
+    if (isReducedMotionActive()) {
       return undefined;
     }
 
@@ -83,7 +83,7 @@ export function useSpotlightSurface(surfaceRef) {
     const surface = surfaceRef.current;
     if (!surface || typeof window === 'undefined') return undefined;
 
-    if (window.matchMedia(REDUCED_MOTION_QUERY).matches) {
+    if (isReducedMotionActive()) {
       return undefined;
     }
 
