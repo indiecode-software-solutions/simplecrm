@@ -227,8 +227,11 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
   const [waComposerMode, setWaComposerMode] = useState('text'); // 'text' | 'template'
   const [waReplyText, setWaReplyText] = useState('');
   const [waSelectedTemplateName, setWaSelectedTemplateName] = useState('');
+  const [waTemplateMenuOpen, setWaTemplateMenuOpen] = useState(false);
+  const waTemplateDropdownRef = useRef(null);
   const [waSending, setWaSending] = useState(false);
   const [waSendError, setWaSendError] = useState(null);
+  const [waFailureModal, setWaFailureModal] = useState(null);
   const [windowNow, setWindowNow] = useState(() => Date.now());
 
   // Locally tracked read state per conversation (keyed per user) for unread counts
@@ -847,7 +850,7 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
           setWaTemplates(approved);
           setWaTemplatesLoaded(true);
           setWaSelectedTemplateName((prev) =>
-            prev && approved.some((t) => t.name === prev) ? prev : approved[0]?.name || ''
+            prev && approved.some((t) => t.name === prev) ? prev : ''
           );
         }
       } catch (err) {
@@ -865,8 +868,28 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
   useEffect(() => {
     setWaReplyText('');
     setWaSendError(null);
+    setWaSelectedTemplateName('');
+    setWaTemplateMenuOpen(false);
     setWaComposerMode(waWindow.isOpen ? 'text' : 'template');
   }, [activeConversation?.id, waWindow.isOpen]);
+
+  useEffect(() => {
+    if (!waTemplateMenuOpen) return undefined;
+    const handlePointerDown = (e) => {
+      if (waTemplateDropdownRef.current && !waTemplateDropdownRef.current.contains(e.target)) {
+        setWaTemplateMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setWaTemplateMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [waTemplateMenuOpen]);
 
   // Mark active conversation as read up to its latest message timestamp
   useEffect(() => {
@@ -983,6 +1006,7 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
         sentBy: senderDisplayName,
         sentByUserId: currentUser?.id || null
       });
+      setWaSelectedTemplateName('');
     } catch (err) {
       setWaSendError(err?.message || 'Failed to send WhatsApp template.');
     } finally {
@@ -1779,14 +1803,33 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                                 </div>
 
                                 {msg.direction === 'outbound' && (
-                                  <div className="messages-card-delivery-footer">
+                                  <div className={`messages-card-delivery-footer ${msg.status === 'failed' ? 'is-failed' : ''}`}>
                                     {msg.status === 'failed' ? (
-                                      <span
-                                        className="messages-delivery-icon failed"
-                                        title={msg.errorMessage || 'Failed to send'}
-                                      >
-                                        <X size={13} strokeWidth={2.4} />
-                                      </span>
+                                      <div className="messages-delivery-failed-row">
+                                        <span className="messages-delivery-failed-reason">
+                                          <span>{msg.errorMessage || 'Failed to deliver via WhatsApp'}</span>
+                                          <button
+                                            type="button"
+                                            className="messages-delivery-see-why-btn"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setWaFailureModal({
+                                                errorMessage: msg.errorMessage || 'Failed to deliver via WhatsApp',
+                                                phone: activeWhatsAppPhone || msg.phone || '',
+                                                leadName: activeConversation?.leadName || msg.leadName || 'this contact'
+                                              });
+                                            }}
+                                          >
+                                            See why
+                                          </button>
+                                        </span>
+                                        <span
+                                          className="messages-delivery-icon failed"
+                                          title={msg.errorMessage || 'Failed to send'}
+                                        >
+                                          <X size={13} strokeWidth={2.4} />
+                                        </span>
+                                      </div>
                                     ) : msg.status === 'read' ? (
                                       <span className="messages-delivery-icon read" title="Read">
                                         <CheckCheck size={14} strokeWidth={2.3} />
@@ -1889,41 +1932,34 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                     </div>
                   )}
 
-                  <div className="messages-composer-tabs">
-                    {waWindow.isOpen ? (
-                      <>
-                        <div className="messages-composer-tab-group" role="tablist" aria-label="WhatsApp reply type">
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={waComposerMode === 'text'}
-                            className={`messages-composer-tab-btn ${waComposerMode === 'text' ? 'is-active' : ''}`}
-                            onClick={() => setWaComposerMode('text')}
-                          >
-                            Text reply
-                          </button>
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={waComposerMode === 'template'}
-                            className={`messages-composer-tab-btn ${waComposerMode === 'template' ? 'is-active' : ''}`}
-                            onClick={() => setWaComposerMode('template')}
-                          >
-                            Template
-                          </button>
-                        </div>
-                        <span className="messages-composer-window-note">
-                          <Clock size={11} strokeWidth={2} />
-                          <span>Free-form window open</span>
-                        </span>
-                      </>
-                    ) : (
-                      <span className="messages-composer-window-closed">
-                        <Lock size={12} strokeWidth={2} />
-                        <span>24h reply window closed — use an approved template</span>
+                  {waWindow.isOpen && (
+                    <div className="messages-composer-tabs">
+                      <div className="messages-composer-tab-group" role="tablist" aria-label="WhatsApp reply type">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={waComposerMode === 'text'}
+                          className={`messages-composer-tab-btn ${waComposerMode === 'text' ? 'is-active' : ''}`}
+                          onClick={() => setWaComposerMode('text')}
+                        >
+                          Text reply
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={waComposerMode === 'template'}
+                          className={`messages-composer-tab-btn ${waComposerMode === 'template' ? 'is-active' : ''}`}
+                          onClick={() => setWaComposerMode('template')}
+                        >
+                          Template
+                        </button>
+                      </div>
+                      <span className="messages-composer-window-note">
+                        <Clock size={11} strokeWidth={2} />
+                        <span>Free-form window open</span>
                       </span>
-                    )}
-                  </div>
+                    </div>
+                  )}
 
                   {waComposerMode === 'text' && waWindow.isOpen ? (
                     <form className="messages-composer-form" onSubmit={handleSendWhatsAppReply}>
@@ -1952,50 +1988,112 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                       </button>
                     </form>
                   ) : (
-                    <form className="messages-composer-form is-template" onSubmit={handleSendWhatsAppTemplate}>
-                      <select
-                        className="messages-composer-select"
-                        value={waSelectedTemplateName}
-                        onChange={(e) => setWaSelectedTemplateName(e.target.value)}
-                        disabled={waSending}
-                        aria-label="Approved WhatsApp template"
-                      >
-                        {waTemplates.length === 0 ? (
-                          <option value="">No approved templates available</option>
+                    <form className="messages-template-box" onSubmit={handleSendWhatsAppTemplate}>
+                      <div className="messages-template-box-head">
+                        <div className="messages-template-box-status">
+                          {!waWindow.isOpen ? (
+                            <span className="messages-composer-window-closed">
+                              <Lock size={11} strokeWidth={2.2} />
+                              <span>You can message within 24h only when the lead replies</span>
+                            </span>
+                          ) : (
+                            <span className="messages-composer-window-note">
+                              <span>Approved WhatsApp template</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="messages-template-select-wrap" ref={waTemplateDropdownRef}>
+                          <button
+                            type="button"
+                            className={`messages-template-trigger ${waTemplateMenuOpen ? 'is-open' : ''} ${!waSelectedTemplateName ? 'is-placeholder' : ''}`}
+                            disabled={waSending || waTemplates.length === 0}
+                            onClick={() => setWaTemplateMenuOpen((prev) => !prev)}
+                            aria-haspopup="listbox"
+                            aria-expanded={waTemplateMenuOpen}
+                            aria-label="Approved WhatsApp template"
+                          >
+                            <span className="messages-template-trigger-label">
+                              {waTemplates.length === 0
+                                ? 'No templates synced'
+                                : waSelectedTemplateName || 'Select template…'}
+                            </span>
+                            <ChevronDown
+                              size={13}
+                              strokeWidth={2.2}
+                              className={`messages-template-select-chevron ${waTemplateMenuOpen ? 'is-rotated' : ''}`}
+                            />
+                          </button>
+
+                          {waTemplateMenuOpen && waTemplates.length > 0 && (
+                            <div className="messages-template-menu" role="listbox" aria-label="Approved WhatsApp templates">
+                              {waSelectedTemplateName && (
+                                <button
+                                  type="button"
+                                  className="messages-template-menu-item is-clear"
+                                  onClick={() => {
+                                    setWaSelectedTemplateName('');
+                                    setWaTemplateMenuOpen(false);
+                                  }}
+                                >
+                                  <span>Clear selection</span>
+                                </button>
+                              )}
+                              {waTemplates.map((t) => {
+                                const isSelected = t.name === waSelectedTemplateName;
+                                return (
+                                  <button
+                                    key={t.id || t.name}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={isSelected}
+                                    className={`messages-template-menu-item ${isSelected ? 'is-selected' : ''}`}
+                                    onClick={() => {
+                                      setWaSelectedTemplateName(t.name);
+                                      setWaTemplateMenuOpen(false);
+                                    }}
+                                  >
+                                    <div className="messages-template-menu-item-main">
+                                      <span className="messages-template-menu-item-name">{t.name}</span>
+                                      {(t.category || t.language) && (
+                                        <span className="messages-template-menu-item-meta">
+                                          {[t.category?.toLowerCase(), t.language].filter(Boolean).join(' · ')}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {isSelected && <Check size={14} strokeWidth={2.4} className="messages-template-menu-check" />}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="messages-template-box-body">
+                        {selectedWaTemplatePreview ? (
+                          <div className="messages-composer-template-preview">
+                            {selectedWaTemplatePreview}
+                          </div>
                         ) : (
-                          <>
-                            {!waSelectedTemplateName && <option value="">Select approved template…</option>}
-                            {waTemplates.map((t) => (
-                              <option key={t.id || t.name} value={t.name}>
-                                {t.name}
-                              </option>
-                            ))}
-                          </>
+                          <div className="messages-composer-template-hint">
+                            {waTemplates.length === 0
+                              ? 'Sync approved templates in Settings → Integrations to send messages outside the 24h window.'
+                              : 'Select an approved template to preview and send.'}
+                          </div>
                         )}
-                      </select>
-                      <button
-                        type="submit"
-                        className="messages-composer-send-btn"
-                        disabled={waSending || !waSelectedTemplateName}
-                        aria-label="Send WhatsApp template"
-                        title="Send template"
-                      >
-                        {waSending ? <Loader2 size={16} className="messages-spin" /> : <Send size={16} strokeWidth={2.2} />}
-                      </button>
+                        <button
+                          type="submit"
+                          className="messages-composer-send-btn"
+                          disabled={waSending || !waSelectedTemplateName}
+                          aria-label="Send WhatsApp template"
+                          title="Send template"
+                        >
+                          {waSending ? <Loader2 size={16} className="messages-spin" /> : <Send size={16} strokeWidth={2.2} />}
+                        </button>
+                      </div>
                     </form>
                   )}
-
-                  {waComposerMode !== 'text' || !waWindow.isOpen ? (
-                    selectedWaTemplatePreview ? (
-                      <div className="messages-composer-template-preview">
-                        <span>{selectedWaTemplatePreview}</span>
-                      </div>
-                    ) : waTemplates.length === 0 ? (
-                      <div className="messages-composer-template-hint">
-                        Sync approved templates in Settings → Integrations to reply outside the 24h window.
-                      </div>
-                    ) : null
-                  ) : null}
                 </div>
               )}
 
@@ -2053,6 +2151,97 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
           )}
         </section>
       </div>
+      {/* WhatsApp Failure Reasons Modal */}
+      {waFailureModal && (() => {
+        const raw = String(waFailureModal.errorMessage || '').toLowerCase();
+        let title = 'Message Could Not Be Delivered';
+        let reasons = [
+          'The recipient number may be invalid or unreachable on WhatsApp.',
+          'The approved template or WhatsApp Business connection may have an issue.'
+        ];
+        let suggestion = 'Try calling or emailing the lead, or check the error details in Meta Business Suite.';
+
+        if (raw.includes('131026') || raw.includes('undeliverable')) {
+          title = 'Message Undeliverable';
+          reasons = [
+            "The recipient's phone number is not registered on WhatsApp.",
+            "The recipient hasn't accepted WhatsApp's latest Terms of Service.",
+            'The recipient is using an outdated version of WhatsApp.',
+            'The recipient may have blocked your WhatsApp business number.'
+          ];
+          suggestion = 'Try reaching this lead by phone call or email instead.';
+        } else if (raw.includes('131030') || raw.includes('allowed list')) {
+          title = 'Recipient Not Allowed';
+          reasons = ['This number is not in your Meta test allowlist for the connected sandbox number.'];
+          suggestion = 'Use a live registered business number or add the recipient in Meta API Setup.';
+        } else if (raw.includes('131042') || raw.includes('payment') || raw.includes('eligibility')) {
+          title = 'Billing or Account Issue';
+          reasons = ['Meta could not charge or verify eligibility on the connected WhatsApp Business Account.'];
+          suggestion = 'Check your payment method in Meta Business Suite → Billing.';
+        } else if (raw.includes('131047') || raw.includes('re-engagement')) {
+          title = '24-Hour Reply Window Closed';
+          reasons = ['Free-form messages can only be sent within 24 hours after the lead replies.'];
+          suggestion = 'Send an approved WhatsApp template to restart the conversation.';
+        } else if (raw.includes('131049') || raw.includes('ecosystem')) {
+          title = 'Held by WhatsApp Limits';
+          reasons = ['Meta limits how many business/marketing messages a user can receive in a short period.'];
+          suggestion = 'Wait and try again later, or reach out via call or email.';
+        } else if (raw.includes('132001') || raw.includes('does not exist')) {
+          title = 'Template Not Found';
+          reasons = ['The template name or language used does not exist or is not approved in Meta.'];
+          suggestion = 'Sync templates in Integrations and update your stage automation to use an approved template.';
+        } else if (raw.includes('132000') || raw.includes('parameter')) {
+          title = 'Template Variable Mismatch';
+          reasons = ['The template parameters sent did not match the placeholders defined in Meta.'];
+          suggestion = 'Check the template placeholders (e.g. {{1}}) in Meta Business Suite and re-sync templates.';
+        }
+
+        return (
+          <div className="messages-modal-backdrop" onClick={() => setWaFailureModal(null)}>
+            <div className="messages-modal-card messages-wa-why-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="messages-modal-header">
+                <div>
+                  <h3 className="messages-modal-title">{title}</h3>
+                  <p className="messages-modal-subtitle">
+                    {waFailureModal.leadName}{waFailureModal.phone ? ` · ${waFailureModal.phone}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="messages-modal-close-btn"
+                  onClick={() => setWaFailureModal(null)}
+                  aria-label="Close"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="messages-wa-why-body">
+                <div className="messages-wa-why-raw">
+                  <AlertCircle size={14} strokeWidth={2.2} />
+                  <span>{waFailureModal.errorMessage}</span>
+                </div>
+                <div className="messages-wa-why-section-title">Possible reasons</div>
+                <ul className="messages-wa-why-list">
+                  {reasons.map((r) => (
+                    <li key={r}>{r}</li>
+                  ))}
+                </ul>
+                <div className="messages-wa-why-tip">{suggestion}</div>
+              </div>
+              <div className="messages-modal-footer">
+                <button
+                  type="button"
+                  className="btn-messages-modal-submit"
+                  onClick={() => setWaFailureModal(null)}
+                >
+                  Got it
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* On-the-spot Lead Details Modal (shared component) */}
       <LeadDetailsModal
         isOpen={showLeadModal}

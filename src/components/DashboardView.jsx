@@ -3103,20 +3103,22 @@ export default function DashboardView({
         currentUser={user}
       />
 
-      {/* 3D Floating AI Assistant Widget */}
-      <AiAssistantWidget
-        leads={leads}
-        deals={deals}
-        pipelinesList={pipelinesList}
-        usersList={usersList}
-        currentUser={user}
-        activities={activities}
-        activeTab={activeTab}
-        adminSubTab={adminSubTab}
-        adBudget={adBudget}
-        canViewAdBudget={canViewAdBudget}
-        onNavigate={navigateTo}
-      />
+      {/* 3D Floating AI Assistant Widget (hidden on Messages so it doesn't overlap the composer) */}
+      {activeTab !== 'Messages' && (
+        <AiAssistantWidget
+          leads={leads}
+          deals={deals}
+          pipelinesList={pipelinesList}
+          usersList={usersList}
+          currentUser={user}
+          activities={activities}
+          activeTab={activeTab}
+          adminSubTab={adminSubTab}
+          adBudget={adBudget}
+          canViewAdBudget={canViewAdBudget}
+          onNavigate={navigateTo}
+        />
+      )}
 
       {/* Mobile Activity Bottom Sheet (Up to 70% of screen) */}
       {isMobileActivityOpen && (

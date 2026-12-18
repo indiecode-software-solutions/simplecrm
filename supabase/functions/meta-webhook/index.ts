@@ -296,9 +296,9 @@ async function applyWhatsAppStatusUpdate(
     const update: Record<string, any> = { status: nextStatus };
     if (nextStatus === "failed") {
       const failure = Array.isArray(statusObj?.errors) ? statusObj.errors[0] : null;
-      update.error_message = String(
-        failure?.error_data?.details || failure?.title || failure?.message || "WhatsApp message failed"
-      ).slice(0, 500);
+      const errDetail = failure?.error_data?.details || failure?.title || failure?.message || "WhatsApp message failed";
+      const errCode = failure?.code != null ? `(#${failure.code}) ` : "";
+      update.error_message = String(`${errCode}${errDetail}`).slice(0, 500);
     }
 
     let { error } = await adminClient

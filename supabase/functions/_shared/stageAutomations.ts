@@ -385,9 +385,20 @@ export async function dispatchEntryStageAutomations({
 
             const waJson = await waRes.json().catch(() => ({}));
             const waStatus = waRes.ok ? "sent" : "failed";
+            const waWamid = waRes.ok ? (waJson?.messages?.[0]?.id || null) : null;
+            const waErrorMessage = waRes.ok
+              ? null
+              : String(
+                  [
+                    waJson?.error?.code ? `(#${waJson.error.code})` : "",
+                    waJson?.error?.error_data?.details || waJson?.error?.message || `WhatsApp API error (${waRes.status})`,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
+                ).slice(0, 500);
 
             try {
-              await adminClient.from("whatsapp_messages").insert({
+              const baseWaRow = {
                 company_id: companyId,
                 lead_id: insertedLead.id,
                 lead_name: leadName,
@@ -399,7 +410,17 @@ export async function dispatchEntryStageAutomations({
                 direction: "outbound",
                 status: waStatus,
                 is_automated: true,
-              });
+              };
+              const { error: waInsertErr } = await adminClient
+                .from("whatsapp_messages")
+                .insert({
+                  ...baseWaRow,
+                  ...(waWamid ? { wamid: waWamid } : {}),
+                  ...(waErrorMessage ? { error_message: waErrorMessage } : {}),
+                });
+              if (waInsertErr && /column|schema cache|does not exist/i.test(String(waInsertErr.message || ""))) {
+                await adminClient.from("whatsapp_messages").insert(baseWaRow);
+              }
             } catch (waLogErr) {
               console.warn(`${logPrefix} Non-critical whatsapp_messages insert error:`, waLogErr);
             }
