@@ -5777,7 +5777,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         />
 
         {/* Reschedule Follow-up Modal */}
-        {rescheduleTarget && (
+        {rescheduleTarget && createPortal(
           <div
             className="lead-modal-backdrop"
             style={{ zIndex: 10055 }}
