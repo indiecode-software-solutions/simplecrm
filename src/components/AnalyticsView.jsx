@@ -12,6 +12,16 @@ import {
 } from 'lucide-react';
 import Skeleton from './common/Skeleton';
 import { isUserInSalesLeaderboard, hasPermission } from '../lib/permissions';
+import {
+  doesPipelineTrackRevenue,
+  formatMoney,
+  getLeadClosedValue,
+  getLeadDisplayValue,
+  getLeadIncentiveRate,
+  isPipelineStageWon,
+  resolveLeadOwnerUser
+} from '../lib/revenue';
+import { getActiveCompany } from '../lib/tenant';
 import '../styles/analytics.css';
 
 // Minimalist Monochrome Palette strictly: black, slate, and gray tones
@@ -1219,18 +1229,18 @@ export default function AnalyticsView({
 
     const metaLeadIds = new Set(metaLeadsList.map((l) => l.id));
 
-    // Meta deals, leads, won revenue & pipeline value
-    const metaDeals = deals.filter((d) => d.lead_id && metaLeadIds.has(d.lead_id));
-    const wonMetaDeals = metaDeals.filter(isDealWon);
-    const wonMetaLeads = metaLeadsList.filter(isLeadWon);
+    // Meta leads as single source of truth for won revenue & pipeline value (avoid double-counting legacy deals)
+    const pipeById = new Map(pipelines.map((p) => [p.id, p]));
+    const wonMetaLeads = metaLeadsList.filter((l) => {
+      const pipe = pipeById.get(l.pipeline_id) || null;
+      return pipe ? isPipelineStageWon(pipe, l.stage) && doesPipelineTrackRevenue(pipe) : isLeadWon(l);
+    });
 
-    const wonMetaRevenue =
-      wonMetaDeals.reduce((sum, d) => sum + (Number(d.value) || 0), 0) +
-      wonMetaLeads.reduce((sum, l) => sum + (Number(l.value || l.deal_value) || 0), 0);
+    const wonMetaRevenue = wonMetaLeads.reduce((sum, l) => sum + getLeadClosedValue(l), 0);
 
-    const metaPipelineValue =
-      metaDeals.filter((d) => !isDealLost(d)).reduce((sum, d) => sum + (Number(d.value) || 0), 0) +
-      metaLeadsList.filter((l) => !isLeadLost(l)).reduce((sum, l) => sum + (Number(l.value || l.deal_value) || 0), 0);
+    const metaPipelineValue = metaLeadsList
+      .filter((l) => !isLeadLost(l))
+      .reduce((sum, l) => sum + getLeadDisplayValue(l, pipeById.get(l.pipeline_id) || null), 0);
 
     const amountSpent = Number(adBudget?.amountSpent) || 0;
     const todaySpend = Number(adBudget?.todayInsights?.spend) || 0;
@@ -1298,26 +1308,12 @@ export default function AnalyticsView({
         formsMap[fName] = { name: fName, leads: 0, pipelineValue: 0, wonRevenue: 0 };
       }
       formsMap[fName].leads++;
+      const lPipe = pipelines.find((p) => p.id === l.pipeline_id) || null;
       if (!isLeadLost(l)) {
-        formsMap[fName].pipelineValue += Number(l.value || l.deal_value) || 0;
+        formsMap[fName].pipelineValue += getLeadDisplayValue(l, lPipe);
       }
-      if (isLeadWon(l)) {
-        formsMap[fName].wonRevenue += Number(l.value || l.deal_value) || 0;
-      }
-    });
-
-    deals.forEach((d) => {
-      if (d.lead_id && metaLeadIds.has(d.lead_id)) {
-        const lead = metaLeadsList.find((l) => l.id === d.lead_id);
-        const fName = (lead?.form_name || lead?.source || 'Meta Ad Campaign').trim();
-        if (formsMap[fName]) {
-          if (!isDealLost(d)) {
-            formsMap[fName].pipelineValue += Number(d.value) || 0;
-          }
-          if (isDealWon(d)) {
-            formsMap[fName].wonRevenue += Number(d.value) || 0;
-          }
-        }
+      if (lPipe ? isPipelineStageWon(lPipe, l.stage) && doesPipelineTrackRevenue(lPipe) : isLeadWon(l)) {
+        formsMap[fName].wonRevenue += getLeadClosedValue(l);
       }
     });
 
@@ -1331,8 +1327,8 @@ export default function AnalyticsView({
 
     return {
       metaLeadsCount: metaLeadsList.length,
-      metaDealsCount: metaDeals.length,
-      wonMetaDealsCount: wonMetaDeals.length,
+      metaDealsCount: metaLeadsList.length,
+      wonMetaDealsCount: wonMetaLeads.length,
       wonMetaRevenue,
       metaPipelineValue,
       amountSpent,
@@ -1577,10 +1573,93 @@ export default function AnalyticsView({
   const totalLeads = leads.length;
 
   const totalPipelineValue = useMemo(() => {
-    const dealsVal = deals.filter((d) => !isDealLost(d)).reduce((acc, d) => acc + (Number(d.value) || 0), 0);
-    const leadsVal = leads.filter((l) => !isLeadLost(l)).reduce((acc, l) => acc + (Number(l.value || l.deal_value) || 0), 0);
-    return dealsVal + leadsVal;
-  }, [deals, leads, wonStageSet, lostStageSet]);
+    const pipeById = new Map(pipelines.map((p) => [p.id, p]));
+    return leads
+      .filter((l) => !isLeadLost(l))
+      .reduce((acc, l) => acc + getLeadDisplayValue(l, pipeById.get(l.pipeline_id) || null), 0);
+  }, [leads, pipelines, wonStageSet, lostStageSet]);
+
+  // Period-based Closed Revenue & Rep Incentives (uses closed_at + incentive_rate_snapshot)
+  const [incentivePeriod, setIncentivePeriod] = useState('this_month'); // 'this_month' | 'last_month' | 'this_quarter' | 'all_time'
+  const activeCurrency = getActiveCompany()?.currency || 'INR';
+
+  const incentiveSummary = useMemo(() => {
+    const now = new Date();
+    const pipeById = new Map(pipelines.map((p) => [p.id, p]));
+    const isInPeriod = (dateStr) => {
+      if (incentivePeriod === 'all_time') return true;
+      if (!dateStr) return false;
+      const dt = new Date(dateStr);
+      if (isNaN(dt.getTime())) return false;
+      const y = now.getFullYear();
+      const m = now.getMonth();
+      if (incentivePeriod === 'this_month') {
+        return dt.getFullYear() === y && dt.getMonth() === m;
+      }
+      if (incentivePeriod === 'last_month') {
+        const prev = new Date(y, m - 1, 1);
+        return dt.getFullYear() === prev.getFullYear() && dt.getMonth() === prev.getMonth();
+      }
+      if (incentivePeriod === 'this_quarter') {
+        const qStart = Math.floor(m / 3) * 3;
+        return dt.getFullYear() === y && dt.getMonth() >= qStart && dt.getMonth() < qStart + 3;
+      }
+      return true;
+    };
+
+    const wonRevenueLeads = leads.filter((l) => {
+      const pipe = pipeById.get(l.pipeline_id) || null;
+      if (!pipe || !doesPipelineTrackRevenue(pipe)) return false;
+      if (!isPipelineStageWon(pipe, l.stage)) return false;
+      if (!l.closed_at) return false;
+      return isInPeriod(l.closed_at);
+    });
+
+    const repMap = new Map();
+    let totalClosedRevenue = 0;
+    let totalIncentivePayout = 0;
+
+    wonRevenueLeads.forEach((l) => {
+      const ownerUser = resolveLeadOwnerUser(l, users);
+      const isSelf = currentUser?.id && ownerUser?.id && String(ownerUser.id) === String(currentUser.id);
+      if (!isGlobal && !isSelf) return;
+
+      const repKey = ownerUser?.id || String(l.assigned_to || 'unassigned').toLowerCase();
+      const repName = ownerUser?.name || l.assigned_to || 'Unassigned';
+      const closedVal = getLeadClosedValue(l);
+      const rate = getLeadIncentiveRate(l, ownerUser);
+      const payout = (closedVal * rate) / 100;
+
+      totalClosedRevenue += closedVal;
+      totalIncentivePayout += payout;
+
+      if (!repMap.has(repKey)) {
+        repMap.set(repKey, {
+          key: repKey,
+          name: repName,
+          dealsWon: 0,
+          closedRevenue: 0,
+          incentivePayout: 0,
+          rates: new Set()
+        });
+      }
+      const entry = repMap.get(repKey);
+      entry.dealsWon += 1;
+      entry.closedRevenue += closedVal;
+      entry.incentivePayout += payout;
+      entry.rates.add(rate);
+    });
+
+    const rows = Array.from(repMap.values()).sort((a, b) => b.closedRevenue - a.closedRevenue);
+    const totalDeals = rows.reduce((sum, r) => sum + r.dealsWon, 0);
+    return {
+      rows,
+      totalDeals,
+      totalClosedRevenue,
+      totalIncentivePayout,
+      hasRevenuePipelines: pipelines.some((p) => doesPipelineTrackRevenue(p))
+    };
+  }, [leads, pipelines, users, incentivePeriod, isGlobal, currentUser?.id]);
 
   const wonDealsCount = useMemo(() => {
     const wonFromDeals = deals.filter(isDealWon).length;
@@ -2436,6 +2515,118 @@ export default function AnalyticsView({
 
       {/* Row 6: Rep performance */}
       {repPerformanceSection}
+
+      {/* Row 7: Closed Revenue & Rep Incentives (only shown when at least one pipeline tracks revenue) */}
+      {incentiveSummary.hasRevenuePipelines && (
+        <div
+          className="analytics-chart-card"
+          style={{
+            background: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: 14,
+            padding: 20,
+            marginTop: 18
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600, color: '#0f172a' }}>
+                Revenue &amp; Incentives
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: 12.5, color: '#64748b' }}>
+                Calculated from won deals by close date using each rep&apos;s snapshotted commission rate.
+              </p>
+            </div>
+            <div style={{ display: 'inline-flex', background: '#f1f5f9', padding: 3, borderRadius: 8, gap: 2 }}>
+              {[
+                { id: 'this_month', label: 'This Month' },
+                { id: 'last_month', label: 'Last Month' },
+                { id: 'this_quarter', label: 'Quarter' },
+                { id: 'all_time', label: 'All Time' }
+              ].map((opt) => {
+                const active = incentivePeriod === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setIncentivePeriod(opt.id)}
+                    style={{
+                      padding: '5px 10px',
+                      fontSize: 12,
+                      fontWeight: active ? 600 : 500,
+                      borderRadius: 6,
+                      border: 'none',
+                      background: active ? '#0f172a' : 'transparent',
+                      color: active ? '#ffffff' : '#475569',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginBottom: 16 }}>
+            <div style={{ padding: '12px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: 11.5, color: '#64748b' }}>Closed Revenue</div>
+              <div style={{ fontSize: 20, fontWeight: 600, color: '#0f172a', marginTop: 2 }}>
+                {formatMoney(incentiveSummary.totalClosedRevenue, activeCurrency)}
+              </div>
+            </div>
+            <div style={{ padding: '12px 14px', borderRadius: 10, background: '#f0fdf4', border: '1px solid #bbf7d0' }}>
+              <div style={{ fontSize: 11.5, color: '#166534' }}>Total Incentives</div>
+              <div style={{ fontSize: 20, fontWeight: 600, color: '#15803d', marginTop: 2 }}>
+                {formatMoney(incentiveSummary.totalIncentivePayout, activeCurrency)}
+              </div>
+            </div>
+            <div style={{ padding: '12px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: 11.5, color: '#64748b' }}>Won Deals</div>
+              <div style={{ fontSize: 20, fontWeight: 600, color: '#0f172a', marginTop: 2 }}>
+                {incentiveSummary.totalDeals}
+              </div>
+            </div>
+          </div>
+
+          {incentiveSummary.rows.length === 0 ? (
+            <div style={{ padding: '20px 12px', textAlign: 'center', fontSize: 13, color: '#94a3b8' }}>
+              No closed revenue deals in this period yet.
+            </div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#64748b', fontSize: 11.5 }}>
+                    <th style={{ padding: '8px 10px' }}>Rep</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Won Deals</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Closed Revenue</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Rate</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Incentive Payout</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {incentiveSummary.rows.map((row) => (
+                    <tr key={row.key} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <td style={{ padding: '10px', fontWeight: 500, color: '#0f172a' }}>{row.name}</td>
+                      <td style={{ padding: '10px', textAlign: 'right', color: '#334155' }}>{row.dealsWon}</td>
+                      <td style={{ padding: '10px', textAlign: 'right', fontWeight: 500, color: '#0f172a' }}>
+                        {formatMoney(row.closedRevenue, activeCurrency)}
+                      </td>
+                      <td style={{ padding: '10px', textAlign: 'right', color: '#64748b' }}>
+                        {Array.from(row.rates).map((r) => `${r}%`).join(', ')}
+                      </td>
+                      <td style={{ padding: '10px', textAlign: 'right', fontWeight: 600, color: '#15803d' }}>
+                        {formatMoney(row.incentivePayout, activeCurrency)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

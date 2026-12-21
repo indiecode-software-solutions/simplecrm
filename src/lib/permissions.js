@@ -7,7 +7,8 @@ export const DEFAULT_MEMBER_PERMISSIONS = {
     scope: 'assigned', // 'assigned' | 'all'
     view: true,
     edit: true,
-    delete: false
+    delete: false,
+    edit_closed_value: false
   },
   messages: {
     scope: 'assigned', // 'assigned' | 'all'
@@ -52,7 +53,8 @@ export const DEFAULT_ADMIN_PERMISSIONS = {
     scope: 'all',
     view: true,
     edit: true,
-    delete: true
+    delete: true,
+    edit_closed_value: true
   },
   messages: {
     scope: 'all',
@@ -136,7 +138,8 @@ export function normalizePermissions(user) {
         scope: raw.leads?.scope === 'all' ? 'all' : 'assigned',
         view: raw.leads?.view !== false,
         edit: raw.leads?.edit !== false,
-        delete: raw.leads?.delete === true
+        delete: raw.leads?.delete === true,
+        edit_closed_value: raw.leads?.edit_closed_value === true
       },
       messages: {
         scope: raw.messages?.scope === 'all' ? 'all' : (raw.leads?.scope === 'all' ? 'all' : 'assigned'),
@@ -185,7 +188,8 @@ export function normalizePermissions(user) {
       scope: 'assigned',
       view: raw.manage_leads !== false,
       edit: raw.manage_leads !== false,
-      delete: false
+      delete: false,
+      edit_closed_value: false
     },
     messages: {
       scope: 'assigned',

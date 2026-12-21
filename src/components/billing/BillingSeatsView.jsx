@@ -367,9 +367,11 @@ export default function BillingSeatsView({
               </div>
               <span className="billing-overview-badge">
                 {formattedPeriodEnd
-                  ? hasAutopay
+                  ? isAutopayHealthy
                     ? `Autopay Renews ${formattedPeriodEnd}`
-                    : `Renews ${formattedPeriodEnd}`
+                    : status === 'active' && !inRenewalGrace
+                      ? `Renews ${formattedPeriodEnd}`
+                      : `Expired ${formattedPeriodEnd}`
                   : isTrialStatus && !isConversionMode && trialDaysLeft > 0
                     ? 'Unlimited trial users'
                     : 'Monthly per-user plan'}

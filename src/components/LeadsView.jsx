@@ -4,6 +4,17 @@ import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPi
 import { getHotLeadSettings } from '../lib/hotLeadSettings';
 import { getGeneralSettings } from '../lib/generalSettings';
 import { isReducedMotionActive } from '../lib/motionSettings';
+import {
+  doesPipelineTrackRevenue,
+  formatMoneyCompact,
+  formatMoney,
+  getLeadDisplayValue,
+  getRepIncentivePercent,
+  isMissingRevenueSchemaError,
+  isPipelineStageWon,
+  resolveLeadOwnerUser
+} from '../lib/revenue';
+import { getActiveCompany } from '../lib/tenant';
 import LeadInlineAiPrep from './LeadInlineAiPrep';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
@@ -586,6 +597,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const [rescheduleDueDate, setRescheduleDueDate] = useState('');
   const [rescheduleError, setRescheduleError] = useState('');
   const [isSubmittingReschedule, setIsSubmittingReschedule] = useState(false);
+
+  // Deal Won / Reopen Value Integrity Modals
+  const [winDealModal, setWinDealModal] = useState(null); // { lead, targetStage, pipeline, closedValue, error, saving }
+  const [reopenDealModal, setReopenDealModal] = useState(null); // { lead, targetStage, pipeline, saving }
+  const activeCurrency = getActiveCompany()?.currency || 'INR';
 
   // Bulk Lead Actions State (Shift+Click Multi-select)
   const [selectedLeadIds, setSelectedLeadIds] = useState(() => new Set());
@@ -2287,11 +2303,20 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     if (!companyId) return;
     const fetchTeam = async () => {
       try {
-        const { data, error } = await supabase
+        let { data, error } = await supabase
           .from('crm_users')
-          .select('id, name, email, role')
+          .select('id, name, email, role, incentive_percent, incentive_rates')
           .eq('company_id', companyId)
           .order('name', { ascending: true });
+        if (error && isMissingRevenueSchemaError(error)) {
+          const fallback = await supabase
+            .from('crm_users')
+            .select('id, name, email, role')
+            .eq('company_id', companyId)
+            .order('name', { ascending: true });
+          data = fallback.data;
+          error = fallback.error;
+        }
         if (!error && isMounted && data) {
           setTeamMembers(data);
         }
@@ -3129,6 +3154,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       }
     });
 
+    const defaultPipeValue =
+      doesPipelineTrackRevenue(activePipeline) && Number(activePipeline?.default_deal_value) > 0
+        ? Number(activePipeline.default_deal_value)
+        : 0;
+
     const leadPayload = {
       company_id: companyId,
       name: newLeadName.trim(),
@@ -3138,7 +3168,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       stage: newLeadStage,
       assigned_to: defaultAssignee,
       pipeline_id: activePipelineId || null,
-      custom_fields: mergedExtra
+      custom_fields: mergedExtra,
+      ...(defaultPipeValue > 0 ? { deal_value: defaultPipeValue } : {})
     };
 
     // Optimistic ID for instant UI feedback
@@ -3159,11 +3190,22 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     setIsModalOpen(false);
 
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('leads')
         .insert([leadPayload])
         .select()
         .single();
+      if (error && isMissingRevenueSchemaError(error) && 'deal_value' in leadPayload) {
+        const fallbackPayload = { ...leadPayload };
+        delete fallbackPayload.deal_value;
+        const retry = await supabase
+          .from('leads')
+          .insert([fallbackPayload])
+          .select()
+          .single();
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (error) {
         if (error.code === 'PGRST205') {
@@ -3337,9 +3379,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     }
   };
 
-  const handleMoveLeadStage = (lead, targetStage) => {
-    if (lead.stage === targetStage) return;
-
+  const executeStageMove = (lead, targetStage, extraUpdate = {}) => {
     recordActivity({
       type: 'stage_change',
       leadId: lead.id,
@@ -3365,7 +3405,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
     // 2. After slide-out (220ms), move lead to new column at the top and begin slide-in
     setTimeout(() => {
-      const movedLead = { ...lead, stage: targetStage };
+      const movedLead = { ...lead, stage: targetStage, ...extraUpdate };
       setLeads((prev) => [movedLead, ...prev.filter((l) => l.id !== lead.id)]);
       const oldBucket = resolveColumnBucketId(lead.stage, columns);
       const newBucket = resolveColumnBucketId(targetStage, columns);
@@ -3385,11 +3425,20 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       (async () => {
         try {
           if (!activeCompanyId) return;
-          const { error } = await supabase
+          const fullPatch = { stage: targetStage, ...extraUpdate };
+          let { error } = await supabase
             .from('leads')
-            .update({ stage: targetStage })
+            .update(fullPatch)
             .eq('id', lead.id)
             .eq('company_id', activeCompanyId);
+          if (error && isMissingRevenueSchemaError(error) && Object.keys(extraUpdate).length > 0) {
+            const retry = await supabase
+              .from('leads')
+              .update({ stage: targetStage })
+              .eq('id', lead.id)
+              .eq('company_id', activeCompanyId);
+            error = retry.error;
+          }
           if (error) {
             console.error('Failed to update stage in Supabase:', error.message);
           }
@@ -3407,6 +3456,101 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         });
       }, 260);
     }, 220);
+  };
+
+  const handleMoveLeadStage = (lead, targetStage) => {
+    if (lead.stage === targetStage) return;
+
+    const leadPipeline =
+      pipelinesList.find((p) => p.id === lead.pipeline_id) || activePipeline;
+
+    if (doesPipelineTrackRevenue(leadPipeline)) {
+      const targetIsWon = isPipelineStageWon(leadPipeline, targetStage);
+      const currentIsWon = isPipelineStageWon(leadPipeline, lead.stage);
+
+      if (targetIsWon && !currentIsWon) {
+        const prefill =
+          lead.closed_value !== null && lead.closed_value !== undefined && Number(lead.closed_value) > 0
+            ? Number(lead.closed_value)
+            : Number(lead.deal_value) > 0
+              ? Number(lead.deal_value)
+              : Number(leadPipeline.default_deal_value) > 0
+                ? Number(leadPipeline.default_deal_value)
+                : '';
+        setWinDealModal({
+          lead,
+          targetStage,
+          pipeline: leadPipeline,
+          closedValue: prefill === '' ? '' : String(prefill),
+          error: '',
+          saving: false
+        });
+        return;
+      }
+
+      if (currentIsWon && !targetIsWon && lead.closed_at) {
+        setReopenDealModal({
+          lead,
+          targetStage,
+          pipeline: leadPipeline,
+          saving: false
+        });
+        return;
+      }
+    }
+
+    executeStageMove(lead, targetStage);
+  };
+
+  const handleConfirmWinDeal = (e) => {
+    e?.preventDefault?.();
+    if (!winDealModal) return;
+    const { lead, targetStage, pipeline, closedValue } = winDealModal;
+    const parsedVal = Number(closedValue);
+    if (!Number.isFinite(parsedVal) || parsedVal < 0 || (pipeline.require_deal_value && parsedVal <= 0)) {
+      setWinDealModal((prev) => ({
+        ...prev,
+        error: pipeline.require_deal_value
+          ? 'Please enter a closed deal value greater than 0.'
+          : 'Please enter a valid non-negative amount.'
+      }));
+      return;
+    }
+
+    const ownerUser = resolveLeadOwnerUser(lead, teamMembers) || currentUser || null;
+    const rateSnapshot = ownerUser ? getRepIncentivePercent(ownerUser, pipeline?.id || lead.pipeline_id) : 0;
+
+    const patch = {
+      closed_value: parsedVal,
+      closed_at: new Date().toISOString(),
+      won_by_user_id: ownerUser?.id || null,
+      incentive_rate_snapshot: rateSnapshot
+    };
+
+    recordActivity({
+      type: 'note_added',
+      leadId: lead.id,
+      leadName: lead.name,
+      details: `Marked Won with closed value ${formatMoney(parsedVal, activeCurrency)} (${rateSnapshot}% incentive rate snapshotted)`,
+      userName: currentUser?.name
+    });
+
+    setWinDealModal(null);
+    executeStageMove(lead, targetStage, patch);
+  };
+
+  const handleConfirmReopenDeal = () => {
+    if (!reopenDealModal) return;
+    const { lead, targetStage } = reopenDealModal;
+    recordActivity({
+      type: 'note_added',
+      leadId: lead.id,
+      leadName: lead.name,
+      details: 'Moved out of Won stage — removed from closed revenue & incentives',
+      userName: currentUser?.name
+    });
+    setReopenDealModal(null);
+    executeStageMove(lead, targetStage, { closed_at: null });
   };
 
   const handleUpdateLeadNotes = async (leadId, notes) => {
@@ -3839,6 +3983,24 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         >
           <div className="lead-card-title-group">
             <span className="lead-card-name">{lead.name}</span>
+            {(() => {
+              const cardPipe = pipelinesList.find((p) => p.id === lead.pipeline_id) || activePipeline;
+              const val = getLeadDisplayValue(lead, cardPipe);
+              if (!val || val <= 0) return null;
+              const wonWithVal =
+                isPipelineStageWon(cardPipe, lead.stage) &&
+                doesPipelineTrackRevenue(cardPipe) &&
+                lead.closed_value !== null &&
+                lead.closed_value !== undefined;
+              return (
+                <span
+                  className={`lead-card-value-pill ${wonWithVal ? 'is-won' : ''}`}
+                  title={`${wonWithVal ? 'Closed Won Value' : 'Expected Deal Value'}: ${formatMoney(val, activeCurrency)}`}
+                >
+                  {formatMoneyCompact(val, activeCurrency)}
+                </span>
+              );
+            })()}
             {lead.custom_fields?.icp_score && (
               <span
                 className={`lead-card-icp-pill is-${lead.custom_fields.icp_tier || (lead.custom_fields.icp_score >= 85 ? 'hot' : 'warm')}`}
@@ -5777,6 +5939,152 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         />
 
         {/* Reschedule Follow-up Modal */}
+        {winDealModal && createPortal(
+          <div
+            className="lead-modal-backdrop"
+            style={{ zIndex: 10060 }}
+            onClick={() => setWinDealModal(null)}
+          >
+            <div
+              className="reschedule-followup-modal"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Confirm Closed Deal Value"
+            >
+              <div className="schedule-followup-header">
+                <div>
+                  <h3 className="schedule-followup-title">Mark Deal Won</h3>
+                  <p className="schedule-followup-lead-badge">
+                    <strong>{winDealModal.lead.name}</strong>
+                    {winDealModal.pipeline?.name ? ` · ${winDealModal.pipeline.name}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="lead-properties-seamless-close-btn"
+                  onClick={() => setWinDealModal(null)}
+                  aria-label="Close"
+                >
+                  <X size={18} strokeWidth={2} />
+                </button>
+              </div>
+              <form onSubmit={handleConfirmWinDeal} className="schedule-followup-form">
+                {winDealModal.error && (
+                  <div className="schedule-followup-error">
+                    <AlertCircle size={14} />
+                    <span>{winDealModal.error}</span>
+                  </div>
+                )}
+                <div className="schedule-followup-field">
+                  <label className="schedule-followup-label">
+                    Closed Deal Value ({activeCurrency})
+                    {winDealModal.pipeline?.require_deal_value && <span className="required-star"> *</span>}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    autoFocus
+                    className="pipeline-prop-input"
+                    style={{
+                      width: '100%',
+                      height: 40,
+                      padding: '0 12px',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: 8,
+                      fontSize: 15,
+                      color: '#0f172a',
+                      background: '#ffffff'
+                    }}
+                    placeholder="Enter actual closed value"
+                    value={winDealModal.closedValue}
+                    onChange={(e) =>
+                      setWinDealModal((prev) => ({
+                        ...prev,
+                        closedValue: e.target.value,
+                        error: ''
+                      }))
+                    }
+                  />
+                  <div style={{ fontSize: 12, color: '#64748b', marginTop: 6 }}>
+                    Once marked Won, this amount is locked and only admins or authorized users can edit it. The owner&apos;s current incentive rate is snapshotted at win time.
+                  </div>
+                </div>
+                <div className="schedule-followup-footer">
+                  <button
+                    type="button"
+                    className="schedule-followup-cancel-btn"
+                    onClick={() => setWinDealModal(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="schedule-followup-submit-btn">
+                    <Check size={14} strokeWidth={2.4} />
+                    <span>Confirm Won</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+        {reopenDealModal && createPortal(
+          <div
+            className="lead-modal-backdrop"
+            style={{ zIndex: 10060 }}
+            onClick={() => setReopenDealModal(null)}
+          >
+            <div
+              className="reschedule-followup-modal"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Reopen Won Deal"
+            >
+              <div className="schedule-followup-header">
+                <div>
+                  <h3 className="schedule-followup-title">Reopen Won Deal?</h3>
+                  <p className="schedule-followup-lead-badge">
+                    <strong>{reopenDealModal.lead.name}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="lead-properties-seamless-close-btn"
+                  onClick={() => setReopenDealModal(null)}
+                  aria-label="Close"
+                >
+                  <X size={18} strokeWidth={2} />
+                </button>
+              </div>
+              <div className="schedule-followup-form">
+                <p style={{ fontSize: 13.5, color: '#334155', lineHeight: 1.5, margin: 0 }}>
+                  Moving this lead out of the Won stage clears its closed timestamp so it will no longer count toward revenue or incentives. The change will stay logged in value history.
+                </p>
+                <div className="schedule-followup-footer">
+                  <button
+                    type="button"
+                    className="schedule-followup-cancel-btn"
+                    onClick={() => setReopenDealModal(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="schedule-followup-submit-btn"
+                    onClick={handleConfirmReopenDeal}
+                  >
+                    <span>Move &amp; Reopen</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
         {rescheduleTarget && createPortal(
           <div
             className="lead-modal-backdrop"

@@ -33,6 +33,16 @@ import {
 } from '../../lib/followups';
 import { getPipelineFields, getLeadFieldValue } from '../../lib/pipelineFields';
 import { fetchMessageTemplates } from '../../lib/messageTemplates';
+import {
+  doesPipelineTrackRevenue,
+  fetchLeadValueHistory,
+  formatMoney,
+  getLeadIncentiveRate,
+  isMissingRevenueSchemaError,
+  isPipelineStageWon,
+  resolveLeadOwnerUser
+} from '../../lib/revenue';
+import { getActiveCompany } from '../../lib/tenant';
 import '../../styles/leads.css';
 
 const fillTemplateText = (text, lead) => {
@@ -172,6 +182,17 @@ export default function LeadDetailsModal({
   const [fetchedLoadingActivities, setFetchedLoadingActivities] = useState(false);
   const [standaloneLeadToDelete, setStandaloneLeadToDelete] = useState(null);
 
+  // Deal value, closed revenue & immutable audit trail state
+  const [dealValueDraft, setDealValueDraft] = useState('');
+  const [closedValueDraft, setClosedValueDraft] = useState('');
+  const [closedValueReason, setClosedValueReason] = useState('');
+  const [savingValueField, setSavingValueField] = useState(null);
+  const [valueSaveNotice, setValueSaveNotice] = useState('');
+  const [valueSaveError, setValueSaveError] = useState('');
+  const [valueHistory, setValueHistory] = useState([]);
+  const [loadingValueHistory, setLoadingValueHistory] = useState(false);
+  const activeCurrency = getActiveCompany()?.currency || 'INR';
+
   // Inline modes (Follow-up, Meet, AI Call Prep)
   const [isInlineFollowUpOpen, setIsInlineFollowUpOpen] = useState(false);
   const [inlineFollowUpTitle, setInlineFollowUpTitle] = useState('');
@@ -255,7 +276,39 @@ export default function LeadDetailsModal({
 
   useEffect(() => {
     setLocalLead(lead || null);
+    setDealValueDraft(
+      lead?.deal_value !== null && lead?.deal_value !== undefined && Number(lead.deal_value) > 0
+        ? String(lead.deal_value)
+        : ''
+    );
+    setClosedValueDraft(
+      lead?.closed_value !== null && lead?.closed_value !== undefined
+        ? String(lead.closed_value)
+        : ''
+    );
+    setClosedValueReason('');
+    setValueSaveNotice('');
+    setValueSaveError('');
   }, [lead]);
+
+  useEffect(() => {
+    if (!isOpen || !localLead?.id) {
+      setValueHistory([]);
+      return;
+    }
+    let active = true;
+    setLoadingValueHistory(true);
+    fetchLeadValueHistory(localLead.id)
+      .then((rows) => {
+        if (active) setValueHistory(rows);
+      })
+      .finally(() => {
+        if (active) setLoadingValueHistory(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, localLead?.id, leadDetailTab]);
 
   useEffect(() => {
     setIsInlineFollowUpOpen(false);
@@ -400,7 +453,82 @@ export default function LeadDetailsModal({
 
   const isAdmin = currentUser?.role === 'admin' || hasPermission(currentUser, 'leads', 'assign');
   const canEditLead = currentUser?.role === 'admin' || hasPermission(currentUser, 'leads', 'edit');
+  const canEditClosedValue = currentUser?.role === 'admin' || hasPermission(currentUser, 'leads', 'edit_closed_value');
   const canDeleteLead = currentUser?.role === 'admin' || hasPermission(currentUser, 'leads', 'delete');
+
+  const handleSaveDealValue = async () => {
+    if (!selectedLead?.id || !canEditLead) return;
+    const companyId = getActiveCompanyId();
+    if (!companyId) return;
+    const numVal = Math.max(0, Number(dealValueDraft) || 0);
+    setSavingValueField('deal_value');
+    setValueSaveError('');
+    setValueSaveNotice('');
+    try {
+      const { error } = await supabase
+        .from('leads')
+        .update({ deal_value: numVal })
+        .eq('id', selectedLead.id)
+        .eq('company_id', companyId);
+      if (error) {
+        setValueSaveError(
+          isMissingRevenueSchemaError(error)
+            ? 'Run the deal value SQL migration in Supabase to save deal values.'
+            : error.message || 'Could not update deal value.'
+        );
+        return;
+      }
+      const updated = { ...selectedLead, deal_value: numVal };
+      setLocalLead(updated);
+      onLeadUpdated?.(updated);
+      setValueSaveNotice('Expected value saved');
+      fetchLeadValueHistory(selectedLead.id).then(setValueHistory);
+      setTimeout(() => setValueSaveNotice(''), 2000);
+    } finally {
+      setSavingValueField(null);
+    }
+  };
+
+  const handleSaveClosedValue = async () => {
+    if (!selectedLead?.id || !canEditClosedValue) return;
+    const companyId = getActiveCompanyId();
+    if (!companyId) return;
+    const numVal = Math.max(0, Number(closedValueDraft) || 0);
+    setSavingValueField('closed_value');
+    setValueSaveError('');
+    setValueSaveNotice('');
+    try {
+      let rpcRes = await supabase.rpc('update_lead_closed_value', {
+        p_lead_id: selectedLead.id,
+        p_closed_value: numVal,
+        p_reason: closedValueReason.trim() || null
+      });
+      if (rpcRes.error && isMissingRevenueSchemaError(rpcRes.error)) {
+        const directRes = await supabase
+          .from('leads')
+          .update({ closed_value: numVal })
+          .eq('id', selectedLead.id)
+          .eq('company_id', companyId);
+        if (directRes.error) {
+          setValueSaveError(directRes.error.message || 'Could not update closed value.');
+          return;
+        }
+      } else if (rpcRes.error) {
+        setValueSaveError(rpcRes.error.message || 'Could not update closed value.');
+        return;
+      }
+
+      const updated = { ...selectedLead, closed_value: numVal };
+      setLocalLead(updated);
+      onLeadUpdated?.(updated);
+      setClosedValueReason('');
+      setValueSaveNotice('Closed value updated & logged');
+      fetchLeadValueHistory(selectedLead.id).then(setValueHistory);
+      setTimeout(() => setValueSaveNotice(''), 2200);
+    } finally {
+      setSavingValueField(null);
+    }
+  };
 
   const switchDetailFollowUpMode = (nextOpen) => {
     const modalEl = detailModalRef.current;
@@ -1312,6 +1440,147 @@ export default function LeadDetailsModal({
                       );
                     })()}
 
+                    {/* Deal Value & Closed Revenue Panel (revenue-tracked pipelines) */}
+                    {doesPipelineTrackRevenue(activePipeline) && (() => {
+                      const isWonLead = isPipelineStageWon(activePipeline, selectedLead.stage);
+                      const ownerUser = resolveLeadOwnerUser(selectedLead, teamMembers);
+                      const effRate = getLeadIncentiveRate(selectedLead, ownerUser);
+                      const estIncentive =
+                        isWonLead && selectedLead.closed_value !== null && selectedLead.closed_value !== undefined
+                          ? (Number(selectedLead.closed_value) * effRate) / 100
+                          : 0;
+                      return (
+                        <div className="lead-admin-panel">
+                          <div className="lead-admin-panel-head">
+                            <span className="lead-admin-panel-title">Deal Value &amp; Revenue</span>
+                            {valueSaveNotice && (
+                              <span style={{ fontSize: 11.5, fontWeight: 600, color: '#15803d' }}>
+                                {valueSaveNotice}
+                              </span>
+                            )}
+                          </div>
+                          <div className="lead-admin-rows">
+                            <div className="lead-admin-row">
+                              <div className="lead-admin-field">Expected Value</div>
+                              <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 8 }}>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={dealValueDraft}
+                                  disabled={!canEditLead || savingValueField === 'deal_value'}
+                                  placeholder="0"
+                                  onChange={(e) => setDealValueDraft(e.target.value)}
+                                  style={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    height: 30,
+                                    padding: '0 8px',
+                                    borderRadius: 6,
+                                    border: '1px solid #cbd5e1',
+                                    fontSize: 13,
+                                    color: '#0f172a',
+                                    background: canEditLead ? '#ffffff' : '#f8fafc'
+                                  }}
+                                />
+                                {canEditLead && (
+                                  <button
+                                    type="button"
+                                    className="lead-modal-reschedule-btn"
+                                    disabled={savingValueField === 'deal_value'}
+                                    onClick={handleSaveDealValue}
+                                  >
+                                    {savingValueField === 'deal_value' ? 'Saving...' : 'Save'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {isWonLead && (
+                              <>
+                                <div className="lead-admin-row">
+                                  <div className="lead-admin-field">Closed Won Value</div>
+                                  <div className="lead-admin-val" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6, paddingTop: 8, paddingBottom: 8 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="any"
+                                        value={closedValueDraft}
+                                        disabled={!canEditClosedValue || savingValueField === 'closed_value'}
+                                        placeholder="0"
+                                        onChange={(e) => setClosedValueDraft(e.target.value)}
+                                        style={{
+                                          flex: 1,
+                                          minWidth: 0,
+                                          height: 30,
+                                          padding: '0 8px',
+                                          borderRadius: 6,
+                                          border: '1px solid #cbd5e1',
+                                          fontSize: 13,
+                                          fontWeight: 600,
+                                          color: '#0f172a',
+                                          background: canEditClosedValue ? '#ffffff' : '#f8fafc'
+                                        }}
+                                      />
+                                      {canEditClosedValue && (
+                                        <button
+                                          type="button"
+                                          className="lead-modal-reschedule-btn"
+                                          disabled={savingValueField === 'closed_value'}
+                                          onClick={handleSaveClosedValue}
+                                        >
+                                          {savingValueField === 'closed_value' ? 'Saving...' : 'Update'}
+                                        </button>
+                                      )}
+                                    </div>
+                                    {canEditClosedValue ? (
+                                      <input
+                                        type="text"
+                                        value={closedValueReason}
+                                        onChange={(e) => setClosedValueReason(e.target.value)}
+                                        placeholder="Optional reason for audit log (e.g. Discount approved)"
+                                        style={{
+                                          height: 28,
+                                          padding: '0 8px',
+                                          borderRadius: 6,
+                                          border: '1px solid #e2e8f0',
+                                          fontSize: 12,
+                                          color: '#334155',
+                                          background: '#ffffff'
+                                        }}
+                                      />
+                                    ) : (
+                                      <span style={{ fontSize: 11.5, color: '#64748b' }}>
+                                        Locked after win · Requires Edit Won Value permission
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="lead-admin-row">
+                                  <div className="lead-admin-field">Incentive Snapshot</div>
+                                  <div className="lead-admin-val" style={{ justifyContent: 'space-between', fontSize: 12.5 }}>
+                                    <span style={{ color: '#475569' }}>
+                                      {ownerUser?.name || 'Owner'} · <strong>{effRate}%</strong>
+                                    </span>
+                                    <span style={{ fontWeight: 600, color: '#15803d' }}>
+                                      {formatMoney(estIncentive, activeCurrency)}
+                                    </span>
+                                  </div>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                          {valueSaveError && (
+                            <div style={{ padding: '6px 14px 10px', fontSize: 12, color: '#b91c1c' }}>
+                              {valueSaveError}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {/* Local Business & Google Maps Location Panel */}
                     {selectedLead.custom_fields && (selectedLead.custom_fields.is_local_business || selectedLead.custom_fields.google_maps_url || selectedLead.custom_fields.address || selectedLead.custom_fields.rating) && (
                       <div className="lead-admin-panel">
@@ -1815,6 +2084,63 @@ export default function LeadDetailsModal({
                         )}
                       </div>
                     </div>
+
+                    {/* Value Audit History (from lead_value_history) */}
+                    {(valueHistory.length > 0 || loadingValueHistory) && (
+                      <div className="lead-admin-panel" style={{ marginTop: 14 }}>
+                        <div className="lead-admin-panel-head">
+                          <span className="lead-admin-panel-title">Value Change History</span>
+                          <span className="lead-admin-panel-count">{valueHistory.length}</span>
+                        </div>
+                        <div className="lead-audit-table-wrap">
+                          {loadingValueHistory ? (
+                            <div className="lead-activity-tab-loading">
+                              <Clock size={16} className="spinning" />
+                              <span>Loading value history...</span>
+                            </div>
+                          ) : (
+                            <table className="lead-audit-table">
+                              <thead>
+                                <tr>
+                                  <th className="audit-col-time">Time</th>
+                                  <th className="audit-col-event">Field</th>
+                                  <th className="audit-col-details">Change</th>
+                                  <th className="audit-col-user">Changed By</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {valueHistory.map((h) => (
+                                  <tr key={h.id}>
+                                    <td className="audit-cell-time">
+                                      <div>{formatDate(h.created_at)}</div>
+                                      <div style={{ fontSize: 11, color: '#94a3b8' }}>{formatTime(h.created_at)}</div>
+                                    </td>
+                                    <td className="audit-cell-event" style={{ textTransform: 'capitalize' }}>
+                                      {String(h.field || '').replace(/_/g, ' ')}
+                                    </td>
+                                    <td className="audit-cell-details">
+                                      <span>
+                                        {h.field === 'deal_value' || h.field === 'closed_value'
+                                          ? `${formatMoney(Number(h.old_value) || 0, activeCurrency)} → ${formatMoney(Number(h.new_value) || 0, activeCurrency)}`
+                                          : h.field === 'incentive_rate_snapshot'
+                                            ? `${h.old_value ?? '—'}% → ${h.new_value ?? '—'}%`
+                                            : `${h.old_value ?? '—'} → ${h.new_value ?? '—'}`}
+                                      </span>
+                                      {h.reason && (
+                                        <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                                          Reason: {h.reason}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="audit-cell-user">{h.changed_by_name || 'System'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

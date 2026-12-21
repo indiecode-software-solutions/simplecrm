@@ -1180,6 +1180,26 @@
   line-height: 1.35;
 }
 
+.lead-card-value-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #f1f5f9;
+  color: #334155;
+  flex-shrink: 0;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.lead-card-value-pill.is-won {
+  background: #dcfce7;
+  color: #15803d;
+}
+
 .lead-card-icp-pill.is-hot {
   background: #fff7ed;
   color: #c2410c;
@@ -1378,7 +1398,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  flex-shrink: 0;
+  white-space: nowrap;
   line-height: 1.15;
 }
 
@@ -1386,6 +1407,7 @@
   font-size: 11px;
   font-weight: 500;
   color: #000000;
+  white-space: nowrap;
 }
 
 .lead-card-time {
@@ -1393,6 +1415,7 @@
   font-weight: 400;
   color: #000000;
   letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 .lead-card-actions {
@@ -1495,8 +1518,9 @@
 .lead-card-footer .lead-card-stage-btn {
   height: auto;
   min-height: 36px;
+  max-width: 112px;
   align-self: stretch;
-  padding: 0 12px;
+  padding: 0 10px;
   gap: 5px;
   font-size: 12px;
   background-color: rgba(0, 0, 0, 0.04);
@@ -1527,10 +1551,14 @@
 }
 
 .lead-card-stage-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .lead-card-stage-chevron {
+  flex-shrink: 0;
   color: #94a3b8;
   transition: transform 0.15s ease;
 }

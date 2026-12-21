@@ -71,6 +71,12 @@ import { hasPermission, getDashboardScope, getAnalyticsScope, canUserManageBilli
 import { getStoredActivities } from '../lib/activities';
 import { fetchFollowUps, getStoredFollowUps, getFollowUpUrgency } from '../lib/followups';
 import { isRewindLiveWindow, shouldAutoOpenRewind, getRewindSeenStorageKey } from '../lib/wrappedStats';
+import {
+  doesPipelineTrackRevenue,
+  formatMoney,
+  getLeadDisplayValue,
+  isPipelineStageWon
+} from '../lib/revenue';
 import LeadsView from './LeadsView';
 import MessagesView from './MessagesView';
 import TodosView from './TodosView';
@@ -1337,12 +1343,20 @@ export default function DashboardView({
       return status === 'lost' || st === 'closed lost' || st === 'lost' || lostStageSet.has(st);
     };
 
-    const totalVal =
-      scopedDeals.filter((d) => !isLost(d)).reduce((sum, d) => sum + (Number(d.value) || 0), 0) +
-      scopedLeads.filter((l) => !isLost(l)).reduce((sum, l) => sum + (Number(l.value || l.deal_value) || 0), 0);
+    // Use leads as single source of truth for revenue/pipeline value (legacy deals table deprecated)
+    const pipeById = new Map((pipelinesList || []).map((p) => [p.id, p]));
+    const totalVal = scopedLeads
+      .filter((l) => !isLost(l))
+      .reduce((sum, l) => {
+        const pipe = pipeById.get(l.pipeline_id) || null;
+        if (pipe && doesPipelineTrackRevenue(pipe)) {
+          return sum + getLeadDisplayValue(l, pipe);
+        }
+        return sum + (Number(l.closed_value ?? l.deal_value ?? l.value) || 0);
+      }, 0);
 
-    const wonCount = scopedDeals.filter(isWon).length + scopedLeads.filter(isWon).length;
-    const lostCount = scopedDeals.filter(isLost).length + scopedLeads.filter(isLost).length;
+    const wonCount = scopedLeads.filter(isWon).length;
+    const lostCount = scopedLeads.filter(isLost).length;
     const totalClosed = wonCount + lostCount;
     const winRate =
       totalClosed > 0
@@ -1351,16 +1365,15 @@ export default function DashboardView({
           ? Math.round((wonCount / scopedLeads.length) * 100)
           : 0;
 
-    const activeCount =
-      scopedDeals.filter((d) => !isLost(d) && !isWon(d)).length +
-      scopedLeads.filter((l) => !isLost(l) && !isWon(l)).length;
+    const activeCount = scopedLeads.filter((l) => !isLost(l) && !isWon(l)).length;
+    const companyCurrency = activeCompanyProp?.currency || 'INR';
 
     return {
-      totalValFormatted: formatINR(totalVal),
+      totalValFormatted: formatMoney(totalVal, companyCurrency),
       activeDealsCount: activeCount > 0 ? activeCount : scopedLeads.length,
       winRateFormatted: `${winRate}%`
     };
-  }, [scopedDeals, scopedLeads, pipelinesList]);
+  }, [scopedLeads, pipelinesList, activeCompanyProp?.currency]);
 
   // Lead conversion metrics computed dynamically from scoped leads
   const conversionMetrics = useMemo(() => {
@@ -2664,6 +2677,7 @@ export default function DashboardView({
               {activeTab === 'Messages' && (
                 <MessagesView
                   currentUser={user}
+                  usersList={usersList}
                   onNavigateToLead={(leadId) => {
                     navigateTo('Leads');
                     setTimeout(() => {

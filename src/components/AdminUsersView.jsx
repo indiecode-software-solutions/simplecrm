@@ -69,6 +69,7 @@ export default function AdminUsersView({
     const parsed = readTenantCache('crm_cached_users', []);
     return Array.isArray(parsed) && parsed.length > 0 ? parsed : [];
   });
+  const [salesPipelines, setSalesPipelines] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeMobileUser, setActiveMobileUser] = useState(null);
@@ -182,6 +183,15 @@ export default function AdminUsersView({
         const snap = await fetchCompanyBillingSnapshot(companyId);
         if (isMounted && snap?.company) {
           setCompanyMeta(snap.company);
+        }
+
+        const { data: pipesData } = await supabase
+          .from('pipelines')
+          .select('id, name, pipeline_type, track_revenue')
+          .eq('company_id', companyId)
+          .order('is_default', { ascending: false });
+        if (isMounted && Array.isArray(pipesData)) {
+          setSalesPipelines(pipesData.filter((p) => p.pipeline_type !== 'cold'));
         }
       } catch (err) {
         console.warn('Could not fetch crm_users from Supabase:', err);
@@ -416,7 +426,15 @@ export default function AdminUsersView({
     setEditingPermissionsUser({
       ...user,
       role: user.role || 'member',
-      permissions: p
+      permissions: p,
+      incentive_percent:
+        user.incentive_percent !== null && user.incentive_percent !== undefined
+          ? String(user.incentive_percent)
+          : '0',
+      incentive_rates:
+        user.incentive_rates && typeof user.incentive_rates === 'object'
+          ? { ...user.incentive_rates }
+          : {}
     });
     setExpandedPermissionsUserId(user.id);
   };
@@ -477,11 +495,36 @@ export default function AdminUsersView({
         return;
       }
 
-      const { error } = await supabase
+      const parsedPercent = Math.max(0, Math.min(100, Number(editingPermissionsUser.incentive_percent) || 0));
+      const cleanRates = {};
+      if (editingPermissionsUser.incentive_rates && typeof editingPermissionsUser.incentive_rates === 'object') {
+        Object.entries(editingPermissionsUser.incentive_rates).forEach(([k, v]) => {
+          if (v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v))) {
+            cleanRates[k] = Math.max(0, Math.min(100, Number(v)));
+          }
+        });
+      }
+
+      let { error } = await supabase
         .from('crm_users')
-        .update({ permissions: updatedPerms, role: updatedRole })
+        .update({
+          permissions: updatedPerms,
+          role: updatedRole,
+          incentive_percent: parsedPercent,
+          incentive_rates: cleanRates
+        })
         .eq('id', updatedUserId)
         .eq('company_id', companyId);
+
+      // Graceful fallback if the incentive migration hasn't been applied yet
+      if (error && /column|schema cache|does not exist/i.test(String(error.message || ''))) {
+        const retry = await supabase
+          .from('crm_users')
+          .update({ permissions: updatedPerms, role: updatedRole })
+          .eq('id', updatedUserId)
+          .eq('company_id', companyId);
+        error = retry.error;
+      }
 
       if (error) {
         setFormError(error.message || 'Could not update user permissions.');
@@ -491,13 +534,24 @@ export default function AdminUsersView({
       setUsers((prev) =>
         prev.map((u) =>
           u.id === updatedUserId
-            ? { ...u, permissions: updatedPerms, role: updatedRole }
+            ? {
+                ...u,
+                permissions: updatedPerms,
+                role: updatedRole,
+                incentive_percent: parsedPercent,
+                incentive_rates: cleanRates
+              }
             : u
         )
       );
 
       if (updatedUserId === currentUser?.id && typeof onCurrentUserUpdated === 'function') {
-        onCurrentUserUpdated({ permissions: updatedPerms, role: updatedRole });
+        onCurrentUserUpdated({
+          permissions: updatedPerms,
+          role: updatedRole,
+          incentive_percent: parsedPercent,
+          incentive_rates: cleanRates
+        });
       }
 
       closePermissionsEditor();
@@ -1071,6 +1125,137 @@ export default function AdminUsersView({
                               });
                             }}
                           />
+
+                          {/* Incentive Commission Configuration */}
+                          <div
+                            style={{
+                              marginTop: 14,
+                              padding: '12px 14px',
+                              border: '1px solid #e2e8f0',
+                              borderRadius: 10,
+                              background: '#f8fafc',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 10
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                              <div>
+                                <div style={{ fontSize: 12.5, fontWeight: 600, color: '#0f172a' }}>
+                                  Incentive Rate (%)
+                                </div>
+                                <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                                  Default commission percentage snapshotted when this rep closes a deal
+                                </div>
+                              </div>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="100"
+                                  step="0.1"
+                                  value={editingPermissionsUser.incentive_percent ?? '0'}
+                                  onChange={(e) =>
+                                    setEditingPermissionsUser({
+                                      ...editingPermissionsUser,
+                                      incentive_percent: e.target.value
+                                    })
+                                  }
+                                  style={{
+                                    width: 72,
+                                    height: 32,
+                                    padding: '0 8px',
+                                    borderRadius: 6,
+                                    border: '1px solid #cbd5e1',
+                                    background: '#ffffff',
+                                    fontSize: 13,
+                                    textAlign: 'right',
+                                    color: '#0f172a'
+                                  }}
+                                />
+                                <span style={{ fontSize: 12.5, fontWeight: 500, color: '#475569' }}>%</span>
+                              </div>
+                            </div>
+
+                            {salesPipelines.length > 0 && (
+                              <div
+                                style={{
+                                  borderTop: '1px solid #e2e8f0',
+                                  paddingTop: 10,
+                                  display: 'grid',
+                                  gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                                  gap: 8
+                                }}
+                              >
+                                {salesPipelines.map((pipe) => {
+                                  const overrideVal = editingPermissionsUser.incentive_rates?.[pipe.id] ?? '';
+                                  return (
+                                    <div
+                                      key={pipe.id}
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: 8,
+                                        background: '#ffffff',
+                                        border: '1px solid #e2e8f0',
+                                        borderRadius: 7,
+                                        padding: '6px 9px'
+                                      }}
+                                    >
+                                      <span
+                                        style={{
+                                          fontSize: 12,
+                                          color: '#334155',
+                                          overflow: 'hidden',
+                                          textOverflow: 'ellipsis',
+                                          whiteSpace: 'nowrap'
+                                        }}
+                                        title={pipe.name}
+                                      >
+                                        {pipe.name}
+                                      </span>
+                                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          max="100"
+                                          step="0.1"
+                                          placeholder={String(editingPermissionsUser.incentive_percent || 0)}
+                                          value={overrideVal}
+                                          onChange={(e) => {
+                                            const nextRates = {
+                                              ...(editingPermissionsUser.incentive_rates || {})
+                                            };
+                                            if (e.target.value === '') {
+                                              delete nextRates[pipe.id];
+                                            } else {
+                                              nextRates[pipe.id] = e.target.value;
+                                            }
+                                            setEditingPermissionsUser({
+                                              ...editingPermissionsUser,
+                                              incentive_rates: nextRates
+                                            });
+                                          }}
+                                          style={{
+                                            width: 54,
+                                            height: 26,
+                                            padding: '0 6px',
+                                            borderRadius: 5,
+                                            border: '1px solid #cbd5e1',
+                                            fontSize: 12,
+                                            textAlign: 'right',
+                                            color: '#0f172a'
+                                          }}
+                                        />
+                                        <span style={{ fontSize: 11.5, color: '#64748b' }}>%</span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
 
                           <div className="admin-inline-permissions-footer">
                             <button

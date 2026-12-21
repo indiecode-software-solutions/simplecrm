@@ -57,7 +57,8 @@ import {
   Upload,
   Inbox,
   Copy,
-  ClipboardPaste
+  ClipboardPaste,
+  TrendingUp
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, removeTenantCache } from '../lib/tenant';
@@ -368,6 +369,11 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [toast, setToast] = useState(null);
+
+  // Revenue & Deal Value settings state (sales pipelines)
+  const [trackRevenue, setTrackRevenue] = useState(false);
+  const [defaultDealValue, setDefaultDealValue] = useState('');
+  const [requireDealValue, setRequireDealValue] = useState(false);
 
   // Distribution tab states
   const [distMode, setDistMode] = useState('round_robin'); // 'round_robin' | 'weighted' | 'single' | 'unassigned'
@@ -760,6 +766,13 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
     setStages(pipeStages);
     setInitialStages(pipeStages);
     setStageAutomations(Array.isArray(pipe.stage_automations) ? pipe.stage_automations : []);
+    setTrackRevenue(Boolean(pipe.track_revenue));
+    setDefaultDealValue(
+      pipe.default_deal_value !== null && pipe.default_deal_value !== undefined && Number(pipe.default_deal_value) > 0
+        ? String(pipe.default_deal_value)
+        : ''
+    );
+    setRequireDealValue(Boolean(pipe.require_deal_value));
 
     fetchEmailTemplates().then(tmpls => {
       if (Array.isArray(tmpls)) setEmailTemplates(tmpls);
@@ -917,6 +930,36 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
       r.id === id ? { ...r, weight: nextWeight } : r
     );
     setDistRules(updated);
+  };
+
+  const saveRevenueSetting = async (patch) => {
+    const companyId = getActiveCompanyId();
+    if (!editingPipelineId || !companyId) return;
+    setIsSaving(true);
+    try {
+      const { error } = await supabase
+        .from('pipelines')
+        .update(patch)
+        .eq('id', editingPipelineId)
+        .eq('company_id', companyId);
+      if (error) {
+        if (/column|schema cache|does not exist/i.test(String(error.message || ''))) {
+          showToast('Please run the deal value & revenue SQL migration in Supabase');
+        } else {
+          showToast('Could not save revenue setting');
+        }
+        return;
+      }
+      setPipelines((prev) =>
+        prev.map((p) => (p.id === editingPipelineId ? { ...p, ...patch } : p))
+      );
+      setSaveStatus('saved');
+      setTimeout(() => setSaveStatus((s) => (s === 'saved' ? null : s)), 1800);
+    } catch {
+      showToast('Failed to save revenue setting');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleSaveWeights = () => {
@@ -3182,6 +3225,151 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                           )}
                         </div>
                       </div>
+                    )}
+
+                    {/* Revenue & Deal Value (Inbound Sales only) */}
+                    {pipelineType === 'sales' && (
+                      <>
+                        <div className="pipeline-prop-row">
+                          <div className="pipeline-prop-label-col">
+                            <div className="pipeline-prop-icon">
+                              <TrendingUp size={20} />
+                            </div>
+                            <span className="pipeline-prop-name">Track Revenue</span>
+                          </div>
+                          <div className="pipeline-prop-value-col">
+                            <span style={{ fontSize: 13.5, color: '#64748b' }}>
+                              Prompt for closed deal value on win and count toward revenue &amp; incentives
+                            </span>
+                          </div>
+                          <div className="pipeline-prop-action-col">
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={trackRevenue}
+                              aria-label="Track revenue for this pipeline"
+                              disabled={!canEdit}
+                              onClick={() => {
+                                const next = !trackRevenue;
+                                setTrackRevenue(next);
+                                saveRevenueSetting({ track_revenue: next });
+                              }}
+                              style={{
+                                width: 42,
+                                height: 22,
+                                borderRadius: 6,
+                                border: trackRevenue ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                                background: trackRevenue ? '#0f172a' : '#e2e8f0',
+                                position: 'relative',
+                                cursor: canEdit ? 'pointer' : 'default',
+                                padding: 0,
+                                transition: 'background-color 0.15s ease, border-color 0.15s ease',
+                                opacity: canEdit ? 1 : 0.6
+                              }}
+                            >
+                              <span
+                                style={{
+                                  position: 'absolute',
+                                  top: 2,
+                                  left: trackRevenue ? 22 : 2,
+                                  width: 16,
+                                  height: 16,
+                                  borderRadius: 4,
+                                  background: '#ffffff',
+                                  transition: 'left 0.15s ease',
+                                  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.18)'
+                                }}
+                              />
+                            </button>
+                          </div>
+                        </div>
+
+                        {trackRevenue && (
+                          <>
+                            <div className="pipeline-prop-row">
+                              <div className="pipeline-prop-label-col">
+                                <div className="pipeline-prop-icon">
+                                  <CreditCard size={20} />
+                                </div>
+                                <span className="pipeline-prop-name">Default Deal Value</span>
+                              </div>
+                              <div className="pipeline-prop-value-col">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  className="pipeline-prop-input"
+                                  placeholder="0 (prefills new leads)"
+                                  value={defaultDealValue}
+                                  disabled={!canEdit}
+                                  onChange={(e) => setDefaultDealValue(e.target.value)}
+                                  onBlur={() => {
+                                    const num = Math.max(0, Number(defaultDealValue) || 0);
+                                    saveRevenueSetting({ default_deal_value: num });
+                                  }}
+                                />
+                              </div>
+                              <div className="pipeline-prop-action-col">
+                                <span style={{ fontSize: 12, color: '#94a3b8' }}>Prefill</span>
+                              </div>
+                            </div>
+
+                            <div className="pipeline-prop-row">
+                              <div className="pipeline-prop-label-col">
+                                <div className="pipeline-prop-icon">
+                                  <ShieldCheck size={20} />
+                                </div>
+                                <span className="pipeline-prop-name">Require Value at Win</span>
+                              </div>
+                              <div className="pipeline-prop-value-col">
+                                <span style={{ fontSize: 13.5, color: '#64748b' }}>
+                                  Block marking a lead as Won unless closed value is greater than 0
+                                </span>
+                              </div>
+                              <div className="pipeline-prop-action-col">
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={requireDealValue}
+                                  aria-label="Require value at win"
+                                  disabled={!canEdit}
+                                  onClick={() => {
+                                    const next = !requireDealValue;
+                                    setRequireDealValue(next);
+                                    saveRevenueSetting({ require_deal_value: next });
+                                  }}
+                                  style={{
+                                    width: 42,
+                                    height: 22,
+                                    borderRadius: 6,
+                                    border: requireDealValue ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                                    background: requireDealValue ? '#0f172a' : '#e2e8f0',
+                                    position: 'relative',
+                                    cursor: canEdit ? 'pointer' : 'default',
+                                    padding: 0,
+                                    transition: 'background-color 0.15s ease, border-color 0.15s ease',
+                                    opacity: canEdit ? 1 : 0.6
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      position: 'absolute',
+                                      top: 2,
+                                      left: requireDealValue ? 22 : 2,
+                                      width: 16,
+                                      height: 16,
+                                      borderRadius: 4,
+                                      background: '#ffffff',
+                                      transition: 'left 0.15s ease',
+                                      boxShadow: '0 1px 2px rgba(15, 23, 42, 0.18)'
+                                    }}
+                                  />
+                                </button>
+                              </div>
+                            </div>
+                          </>
+                        )}
+                      </>
                     )}
 
                     {/* 3. Channels (Cold Discovery) */}

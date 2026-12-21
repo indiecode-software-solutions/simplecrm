@@ -148,14 +148,14 @@ const isSystemEmailLog = (log) => {
   return false;
 };
 
-export default function MessagesView({ currentUser, onNavigateToLead }) {
+export default function MessagesView({ currentUser, usersList = [], onNavigateToLead }) {
   const [rawWhatsAppMessages, setRawWhatsAppMessages] = useState([]);
   const [rawEmailLogs, setRawEmailLogs] = useState([]);
   const [pipelines, setPipelines] = useState([]);
   const [leadsList, setLeadsList] = useState([]);
   const [selectedContactId, setSelectedContactId] = useState(null);
   const [selectedChannelFilter, setSelectedChannelFilter] = useState('all'); // 'all' | 'whatsapp' | 'email'
-  const [unassignedOnly, setUnassignedOnly] = useState(false);
+  const [selectedUserFilter, setSelectedUserFilter] = useState('all'); // 'all' | 'unassigned' | <userId>
   const [isChannelDropdownOpen, setIsChannelDropdownOpen] = useState(false);
   const channelDropdownRef = useRef(null);
   const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
@@ -589,6 +589,7 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
         groups.set(groupKey, {
           id: groupKey,
           leadId: lead?.id || msg.leadId || null,
+          assignedTo: lead?.assigned_to || '',
           isUnassigned: !(lead?.id || msg.leadId),
           leadName: contactName,
           phone: contactPhone,
@@ -625,12 +626,18 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
           existing.leadId = lead?.id || msg.leadId;
           existing.isUnassigned = false;
         }
+        if (lead?.assigned_to) {
+          existing.assignedTo = lead.assigned_to;
+        }
 
         if (new Date(msg.createdAt) > new Date(existing.latestMessage.createdAt)) {
           existing.latestMessage = msg;
           if (lead?.id || msg.leadId) {
             existing.leadId = lead?.id || msg.leadId;
             existing.isUnassigned = false;
+          }
+          if (lead?.assigned_to !== undefined) {
+            existing.assignedTo = lead.assigned_to || '';
           }
           if (contactName && contactName !== 'Contact') {
             existing.leadName = contactName;
@@ -671,10 +678,31 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
     };
   }, [conversationGroups]);
 
+  const isConvUnassigned = (conv) => {
+    if (conv.isUnassigned) return true;
+    const val = String(conv.assignedTo || '').trim().toLowerCase();
+    return !val || val === 'unassigned' || val === 'none' || val === 'unassigned pool';
+  };
+
   const unassignedCount = useMemo(
-    () => conversationGroups.filter((c) => c.isUnassigned).length,
+    () => conversationGroups.filter(isConvUnassigned).length,
     [conversationGroups]
   );
+
+  const userFilterOptions = useMemo(() => {
+    const opts = [
+      { value: 'all', label: 'All Users' },
+      { value: 'unassigned', label: unassignedCount > 0 ? `Unassigned (${unassignedCount})` : 'Unassigned' }
+    ];
+    (usersList || []).forEach((u) => {
+      if (!u?.id) return;
+      opts.push({
+        value: String(u.id),
+        label: u.name || u.email || 'User'
+      });
+    });
+    return opts;
+  }, [usersList, unassignedCount]);
 
   // Unread inbound WhatsApp counts per conversation (tracked per user locally)
   const unreadCounts = useMemo(() => {
@@ -696,8 +724,17 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
   // Filter conversations by Search, Channel, Pipeline, Stage, Date
   const filteredConversations = useMemo(() => {
     return conversationGroups.filter((conv) => {
-      // Unassigned bucket filter (admin/all-scope only)
-      if (unassignedOnly && !conv.isUnassigned) return false;
+      // User / Unassigned filter (admin/all-scope only)
+      if (canViewAll && selectedUserFilter !== 'all') {
+        if (selectedUserFilter === 'unassigned') {
+          if (!isConvUnassigned(conv)) return false;
+        } else {
+          const targetUser = (usersList || []).find((u) => String(u.id) === String(selectedUserFilter));
+          if (!targetUser || !isLeadAssignedToUser({ assigned_to: conv.assignedTo }, targetUser)) {
+            return false;
+          }
+        }
+      }
 
       // Channel Filter
       if (selectedChannelFilter !== 'all') {
@@ -745,7 +782,9 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
     });
   }, [
     conversationGroups,
-    unassignedOnly,
+    canViewAll,
+    selectedUserFilter,
+    usersList,
     selectedChannelFilter,
     searchQuery,
     selectedPipelineId,
@@ -1175,24 +1214,21 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
               );
             })}
           </div>
-
-          {canViewAll && (
-            <button
-              type="button"
-              className={`messages-unassigned-filter-btn ${unassignedOnly ? 'is-active' : ''}`}
-              onClick={() => setUnassignedOnly((prev) => !prev)}
-              aria-pressed={unassignedOnly}
-              title="Show WhatsApp numbers not linked to any lead"
-            >
-              <Shield size={13} strokeWidth={2} />
-              <span>Unassigned</span>
-              <span className="messages-unassigned-filter-count">{unassignedCount}</span>
-            </button>
-          )}
         </div>
 
         {/* Filters */}
         <div className="messages-toolbar-filters">
+          {canViewAll && (
+            <div className="messages-filter-item">
+              <CustomSelect
+                value={selectedUserFilter}
+                onChange={setSelectedUserFilter}
+                options={userFilterOptions}
+                placeholder="All Users"
+              />
+            </div>
+          )}
+
           <div className="messages-filter-item">
             <CustomSelect
               value={selectedPipelineId}
@@ -1336,26 +1372,27 @@ export default function MessagesView({ currentUser, onNavigateToLead }) {
                       );
                     })}
                   </div>
-                  {canViewAll && (
-                    <button
-                      type="button"
-                      className={`messages-drawer-channel-btn ${unassignedOnly ? 'active' : ''}`}
-                      onClick={() => {
-                        setUnassignedOnly((prev) => !prev);
-                        setIsMobileDrawerOpen(false);
-                      }}
-                    >
-                      <div className="messages-drawer-channel-btn-left">
-                        <Shield size={14} className="messages-drawer-channel-icon" />
-                        <span>Unassigned</span>
-                      </div>
-                      <div className="messages-drawer-channel-btn-right">
-                        <span className="messages-drawer-channel-count">{unassignedCount}</span>
-                        {unassignedOnly && <Check size={14} strokeWidth={2.5} />}
-                      </div>
-                    </button>
-                  )}
                 </div>
+
+                {/* User / Assignee Filter (admin/all-scope only) */}
+                {canViewAll && (
+                  <div className="messages-drawer-section">
+                    <div className="messages-drawer-section-title">Assigned User</div>
+                    <div className="messages-drawer-select-group">
+                      <div className="messages-drawer-select-item">
+                        <CustomSelect
+                          value={selectedUserFilter}
+                          onChange={(val) => {
+                            setSelectedUserFilter(val);
+                            setIsMobileDrawerOpen(false);
+                          }}
+                          options={userFilterOptions}
+                          placeholder="All Users"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Pipeline & Stage Filters */}
                 <div className="messages-drawer-section">

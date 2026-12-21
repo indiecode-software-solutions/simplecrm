@@ -261,6 +261,7 @@ export default function PermissionsEditor({
               items={[
                 { key: 'view', label: 'View', checked: perms.leads.view, onChange: (v) => updateSection('leads', { view: v }) },
                 { key: 'edit', label: 'Edit', checked: perms.leads.edit, onChange: (v) => updateSection('leads', { edit: v }) },
+                { key: 'edit_closed_value', label: 'Edit Won Value', checked: Boolean(perms.leads.edit_closed_value), onChange: (v) => updateSection('leads', { edit_closed_value: v }) },
                 { key: 'delete', label: 'Delete', checked: perms.leads.delete, onChange: (v) => updateSection('leads', { delete: v }) }
               ]}
             />
