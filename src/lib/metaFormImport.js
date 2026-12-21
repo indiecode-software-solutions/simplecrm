@@ -1,19 +1,16 @@
 import { supabase } from './supabase';
+import {
+  normalizeEmailCompare,
+  normalizePhoneCompare,
+  parseMetaFieldData,
+  sanitizePhoneValue
+} from '../../supabase/functions/_shared/leadFieldParser.ts';
 
-export const cleanPhoneValue = (raw) => {
-  if (!raw) return '';
-  return String(raw).replace(/\D/g, '');
-};
+export const cleanPhoneValue = (raw) => sanitizePhoneValue(raw, true);
 
-export const normalizePhone = (raw) => {
-  const digits = cleanPhoneValue(raw);
-  return digits.length >= 10 ? digits.slice(-10) : digits;
-};
+export const normalizePhone = (raw) => normalizePhoneCompare(raw);
 
-export const normalizeEmail = (raw) => {
-  if (!raw) return '';
-  return String(raw).trim().toLowerCase();
-};
+export const normalizeEmail = (raw) => normalizeEmailCompare(raw);
 
 const formatLeadDate = (isoString) => {
   const d = isoString ? new Date(isoString) : new Date();
@@ -24,70 +21,20 @@ const formatLeadDate = (isoString) => {
   return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
 };
 
-const isSecondaryEmailKey = (cleanName) =>
-  /^(email|mail|emailaddress|workemail|workemailaddress|businessemail|businessemailaddress|officialemail|personalemail|contactemail|primaryemail|corporateemail|companyemail)$/.test(
-    cleanName
-  );
-
-const isPhoneKey = (cleanName) =>
-  /^(phonenumber|phone|mobile|mobilenumber|whatsapp|whatsappnumber|contactnumber|workphone|workphonenumber)$/.test(cleanName);
-
 /**
- * Parse a raw Graph API lead record into CRM fields matching meta-webhook ingestion.
+ * Parse a raw Graph API lead record into CRM fields using the shared canonical parser.
  */
-export function parseMetaLeadRecord(rawLead, form) {
+export function parseMetaLeadRecord(rawLead, form, pipelineFields = null) {
   const leadgenId = String(rawLead?.id || '').trim();
   const fieldData = Array.isArray(rawLead?.field_data) ? rawLead.field_data : [];
 
-  let leadName = '';
-  let firstName = '';
-  let lastName = '';
-  let leadPhone = '';
-  let primaryEmail = '';
-  const extraEmails = [];
-  let leadCity = '';
-  const customFields = {};
+  const parsed = parseMetaFieldData(fieldData, {
+    pipelineFields,
+    cleanPhoneDigitsOnly: true,
+    defaultName: 'Meta Lead'
+  });
 
-  for (const field of fieldData) {
-    const rawName = String(field?.name || '');
-    const lowerName = rawName.toLowerCase().trim();
-    const cleanKey = lowerName.replace(/[^a-z0-9]/g, '');
-    const val = String(field?.values?.[0] ?? '').trim();
-    if (!val) continue;
-
-    if (lowerName === 'full_name' || cleanKey === 'fullname' || cleanKey === 'name' || cleanKey === 'yourname') {
-      if (!leadName) leadName = val;
-    } else if (lowerName === 'first_name' || cleanKey === 'firstname') {
-      firstName = val;
-    } else if (lowerName === 'last_name' || cleanKey === 'lastname') {
-      lastName = val;
-    } else if (isPhoneKey(cleanKey)) {
-      if (!leadPhone) leadPhone = cleanPhoneValue(val);
-    } else if (lowerName === 'email') {
-      if (!primaryEmail) primaryEmail = val;
-      else extraEmails.push(val);
-    } else if (isSecondaryEmailKey(cleanKey)) {
-      extraEmails.push(val);
-    } else if (lowerName === 'city' || cleanKey === 'city') {
-      leadCity = val;
-      customFields.City = val;
-    } else {
-      const cleanLabel = rawName.replace(/_/g, ' ').trim();
-      const formattedLabel = cleanLabel.charAt(0).toUpperCase() + cleanLabel.slice(1);
-      if (formattedLabel) customFields[formattedLabel] = val;
-    }
-  }
-
-  if (!leadName) {
-    leadName = `${firstName} ${lastName}`.trim() || 'Meta Lead';
-  }
-
-  const email = primaryEmail || extraEmails[0] || '';
-  const altEmails = extraEmails.filter(
-    (e) => normalizeEmail(e) && normalizeEmail(e) !== normalizeEmail(email)
-  );
-  const notes = altEmails.length > 0 ? `Alt Email: ${altEmails.join(', ')}` : '';
-
+  const customFields = { ...parsed.customFields };
   const campaignName = String(rawLead?.campaign_name || '').trim();
   const campaignId = String(rawLead?.campaign_id || '').trim();
   const adsetName = String(rawLead?.adset_name || '').trim();
@@ -103,12 +50,13 @@ export function parseMetaLeadRecord(rawLead, form) {
 
   return {
     leadgenId,
-    name: leadName,
-    phone: leadPhone,
-    email,
-    altEmails,
-    city: leadCity,
-    notes,
+    name: parsed.name,
+    phone: parsed.phone,
+    email: parsed.email,
+    altEmails: parsed.altEmails,
+    altPhones: parsed.altPhones,
+    city: parsed.city,
+    notes: parsed.notes,
     campaignName,
     campaignId,
     customFields,
@@ -196,8 +144,13 @@ export function analyzeMetaLeadsForImport({
   let duplicateCount = 0;
 
   const rows = rawLeads.map((raw, idx) => {
-    const parsed = parseMetaLeadRecord(raw, form);
-    const routing = resolveTargetPipelineForMetaLead(parsed, form, fallbackPipelineId, pipelines);
+    const campaignHint = {
+      campaignName: String(raw?.campaign_name || '').trim(),
+      campaignId: String(raw?.campaign_id || '').trim()
+    };
+    const routing = resolveTargetPipelineForMetaLead(campaignHint, form, fallbackPipelineId, pipelines);
+    const targetPipe = pipelines.find((p) => p.id === routing.pipelineId) || null;
+    const parsed = parseMetaLeadRecord(raw, form, targetPipe?.pipeline_fields || null);
 
     const normP = normalizePhone(parsed.phone);
     const allEmailsNorm = [parsed.email, ...(parsed.altEmails || [])]

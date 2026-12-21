@@ -19,31 +19,22 @@ import {
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId } from '../lib/tenant';
 import { getPipelineFields } from '../lib/pipelineFields';
-import { filterRulesToActiveUsers, resolveActiveAssignee } from '../lib/metaFormImport';
+import {
+  cleanPhoneValue,
+  filterRulesToActiveUsers,
+  normalizeEmail,
+  normalizePhone,
+  resolveActiveAssignee
+} from '../lib/metaFormImport';
+import {
+  isEmailAliasKey,
+  isPhoneAliasKey,
+  normalizeFieldKey
+} from '../../supabase/functions/_shared/leadFieldParser.ts';
 import CustomSelect from './common/CustomSelect';
 import Skeleton from './common/Skeleton';
 import '../styles/pipeline.css';
 import '../styles/csvImport.css';
-
-// Strip non-digit characters (e.g. Meta's "p:+91..." prefix) so only numbers are kept
-const cleanPhoneValue = (raw) => {
-  if (!raw) return '';
-  return String(raw).replace(/\D/g, '');
-};
-
-// Normalize phone to last 10 digits for duplicate matching across countries / formats
-const normalizePhone = (raw) => {
-  const digits = cleanPhoneValue(raw);
-  if (digits.length >= 10) {
-    return digits.slice(-10);
-  }
-  return digits;
-};
-
-const normalizeEmail = (raw) => {
-  if (!raw) return '';
-  return String(raw).trim().toLowerCase();
-};
 
 const DELIMITER_LABELS = {
   ',': 'Comma (CSV)',
@@ -211,7 +202,7 @@ export default function CsvImportView({ currentUser, onNavigate }) {
     const emailCandidates = [];
 
     headers.forEach((h) => {
-      const cleanH = h.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const cleanH = normalizeFieldKey(h);
 
       for (const f of fields) {
         if (autoMap[f.key]) continue;
@@ -221,11 +212,11 @@ export default function CsvImportView({ currentUser, onNavigate }) {
           autoMap[f.key] = h;
           break;
         }
-        if (k === 'phone' && /^(phone|mobile|cell|contactno|phonenumber|mobileno|mobilenumber|phoneno|telephone|workphone|workphonenumber|whatsapp|whatsappnumber|contactnumber)$/i.test(cleanH)) {
+        if (k === 'phone' && isPhoneAliasKey(cleanH)) {
           autoMap[f.key] = h;
           break;
         }
-        if (k === 'email' && /^(email|mail|emailaddress|e-mail|workemail|workemailaddress|businessemail|businessemailaddress|officialemail|personalemail|contactemail|primaryemail|corporateemail|companyemail)$/i.test(cleanH)) {
+        if (k === 'email' && isEmailAliasKey(cleanH)) {
           emailCandidates.push({ fieldKey: f.key, header: h, cleanH });
           break;
         }
@@ -240,9 +231,9 @@ export default function CsvImportView({ currentUser, onNavigate }) {
 
         // Custom pipeline field matching by key, mapped_question, or label
         if (!f.isCore) {
-          const cleanKey = (f.key || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-          const cleanStorage = (f.storageKey || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-          const cleanLabel = (f.label || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const cleanKey = normalizeFieldKey(f.key);
+          const cleanStorage = normalizeFieldKey(f.storageKey);
+          const cleanLabel = normalizeFieldKey(f.label);
           if (cleanH && (cleanH === cleanKey || cleanH === cleanStorage || cleanH === cleanLabel)) {
             autoMap[f.key] = h;
             break;
@@ -530,13 +521,9 @@ export default function CsvImportView({ currentUser, onNavigate }) {
       const secondaryEmailIndices = csvHeaders
         .map((h, i) => ({
           idx: i,
-          cleanH: h.toLowerCase().replace(/[^a-z0-9]/g, '')
+          cleanH: normalizeFieldKey(h)
         }))
-        .filter(
-          ({ idx, cleanH }) =>
-            idx !== emailIdx &&
-            /^(email|mail|emailaddress|workemail|workemailaddress|businessemail|businessemailaddress|officialemail|personalemail|contactemail|primaryemail|corporateemail|companyemail)$/.test(cleanH)
-        )
+        .filter(({ idx, cleanH }) => idx !== emailIdx && isEmailAliasKey(cleanH))
         .map((item) => item.idx);
 
       let validCount = 0;

@@ -1,6 +1,7 @@
 import { corsHeaders, createServiceClients, jsonResponse } from "../_shared/authBridge.ts";
 import { isCompanySubscriptionActive } from "../_shared/billing.ts";
 import { resolveCompanyLeadAssignee } from "../_shared/leadDistribution.ts";
+import { resolveWebhookPayloadFields } from "../_shared/leadFieldParser.ts";
 import { dispatchEntryStageAutomations } from "../_shared/stageAutomations.ts";
 
 Deno.serve(async (req) => {
@@ -319,7 +320,7 @@ Deno.serve(async (req) => {
 
       let { data: scopedPipeline } = await adminClient
         .from("pipelines")
-        .select("id, stages, stage_automations")
+        .select("id, stages, stage_automations, pipeline_fields")
         .eq("id", targetPipelineId)
         .eq("company_id", companyId)
         .maybeSingle();
@@ -328,7 +329,7 @@ Deno.serve(async (req) => {
         // Fallback if pipeline was deleted
         const { data: fallbackPipe } = await adminClient
           .from("pipelines")
-          .select("id, stages, stage_automations")
+          .select("id, stages, stage_automations, pipeline_fields")
           .eq("company_id", companyId)
           .order("is_default", { ascending: false })
           .limit(1)
@@ -356,59 +357,28 @@ Deno.serve(async (req) => {
         logPrefix: "[Website Webhook]",
       });
 
-      const leadName =
-        payload.name ||
-        payload.full_name ||
-        payload.fullName ||
-        [payload.first_name, payload.last_name].filter(Boolean).join(" ") ||
-        [payload.firstName, payload.lastName].filter(Boolean).join(" ") ||
-        "Website Lead";
-
-      const leadPhone =
-        payload.phone ||
-        payload.tel ||
-        payload.mobile ||
-        payload.contact ||
-        payload.phone_number ||
-        payload.phoneNumber ||
-        "";
-
-      const leadEmail =
-        payload.email ||
-        payload.mail ||
-        payload.email_address ||
-        payload.emailAddress ||
-        "";
-
-      const leadCity =
-        payload.city ||
-        payload.location ||
-        payload.state ||
-        payload.address ||
-        "";
-
-      const leadNotes = payload.notes || "";
-
-      const standardKeys = new Set([
-        "name", "full_name", "fullname", "first_name", "firstname", "last_name", "lastname",
-        "phone", "tel", "mobile", "contact", "phone_number", "phonenumber",
-        "email", "mail", "email_address", "emailaddress",
-        "city", "location", "state", "address",
+      const ignoredKeys = new Set([
         "notes",
         "form_id", "formid", "form_key", "form_name", "tracking_id", "pixel_id",
         "pipeline_id", "site_domain", "page_url", "ping", "action",
       ]);
 
-      const customFields: Record<string, any> = {};
-      for (const [k, v] of Object.entries(payload)) {
-        if (!standardKeys.has(k.toLowerCase()) && v !== undefined && v !== null && v !== "") {
-          const normalizedKey = k.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_");
-          customFields[normalizedKey] = v;
-        }
-      }
-      customFields.source = payload.utm_source
-        ? String(payload.utm_source).trim()
-        : (siteDomain || "Website");
+      const parsedWebhook = resolveWebhookPayloadFields(payload, {
+        pipelineFields: Array.isArray(scopedPipeline?.pipeline_fields) ? scopedPipeline.pipeline_fields : null,
+        ignoredKeys,
+      });
+
+      const finalName = parsedWebhook.name || "Website Lead";
+      const finalPhone = parsedWebhook.phone || "";
+      const finalEmail = parsedWebhook.email || "";
+      const finalCity = parsedWebhook.city || "";
+      const finalNotes = parsedWebhook.notes || "";
+      const customFields: Record<string, any> = {
+        ...parsedWebhook.customFields,
+        source: payload.utm_source
+          ? String(payload.utm_source).trim()
+          : (siteDomain || "Website"),
+      };
       if (siteDomain) {
         customFields.site_domain = siteDomain;
       }
@@ -417,12 +387,6 @@ Deno.serve(async (req) => {
       const nowIso = now.toISOString();
       const dateStr = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`;
       const timeStr = now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
-
-      const finalName = String(leadName).trim();
-      const finalPhone = String(leadPhone).trim();
-      const finalEmail = String(leadEmail).trim();
-      const finalCity = String(leadCity).trim();
-      const finalNotes = String(leadNotes).trim();
 
       // Duplicate Guard (No time limit): match existing lead within this company by email or phone digits
       const cleanEmail = finalEmail.toLowerCase();

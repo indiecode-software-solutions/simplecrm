@@ -1,3 +1,9 @@
+import {
+  isEmailAliasKey,
+  isPhoneAliasKey,
+  normalizeFieldKey
+} from '../../supabase/functions/_shared/leadFieldParser.ts';
+
 export const DEFAULT_PIPELINE_FIELDS = [
   { key: 'name', label: 'Full Name', mapped_question: 'name', show_on_card: false, is_core: true },
   { key: 'phone', label: 'Phone Number', mapped_question: 'phone', show_on_card: true, is_core: true },
@@ -66,6 +72,52 @@ export function labelToKey(label) {
 }
 
 /**
+ * Resolves a lead's primary email, falling back to mapped custom_fields aliases if lead.email is empty.
+ */
+export function resolveLeadEmail(lead, mappedQuestion = '') {
+  if (!lead) return '';
+  if (lead.email && String(lead.email).trim()) return String(lead.email).trim();
+  const cf = lead.custom_fields;
+  if (!cf || typeof cf !== 'object') return '';
+
+  if (mappedQuestion && cf[mappedQuestion] && String(cf[mappedQuestion]).trim()) {
+    return String(cf[mappedQuestion]).trim();
+  }
+
+  for (const [k, v] of Object.entries(cf)) {
+    const strVal = String(v ?? '').trim();
+    if (!strVal) continue;
+    if (isEmailAliasKey(normalizeFieldKey(k)) && strVal.includes('@')) {
+      return strVal;
+    }
+  }
+  return '';
+}
+
+/**
+ * Resolves a lead's primary phone, falling back to mapped custom_fields aliases if lead.phone is empty.
+ */
+export function resolveLeadPhone(lead, mappedQuestion = '') {
+  if (!lead) return '';
+  if (lead.phone && String(lead.phone).trim()) return String(lead.phone).trim();
+  const cf = lead.custom_fields;
+  if (!cf || typeof cf !== 'object') return '';
+
+  if (mappedQuestion && cf[mappedQuestion] && String(cf[mappedQuestion]).trim()) {
+    return String(cf[mappedQuestion]).trim();
+  }
+
+  for (const [k, v] of Object.entries(cf)) {
+    const strVal = String(v ?? '').trim();
+    if (!strVal) continue;
+    if (isPhoneAliasKey(normalizeFieldKey(k)) && strVal.replace(/\D/g, '').length >= 6) {
+      return strVal;
+    }
+  }
+  return '';
+}
+
+/**
  * Resolves the displayed value for a pipeline field on a lead
  */
 export function getLeadFieldValue(lead, field) {
@@ -73,11 +125,15 @@ export function getLeadFieldValue(lead, field) {
 
   const targetKey = field.mapped_question || field.key;
 
-  // Direct lead properties
-  if (targetKey === 'name') return lead.name || '';
-  if (targetKey === 'phone') return lead.phone || '';
-  if (targetKey === 'email') return lead.email || '';
-  if (targetKey === 'city') {
+  // Direct lead properties (with custom_fields alias fallback for email/phone/city)
+  if (field.key === 'name' || targetKey === 'name') return lead.name || '';
+  if (field.key === 'phone' || targetKey === 'phone') {
+    return resolveLeadPhone(lead, field.mapped_question);
+  }
+  if (field.key === 'email' || targetKey === 'email') {
+    return resolveLeadEmail(lead, field.mapped_question);
+  }
+  if (field.key === 'city' || targetKey === 'city') {
     return lead.city || lead.custom_fields?.['City'] || lead.custom_fields?.['city'] || lead.custom_fields?.location || '';
   }
   if (targetKey === 'company') {

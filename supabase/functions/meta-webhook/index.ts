@@ -9,6 +9,7 @@ import {
 } from "../_shared/authBridge.ts";
 import { isCompanySubscriptionActive } from "../_shared/billing.ts";
 import { resolveCompanyLeadAssignee } from "../_shared/leadDistribution.ts";
+import { parseMetaFieldData } from "../_shared/leadFieldParser.ts";
 import { dispatchEntryStageAutomations } from "../_shared/stageAutomations.ts";
 
 async function verifyMetaSignature(
@@ -565,71 +566,18 @@ async function ingestMetaLead({
   allowAutomations?: boolean;
   logPrefix?: string;
 }): Promise<{ inserted: boolean; leadId?: string; skippedReason?: string }> {
-  let leadName = "Meta Lead";
-  let leadEmail: string | null = null;
-  let leadPhone: string | null = null;
-  let leadCity: string | null = null;
   let formName = connectedForm?.form_name || "Instant Form";
-  let campaignName = "";
-  let campaignId = "";
-  const customFields: Record<string, string> = {};
+  const campaignName = leadData?.campaign_name ? String(leadData.campaign_name).trim() : "";
+  const campaignId = leadData?.campaign_id ? String(leadData.campaign_id).trim() : "";
 
-  if (leadData) {
-    if (Array.isArray(leadData.field_data)) {
-      let firstName = "";
-      let lastName = "";
-
-      for (const field of leadData.field_data) {
-        const rawName = field.name || "";
-        const name = rawName.toLowerCase();
-        const val = field.values?.[0] || "";
-
-        if (name === "full_name") {
-          leadName = val || leadName;
-        } else if (name === "first_name") {
-          firstName = val || "";
-        } else if (name === "last_name") {
-          lastName = val || "";
-        } else if (name === "email") {
-          leadEmail = val || null;
-        } else if (name === "phone_number" || name === "phone") {
-          leadPhone = val || null;
-        } else if (name === "city") {
-          leadCity = val || null;
-          customFields["City"] = val;
-        } else {
-          const cleanLabel = rawName.replace(/_/g, " ").replace(/\?$/, "?").trim();
-          const formattedLabel = cleanLabel.charAt(0).toUpperCase() + cleanLabel.slice(1);
-          customFields[formattedLabel] = val;
-        }
-      }
-
-      if (leadName === "Meta Lead" && (firstName || lastName)) {
-        leadName = `${firstName} ${lastName}`.trim();
-      }
-    }
-
-    if (leadData.campaign_name) {
-      campaignName = String(leadData.campaign_name).trim();
-      customFields["Campaign Name"] = campaignName;
-      customFields["utm_campaign"] = campaignName;
-    }
-    if (leadData.campaign_id) {
-      campaignId = String(leadData.campaign_id).trim();
-      customFields["Campaign ID"] = campaignId;
-    }
-    if (leadData.adset_name) customFields["Ad Set"] = String(leadData.adset_name).trim();
-    if (leadData.ad_name) customFields["Ad Name"] = String(leadData.ad_name).trim();
-
-    if (!connectedForm?.form_name && formId && effectiveToken) {
-      try {
-        const formRes = await fetch(
-          `https://graph.facebook.com/v20.0/${encodeURIComponent(formId)}?fields=name&access_token=${encodeURIComponent(effectiveToken)}`
-        );
-        const formJson = await formRes.json();
-        if (formJson?.name) formName = formJson.name;
-      } catch {}
-    }
+  if (leadData && !connectedForm?.form_name && formId && effectiveToken) {
+    try {
+      const formRes = await fetch(
+        `https://graph.facebook.com/v20.0/${encodeURIComponent(formId)}?fields=name&access_token=${encodeURIComponent(effectiveToken)}`
+      );
+      const formJson = await formRes.json();
+      if (formJson?.name) formName = formJson.name;
+    } catch {}
   }
 
   // Check campaign-specific routing rules before falling back to form's default pipeline
@@ -663,7 +611,7 @@ async function ingestMetaLead({
 
   const { data: targetPipe } = await adminClient
     .from("pipelines")
-    .select("id, stages, stage_automations")
+    .select("id, stages, stage_automations, pipeline_fields")
     .eq("id", targetPipelineId)
     .eq("company_id", companyId)
     .limit(1)
@@ -673,6 +621,32 @@ async function ingestMetaLead({
     console.warn(`${logPrefix} Pipeline ${targetPipelineId} not found for company=${companyId}`);
     return { inserted: false, skippedReason: "unmapped_pipeline" };
   }
+
+  const parsedFields = parseMetaFieldData(
+    Array.isArray(leadData?.field_data) ? leadData.field_data : [],
+    {
+      pipelineFields: Array.isArray(targetPipe.pipeline_fields) ? targetPipe.pipeline_fields : null,
+      cleanPhoneDigitsOnly: false,
+      defaultName: "Meta Lead",
+    }
+  );
+
+  const leadName = parsedFields.name || "Meta Lead";
+  const leadEmail: string | null = parsedFields.email || null;
+  const leadPhone: string | null = parsedFields.phone || null;
+  const leadCity: string | null = parsedFields.city || null;
+  const leadNotes: string | null = parsedFields.notes || null;
+  const customFields: Record<string, string> = { ...parsedFields.customFields };
+
+  if (campaignName) {
+    customFields["Campaign Name"] = campaignName;
+    customFields["utm_campaign"] = campaignName;
+  }
+  if (campaignId) {
+    customFields["Campaign ID"] = campaignId;
+  }
+  if (leadData?.adset_name) customFields["Ad Set"] = String(leadData.adset_name).trim();
+  if (leadData?.ad_name) customFields["Ad Name"] = String(leadData.ad_name).trim();
 
   if (Array.isArray(targetPipe.stages) && targetPipe.stages.length > 0) {
     const hasEntryStage = targetPipe.stages.some((s: any) => s.id === entryStage);
@@ -766,6 +740,7 @@ async function ingestMetaLead({
     phone: leadPhone,
     email: leadEmail,
     city: leadCity,
+    ...(leadNotes ? { notes: leadNotes } : {}),
     form_id: formId || null,
     form_name: formName,
     pipeline_id: targetPipelineId,

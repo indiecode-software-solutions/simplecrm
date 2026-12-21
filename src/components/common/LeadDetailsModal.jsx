@@ -31,7 +31,19 @@ import {
   formatFollowUpLateLabel,
   createFollowUp
 } from '../../lib/followups';
-import { getPipelineFields, getLeadFieldValue } from '../../lib/pipelineFields';
+import {
+  getPipelineFields,
+  getLeadFieldValue,
+  resolveLeadEmail,
+  resolveLeadPhone
+} from '../../lib/pipelineFields';
+import {
+  isEmailAliasKey,
+  isPhoneAliasKey,
+  normalizeEmailCompare,
+  normalizeFieldKey,
+  normalizePhoneCompare
+} from '../../../supabase/functions/_shared/leadFieldParser.ts';
 import { fetchMessageTemplates } from '../../lib/messageTemplates';
 import {
   doesPipelineTrackRevenue,
@@ -1639,61 +1651,71 @@ export default function LeadDetailsModal({
                           <div className="lead-admin-val">{selectedLead.name || '—'}</div>
                         </div>
 
-                        <div className="lead-admin-row">
-                          <div className="lead-admin-field">Phone Number</div>
-                          <div className="lead-admin-val">
-                            <div className="lead-prop-copy-wrap">
-                              <span className="lead-prop-tabular">{formatPhoneNumber(selectedLead.phone) || '—'}</span>
-                              {selectedLead.phone && (
-                                <div className="lead-prop-action-pair">
-                                  <a
-                                    href={`tel:${String(selectedLead.phone).replace(/[^\d+]/g, '')}`}
-                                    className="lead-prop-copy-btn"
-                                    title="Call Phone"
-                                    aria-label="Call Phone"
-                                  >
-                                    <Phone size={13} strokeWidth={1.85} />
-                                  </a>
-                                  <button
-                                    type="button"
-                                    className="lead-prop-copy-btn"
-                                    onClick={() => copyToClipboard(selectedLead.phone, 'phone')}
-                                    title="Copy Phone"
-                                  >
-                                    {copiedField === 'phone' ? (
-                                      <Check size={13} strokeWidth={2.2} className="copied-check" />
-                                    ) : (
-                                      <Copy size={13} strokeWidth={1.8} />
+                        {(() => {
+                          const phoneFieldDef = activePipelineFields.find((f) => f.key === 'phone');
+                          const resolvedPhone = resolveLeadPhone(selectedLead, phoneFieldDef?.mapped_question);
+                          const emailFieldDef = activePipelineFields.find((f) => f.key === 'email');
+                          const resolvedEmail = resolveLeadEmail(selectedLead, emailFieldDef?.mapped_question);
+                          return (
+                            <>
+                              <div className="lead-admin-row">
+                                <div className="lead-admin-field">Phone Number</div>
+                                <div className="lead-admin-val">
+                                  <div className="lead-prop-copy-wrap">
+                                    <span className="lead-prop-tabular">{formatPhoneNumber(resolvedPhone) || '—'}</span>
+                                    {resolvedPhone && (
+                                      <div className="lead-prop-action-pair">
+                                        <a
+                                          href={`tel:${String(resolvedPhone).replace(/[^\d+]/g, '')}`}
+                                          className="lead-prop-copy-btn"
+                                          title="Call Phone"
+                                          aria-label="Call Phone"
+                                        >
+                                          <Phone size={13} strokeWidth={1.85} />
+                                        </a>
+                                        <button
+                                          type="button"
+                                          className="lead-prop-copy-btn"
+                                          onClick={() => copyToClipboard(resolvedPhone, 'phone')}
+                                          title="Copy Phone"
+                                        >
+                                          {copiedField === 'phone' ? (
+                                            <Check size={13} strokeWidth={2.2} className="copied-check" />
+                                          ) : (
+                                            <Copy size={13} strokeWidth={1.8} />
+                                          )}
+                                        </button>
+                                      </div>
                                     )}
-                                  </button>
+                                  </div>
                                 </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
+                              </div>
 
-                        <div className="lead-admin-row">
-                          <div className="lead-admin-field">Email Address</div>
-                          <div className="lead-admin-val">
-                            <div className="lead-prop-copy-wrap">
-                              <span>{selectedLead.email || '—'}</span>
-                              {selectedLead.email && (
-                                <button
-                                  type="button"
-                                  className="lead-prop-copy-btn"
-                                  onClick={() => copyToClipboard(selectedLead.email, 'email')}
-                                  title="Copy Email"
-                                >
-                                  {copiedField === 'email' ? (
-                                    <Check size={13} strokeWidth={2.2} className="copied-check" />
-                                  ) : (
-                                    <Copy size={13} strokeWidth={1.8} />
-                                  )}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
+                              <div className="lead-admin-row">
+                                <div className="lead-admin-field">Email Address</div>
+                                <div className="lead-admin-val">
+                                  <div className="lead-prop-copy-wrap">
+                                    <span>{resolvedEmail || '—'}</span>
+                                    {resolvedEmail && (
+                                      <button
+                                        type="button"
+                                        className="lead-prop-copy-btn"
+                                        onClick={() => copyToClipboard(resolvedEmail, 'email')}
+                                        title="Copy Email"
+                                      >
+                                        {copiedField === 'email' ? (
+                                          <Check size={13} strokeWidth={2.2} className="copied-check" />
+                                        ) : (
+                                          <Copy size={13} strokeWidth={1.8} />
+                                        )}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </>
+                          );
+                        })()}
 
                         <div className="lead-admin-row">
                           <div className="lead-admin-field">City / Location</div>
@@ -1873,6 +1895,12 @@ export default function LeadDetailsModal({
                       ]);
 
                       const cf = selectedLead.custom_fields || {};
+                      const primaryEmailNorm = normalizeEmailCompare(
+                        resolveLeadEmail(selectedLead, activePipelineFields.find((f) => f.key === 'email')?.mapped_question)
+                      );
+                      const primaryPhoneNorm = normalizePhoneCompare(
+                        resolveLeadPhone(selectedLead, activePipelineFields.find((f) => f.key === 'phone')?.mapped_question)
+                      );
                       const unmappedEntries = [];
 
                       for (const [k, v] of Object.entries(cf)) {
@@ -1880,6 +1908,9 @@ export default function LeadDetailsModal({
                         if (typeof v === 'object' && !Array.isArray(v)) continue;
                         if (definedKeys.has(k)) continue;
                         if (SYSTEM_SUPPRESSED_KEYS.has(k)) continue;
+                        const cleanCustomKey = normalizeFieldKey(k);
+                        if (isEmailAliasKey(cleanCustomKey) && primaryEmailNorm && normalizeEmailCompare(v) === primaryEmailNorm) continue;
+                        if (isPhoneAliasKey(cleanCustomKey) && primaryPhoneNorm && normalizePhoneCompare(v) === primaryPhoneNorm) continue;
                         if (k === 'website' && cf.thread_url && cf.thread_url === v) continue;
                         if (k === 'designation' && (v === cf.persona || definedKeys.has('persona'))) continue;
                         if (k === 'company' && (!v || v === 'Personal Inquiry')) continue;

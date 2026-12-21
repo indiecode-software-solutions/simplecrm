@@ -31,7 +31,12 @@ import CustomDateTimePicker from './common/CustomDateTimePicker';
 import LeadDetailsModal from './common/LeadDetailsModal';
 import Skeleton from './common/Skeleton';
 import ExportReportModal from './ExportReportModal';
-import { getPipelineFields, getLeadFieldValue } from '../lib/pipelineFields';
+import {
+  getPipelineFields,
+  getLeadFieldValue,
+  resolveLeadEmail,
+  resolveLeadPhone
+} from '../lib/pipelineFields';
 import { haptic } from '../lib/haptics';
 import { registerBackHandler } from '../lib/backButton';
 import '../styles/leads.css';
@@ -4118,70 +4123,81 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         </div>
 
         <div className="lead-card-contact-info">
-          {cardFields.some((f) => f.key === 'phone') && (
-            lead.phone ? (
-              <div className="lead-card-contact-row">
-                <span className="lead-card-field-label">Phone :</span>
-                <span>{formatPhoneNumber(lead.phone)}</span>
-                {lead.custom_fields?.phone_type && lead.custom_fields.phone_type !== 'standard' && (
-                  <span
-                    className="lead-card-verify-badge is-phone"
-                    title={lead.custom_fields.phone_type === 'office_landline' ? 'Office Landline / Switchboard' : 'Direct Line'}
-                  >
-                    {lead.custom_fields.phone_type === 'office_landline' ? 'Office' : 'Direct'}
-                  </span>
+          {(() => {
+            const phoneFieldDef = cardFields.find((f) => f.key === 'phone');
+            const emailFieldDef = cardFields.find((f) => f.key === 'email');
+            const cardPhone = resolveLeadPhone(lead, phoneFieldDef?.mapped_question);
+            const cardEmail = resolveLeadEmail(lead, emailFieldDef?.mapped_question);
+            const cardCity = lead.city || getLeadFieldValue(lead, { key: 'city', mapped_question: 'city' });
+            return (
+              <>
+                {phoneFieldDef && (
+                  cardPhone ? (
+                    <div className="lead-card-contact-row">
+                      <span className="lead-card-field-label">Phone :</span>
+                      <span>{formatPhoneNumber(cardPhone)}</span>
+                      {lead.custom_fields?.phone_type && lead.custom_fields.phone_type !== 'standard' && (
+                        <span
+                          className="lead-card-verify-badge is-phone"
+                          title={lead.custom_fields.phone_type === 'office_landline' ? 'Office Landline / Switchboard' : 'Direct Line'}
+                        >
+                          {lead.custom_fields.phone_type === 'office_landline' ? 'Office' : 'Direct'}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="lead-card-contact-row" style={{ opacity: 0.55 }}>
+                      <span className="lead-card-field-label">Phone :</span>
+                      <span style={{ fontStyle: 'italic', fontSize: '12px' }}>Unlisted phone</span>
+                    </div>
+                  )
                 )}
-              </div>
-            ) : (
-              <div className="lead-card-contact-row" style={{ opacity: 0.55 }}>
-                <span className="lead-card-field-label">Phone :</span>
-                <span style={{ fontStyle: 'italic', fontSize: '12px' }}>Unlisted phone</span>
-              </div>
-            )
-          )}
-          {cardFields.some((f) => f.key === 'email') && (
-            lead.email ? (
-              <div className="lead-card-contact-row">
-                <span className="lead-card-field-label">Email :</span>
-                <span className="lead-card-email-text">{lead.email}</span>
-                {lead.custom_fields?.mail_provider && lead.custom_fields.mail_provider !== 'None' && (
-                  <span
-                    className="lead-card-verify-badge is-email"
-                    title={`Deliverability Verified via MX (${lead.custom_fields.mail_provider}) · Score: ${lead.custom_fields.quality_score || 85}/100`}
-                  >
-                    <Check size={9} strokeWidth={3} className="lead-card-verify-check" />
-                    <span>{lead.custom_fields.mail_provider.replace('Google Workspace', 'Google').replace('Microsoft 365', 'M365').replace(' Consumer', '')}</span>
-                  </span>
+                {emailFieldDef && (
+                  cardEmail ? (
+                    <div className="lead-card-contact-row">
+                      <span className="lead-card-field-label">Email :</span>
+                      <span className="lead-card-email-text">{cardEmail}</span>
+                      {lead.custom_fields?.mail_provider && lead.custom_fields.mail_provider !== 'None' && (
+                        <span
+                          className="lead-card-verify-badge is-email"
+                          title={`Deliverability Verified via MX (${lead.custom_fields.mail_provider}) · Score: ${lead.custom_fields.quality_score || 85}/100`}
+                        >
+                          <Check size={9} strokeWidth={3} className="lead-card-verify-check" />
+                          <span>{lead.custom_fields.mail_provider.replace('Google Workspace', 'Google').replace('Microsoft 365', 'M365').replace(' Consumer', '')}</span>
+                        </span>
+                      )}
+                    </div>
+                  ) : null
                 )}
-              </div>
-            ) : null
-          )}
-          {cardFields.some((f) => f.key === 'city') && (lead.city || getLeadFieldValue(lead, { key: 'city', mapped_question: 'city' })) && (
-            <div className="lead-card-contact-row">
-              <span className="lead-card-field-label">City :</span>
-              <span>{lead.city || getLeadFieldValue(lead, { key: 'city', mapped_question: 'city' })}</span>
-            </div>
-          )}
+                {cardFields.some((f) => f.key === 'city') && cardCity && (
+                  <div className="lead-card-contact-row">
+                    <span className="lead-card-field-label">City :</span>
+                    <span>{cardCity}</span>
+                  </div>
+                )}
 
-          {/* Any other fields marked "Show on Card" */}
-          {cardFields
-            .filter((f) => !['name', 'phone', 'email', 'city'].includes(f.key))
-            .map((f) => {
-              const val = getLeadFieldValue(lead, f);
-              if (!val) return null;
-              return (
-                <div key={f.key} className="lead-card-contact-row">
-                  <span className="lead-card-field-label">{f.label} :</span>
-                  <span>{String(val)}</span>
-                </div>
-              );
-            })}
+                {/* Any other fields marked "Show on Card" */}
+                {cardFields
+                  .filter((f) => !['name', 'phone', 'email', 'city'].includes(f.key))
+                  .map((f) => {
+                    const val = getLeadFieldValue(lead, f);
+                    if (!val) return null;
+                    return (
+                      <div key={f.key} className="lead-card-contact-row">
+                        <span className="lead-card-field-label">{f.label} :</span>
+                        <span>{String(val)}</span>
+                      </div>
+                    );
+                  })}
 
-          {!lead.phone && !lead.email && !lead.city && (
-            <div className="lead-card-empty-contact">
-              <span>No contact details</span>
-            </div>
-          )}
+                {!cardPhone && !cardEmail && !cardCity && (
+                  <div className="lead-card-empty-contact">
+                    <span>No contact details</span>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         <div className="lead-card-footer">
