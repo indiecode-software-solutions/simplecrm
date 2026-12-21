@@ -57,7 +57,7 @@ import {
 import OperationsRootView, { OPERATIONS_SUBTABS } from './operations/OperationsRootView';
 import { checkAndRunDiscoveryAutopilot } from '../lib/coldDiscoveryScraper';
 import { supabase } from '../lib/supabase';
-import { getActiveCompany, getActiveCompanyId, tenantStorageKey, readTenantCache, writeTenantCache, readTenantString } from '../lib/tenant';
+import { getActiveCompany, getActiveCompanyId, tenantStorageKey, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
 import {
   DEFAULT_BRANDING,
   getCachedCompanyBranding,
@@ -1948,6 +1948,17 @@ export default function DashboardView({
             ) : (isBudgetLoading && hasConfiguredAdAccount) ? (
               <Skeleton width="130px" height="28px" borderRadius="14px" className="header-meta-budget-skeleton" />
             ) : null
+          )}
+          {canManageBilling && (
+            <button
+              type="button"
+              className={`header-icon-btn header-billing-btn ${activeTab === 'Billing' ? 'active' : ''}`}
+              aria-label="Billing"
+              onClick={() => navigateTo('Billing')}
+              title="Billing & Active Users"
+            >
+              <CreditCard size={18} strokeWidth={1.5} />
+            </button>
           )}
           <button
             type="button"

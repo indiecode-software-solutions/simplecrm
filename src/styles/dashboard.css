@@ -2426,9 +2426,16 @@
   background-color: #334155;
 }
 
+.header-icon-btn.header-billing-btn.active {
+  background-color: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+
 /* Mobile Notification Panel: bottom sheet sliding up from the bottom */
 @media (max-width: 900px) {
-  .header-help-btn {
+  .header-help-btn,
+  .header-billing-btn {
     display: none !important;
   }
 
