@@ -8,8 +8,53 @@ import {
   saveAppNotificationSettings,
   saveBrowserNotificationSettings
 } from './browserNotifications';
+import { readTenantCache, writeTenantCache } from './tenant';
 
 const UPDATED_AT_PREFIX = 'crm_preferences_updated_at_';
+const WA_READ_MAP_KEY = 'simplecrm_wa_read_map';
+
+function mergeWaReadMaps(localMap = {}, remoteMap = {}) {
+  const safeLocal = localMap && typeof localMap === 'object' && !Array.isArray(localMap) ? localMap : {};
+  const safeRemote = remoteMap && typeof remoteMap === 'object' && !Array.isArray(remoteMap) ? remoteMap : {};
+  const merged = { ...safeLocal };
+  let changed = false;
+
+  Object.entries(safeRemote).forEach(([key, remoteIso]) => {
+    const rMs = new Date(remoteIso || 0).getTime();
+    if (!Number.isFinite(rMs) || rMs <= 0) return;
+    const lMs = merged[key] ? new Date(merged[key]).getTime() : 0;
+    if (!Number.isFinite(lMs) || rMs > lMs) {
+      merged[key] = new Date(rMs).toISOString();
+      changed = true;
+    }
+  });
+
+  // Cap to 200 most recent entries so preferences jsonb stays compact
+  const entries = Object.entries(merged);
+  if (entries.length > 200) {
+    entries.sort((a, b) => new Date(b[1] || 0).getTime() - new Date(a[1] || 0).getTime());
+    const trimmed = Object.fromEntries(entries.slice(0, 200));
+    return { merged: trimmed, changed: true };
+  }
+  return { merged, changed };
+}
+
+export function getLocalWaReadMap() {
+  const stored = readTenantCache(WA_READ_MAP_KEY, {});
+  return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+}
+
+export function applyRemoteWaReadMap(remoteMap) {
+  if (!remoteMap || typeof remoteMap !== 'object' || Array.isArray(remoteMap)) return false;
+  const { merged, changed } = mergeWaReadMaps(getLocalWaReadMap(), remoteMap);
+  if (changed) {
+    writeTenantCache(WA_READ_MAP_KEY, merged);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('crm-wa-read-map-updated', { detail: merged }));
+    }
+  }
+  return changed;
+}
 
 let syncQueue = Promise.resolve();
 let syncFailureWarned = false;
@@ -47,7 +92,8 @@ export function collectLocalPreferences() {
     reducedAnimations: getReducedAnimations(),
     browserNotifications: getBrowserNotificationSettings(),
     appNotifications: getAppNotificationSettings(),
-    general: getGeneralSettings()
+    general: getGeneralSettings(),
+    waReadMap: getLocalWaReadMap()
   };
 }
 
@@ -67,6 +113,9 @@ export function applyPreferencesSnapshot(snapshot) {
   }
   if (snapshot.general && typeof snapshot.general === 'object') {
     saveGeneralSettings(snapshot.general);
+  }
+  if (snapshot.waReadMap && typeof snapshot.waReadMap === 'object') {
+    applyRemoteWaReadMap(snapshot.waReadMap);
   }
 }
 
@@ -138,6 +187,11 @@ export async function hydrateUserPreferences(userId) {
         window.dispatchEvent(new CustomEvent('crm-preferences-hydrated', { detail: remote }));
       }
       return true;
+    }
+
+    // Always merge remote waReadMap monotonically even if local prefs are newer
+    if (remote?.waReadMap) {
+      applyRemoteWaReadMap(remote.waReadMap);
     }
 
     if (!hasRemoteSettings || remoteUpdatedAt < localUpdatedAt) {

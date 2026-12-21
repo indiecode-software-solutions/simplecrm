@@ -96,6 +96,7 @@ import NotificationDrawer from './NotificationDrawer';
 import SupportDrawer from './SupportDrawer';
 import AiAssistantWidget from './AiAssistantWidget';
 import WrappedModal from './WrappedModal';
+import PullToRefresh from './common/PullToRefresh';
 import {
   getStoredNotifications,
   clearAllNotifications,
@@ -116,7 +117,11 @@ import {
 import { fetchAdAccountBudget } from '../lib/metaSdk';
 import { checkAndRunDailyAutoBackup } from '../lib/backups';
 import { haptic } from '../lib/haptics';
-import { hydrateUserPreferences } from '../lib/userPreferences';
+import {
+  hydrateUserPreferences,
+  pushUserPreferences,
+  applyRemoteWaReadMap
+} from '../lib/userPreferences';
 import { registerBackHandler } from '../lib/backButton';
 import Skeleton from './common/Skeleton';
 import '../styles/dashboard.css';
@@ -843,10 +848,33 @@ export default function DashboardView({
   // Fetch live leads & deals & users & pipelines from Supabase + subscribe to realtime
   const activeCompanyId = getActiveCompanyId() || user?.company_id || null;
 
-  // Hydrate synced General settings from the signed-in user's profile
+  // Hydrate synced General settings & read states from the signed-in user's profile + realtime
   useEffect(() => {
     if (!user?.id) return;
     hydrateUserPreferences(user.id);
+
+    const prefsChannel = supabase
+      .channel(`user-prefs-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'crm_users',
+          filter: `id=eq.${user.id}`
+        },
+        (payload) => {
+          const prefs = payload?.new?.preferences;
+          if (prefs?.waReadMap) {
+            applyRemoteWaReadMap(prefs.waReadMap);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(prefsChannel);
+    };
   }, [user?.id]);
 
   // Mobile Push + Persistent Notification Inbox Sync (Supabase user_notifications)
@@ -898,6 +926,46 @@ export default function DashboardView({
                 (String(row.event_type || '').startsWith('followup') ? 'followups' : 'leads')
             }
           });
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'user_notifications',
+          filter: `user_id=eq.${user.id}`
+        },
+        (payload) => {
+          if (!isMounted || !payload?.new) return;
+          const row = payload.new;
+          if (row.company_id && row.company_id !== activeCompanyId) return;
+          const current = getStoredNotifications();
+          const updated = current.map((n) =>
+            String(n.id) === String(row.id) ? { ...n, read: Boolean(row.read) } : n
+          );
+          try {
+            writeTenantCache('simplecrm_notifications', updated.slice(0, 50));
+          } catch {}
+          window.dispatchEvent(new CustomEvent('crm-notifications-updated', { detail: updated }));
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'user_notifications',
+          filter: `user_id=eq.${user.id}`
+        },
+        (payload) => {
+          if (!isMounted || !payload?.old?.id) return;
+          const deletedId = String(payload.old.id);
+          const remaining = getStoredNotifications().filter((n) => String(n.id) !== deletedId);
+          try {
+            writeTenantCache('simplecrm_notifications', remaining.slice(0, 50));
+          } catch {}
+          window.dispatchEvent(new CustomEvent('crm-notifications-updated', { detail: remaining }));
         }
       )
       .subscribe();
@@ -3118,6 +3186,34 @@ export default function DashboardView({
               })
             );
           }, 80);
+        }}
+      />
+
+      <PullToRefresh
+        onRefresh={async () => {
+          if (!activeCompanyId || !user?.id) return;
+          try {
+            await Promise.allSettled([
+              hydrateUserPreferences(user.id),
+              supabase
+                .from('user_notifications')
+                .select('*')
+                .eq('company_id', activeCompanyId)
+                .eq('user_id', user.id)
+                .order('created_at', { ascending: false })
+                .limit(50)
+                .then(({ data, error }) => {
+                  if (!error && Array.isArray(data)) {
+                    mergeRemoteNotifications(data);
+                  }
+                }),
+              fetchFollowUps().then((fus) => {
+                if (Array.isArray(fus)) setSidebarFollowUps(fus);
+              })
+            ]);
+          } catch {
+            // Soft refresh only
+          }
         }}
       />
 

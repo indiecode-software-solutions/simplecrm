@@ -593,6 +593,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const [followUpToDelete, setFollowUpToDelete] = useState(null);
   const [isDeletingFollowUp, setIsDeletingFollowUp] = useState(false);
   const [followUpNowTick, setFollowUpNowTick] = useState(0);
+  const [pullRefreshTick, setPullRefreshTick] = useState(0);
   const [rescheduleTarget, setRescheduleTarget] = useState(null);
   const [rescheduleDueDate, setRescheduleDueDate] = useState('');
   const [rescheduleError, setRescheduleError] = useState('');
@@ -1173,6 +1174,14 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     };
 
     window.addEventListener('crm-followups-updated', handleFollowUpsUpdated);
+    const handlePullRefresh = () => {
+      setPullRefreshTick((t) => t + 1);
+      setFollowUpNowTick((t) => t + 1);
+      fetchFollowUps().then((data) => {
+        if (isMounted) setFollowUps(data);
+      });
+    };
+    window.addEventListener('crm-pull-refresh', handlePullRefresh);
 
     // Supabase Realtime channel for multi-window / multi-device sync
     const companyId = activeCompanyId;
@@ -1197,6 +1206,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     return () => {
       isMounted = false;
       window.removeEventListener('crm-followups-updated', handleFollowUpsUpdated);
+      window.removeEventListener('crm-pull-refresh', handlePullRefresh);
       if (fuChannel) supabase.removeChannel(fuChannel);
     };
   }, [activeCompanyId]);
@@ -2644,7 +2654,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     dateFilter,
     customStartDate,
     customEndDate,
-    debouncedSearchQuery
+    debouncedSearchQuery,
+    pullRefreshTick
   ]);
 
   // Backfill any leads referenced by follow-ups if not already present in the 25-per-column snapshot
@@ -2798,7 +2809,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     dateFilter,
     customStartDate,
     customEndDate,
-    debouncedSearchQuery
+    debouncedSearchQuery,
+    pullRefreshTick
   ]);
 
   const handleColumnScroll = (e, columnId) => {
@@ -5035,9 +5047,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                       aria-expanded={openDrawerDropdown === 'scope'}
                     >
                       <span>
-                        {(isFollowUpsView ? followUpFilterOptions : userFilterOptions).find(
-                          (opt) => opt.value === (isFollowUpsView ? followUpOwnerFilter : filterType)
-                        )?.label || 'Select'}
+                        {isFollowUpsView ? activeFollowUpFilterLabel : activeFilterLabel}
                       </span>
                       <ChevronDown size={15} strokeWidth={2} className="leads-drawer-dropdown-chevron" />
                     </button>
@@ -5056,6 +5066,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                                   setSelectedFilterUser(null);
                                 } else {
                                   setFilterType(opt.value);
+                                  setSelectedFilterUser(null);
                                 }
                                 setOpenDrawerDropdown(null);
                                 closeMobileDrawer();
@@ -5070,6 +5081,75 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                     )}
                   </div>
                 </div>
+
+                {/* Filter By User (Admins / All-Scope Users) */}
+                {(isFollowUpsView ? followUpScope === 'all' : canViewAllLeads) && teamMembers.length > 0 && (
+                  <div className="leads-drawer-section">
+                    <div className="leads-drawer-section-title">
+                      <span>By User</span>
+                      {(isFollowUpsView ? followUpOwnerFilter === 'by_user' : filterType === 'by_user') && selectedFilterUser && (
+                        <button
+                          type="button"
+                          className="leads-drawer-reset-date-btn"
+                          onClick={() => {
+                            if (isFollowUpsView) {
+                              setFollowUpOwnerFilter('all');
+                            } else {
+                              setFilterType('all');
+                            }
+                            setSelectedFilterUser(null);
+                          }}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <div className="leads-drawer-dropdown">
+                      <button
+                        type="button"
+                        className={`leads-drawer-dropdown-trigger ${openDrawerDropdown === 'by_user' ? 'open' : ''}`}
+                        onClick={() => setOpenDrawerDropdown((prev) => (prev === 'by_user' ? null : 'by_user'))}
+                        aria-expanded={openDrawerDropdown === 'by_user'}
+                      >
+                        <span>
+                          {(isFollowUpsView ? followUpOwnerFilter === 'by_user' : filterType === 'by_user') && selectedFilterUser
+                            ? selectedFilterUser.name
+                            : 'Select a team member...'}
+                        </span>
+                        <ChevronDown size={15} strokeWidth={2} className="leads-drawer-dropdown-chevron" />
+                      </button>
+                      {openDrawerDropdown === 'by_user' && (
+                        <div className="leads-drawer-dropdown-menu">
+                          {teamMembers.map((member) => {
+                            const isSelected =
+                              (isFollowUpsView ? followUpOwnerFilter === 'by_user' : filterType === 'by_user') &&
+                              selectedFilterUser?.id === member.id;
+                            return (
+                              <button
+                                key={member.id}
+                                type="button"
+                                className={`leads-drawer-dropdown-option ${isSelected ? 'active' : ''}`}
+                                onClick={() => {
+                                  setSelectedFilterUser(member);
+                                  if (isFollowUpsView) {
+                                    setFollowUpOwnerFilter('by_user');
+                                  } else {
+                                    setFilterType('by_user');
+                                  }
+                                  setOpenDrawerDropdown(null);
+                                  closeMobileDrawer();
+                                }}
+                              >
+                                <span>{member.name}</span>
+                                {isSelected && <Check size={14} strokeWidth={2.5} />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {/* Date Filter */}
                 {!isFollowUpsView && (

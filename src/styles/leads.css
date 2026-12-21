@@ -5912,9 +5912,11 @@
     align-items: flex-end !important;
     justify-content: center !important;
     background-color: rgba(0, 0, 0, 0.45) !important;
-    backdrop-filter: blur(2px);
-    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
     z-index: 1005 !important;
+    animation: modalBackdropFade 0.2s ease both !important;
+    will-change: opacity;
   }
 
   .lead-modal-backdrop.lead-properties-backdrop.is-morph-closing {
@@ -5943,7 +5945,11 @@
     border-top: 1px solid var(--color-gray-200, #e2e8f0) !important;
     box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.18) !important;
     z-index: 1006 !important;
-    animation: sheetSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    transform: translate3d(0, 100%, 0);
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    will-change: transform;
+    animation: sheetSlideUp 0.26s cubic-bezier(0.16, 1, 0.3, 1) both !important;
     padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important;
     overflow-x: hidden !important;
     display: flex !important;
@@ -6131,10 +6137,10 @@
 
 @keyframes sheetSlideUp {
   from {
-    transform: translateY(100%);
+    transform: translate3d(0, 100%, 0);
   }
   to {
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 

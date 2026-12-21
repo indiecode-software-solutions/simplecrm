@@ -2432,6 +2432,59 @@
   border-color: #0f172a;
 }
 
+/* Mobile Pull-to-Refresh Indicator */
+.crm-ptr-indicator {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 6px);
+  left: 50%;
+  z-index: 2500;
+  pointer-events: none;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
+  will-change: transform, opacity;
+}
+
+.crm-ptr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.crm-ptr-indicator.is-ready .crm-ptr-pill,
+.crm-ptr-indicator.is-refreshing .crm-ptr-pill {
+  background-color: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+}
+
+.crm-ptr-arrow {
+  transition: transform 0.14s ease;
+  flex-shrink: 0;
+}
+
+.crm-ptr-spinner {
+  flex-shrink: 0;
+  animation: crmPtrSpin 0.8s linear infinite;
+}
+
+@keyframes crmPtrSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Mobile Notification Panel: bottom sheet sliding up from the bottom */
 @media (max-width: 900px) {
   .header-help-btn,

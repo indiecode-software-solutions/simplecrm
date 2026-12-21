@@ -42,6 +42,7 @@ import LeadDetailsModal from './common/LeadDetailsModal';
 import Skeleton from './common/Skeleton';
 import { haptic } from '../lib/haptics';
 import { registerBackHandler } from '../lib/backButton';
+import { pushUserPreferences } from '../lib/userPreferences';
 import '../styles/messages.css';
 
 const getInitials = (name) => {
@@ -234,11 +235,26 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
   const [waFailureModal, setWaFailureModal] = useState(null);
   const [windowNow, setWindowNow] = useState(() => Date.now());
 
-  // Locally tracked read state per conversation (keyed per user) for unread counts
+  // Synced read state per conversation (local cache + crm_users.preferences cloud sync)
   const [readMap, setReadMap] = useState(() => {
     const stored = readTenantCache('simplecrm_wa_read_map', {});
     return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
   });
+  const waReadPushTimerRef = useRef(null);
+
+  useEffect(() => {
+    const handleRemoteReadMap = (e) => {
+      const next = e?.detail;
+      if (next && typeof next === 'object' && !Array.isArray(next)) {
+        setReadMap(next);
+      }
+    };
+    window.addEventListener('crm-wa-read-map-updated', handleRemoteReadMap);
+    return () => {
+      window.removeEventListener('crm-wa-read-map-updated', handleRemoteReadMap);
+      if (waReadPushTimerRef.current) clearTimeout(waReadPushTimerRef.current);
+    };
+  }, []);
 
   // Pending conversation focus from notification click
   const [pendingFocus, setPendingFocus] = useState(() => {
@@ -318,8 +334,8 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
       return;
     }
 
-    async function loadData() {
-      setIsLoading(true);
+    async function loadData({ silent = false } = {}) {
+      if (!silent) setIsLoading(true);
       try {
         const [msgs, emails, pipesRes, leadsRes] = await Promise.all([
           fetchWhatsAppMessages(),
@@ -362,6 +378,10 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
     };
 
     window.addEventListener('crm-whatsapp-message-sent', handleNewWhatsApp);
+    const handlePullRefresh = () => {
+      loadData({ silent: true });
+    };
+    window.addEventListener('crm-pull-refresh', handlePullRefresh);
     window.addEventListener('crm-email-sent', handleNewEmail);
 
     // Subscribe to Supabase Realtime changes on leads table to keep stages synchronized
@@ -413,6 +433,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
     return () => {
       isMounted = false;
       window.removeEventListener('crm-whatsapp-message-sent', handleNewWhatsApp);
+      window.removeEventListener('crm-pull-refresh', handlePullRefresh);
       window.removeEventListener('crm-email-sent', handleNewEmail);
       supabase.removeChannel(leadsChannel);
       supabase.removeChannel(waChannel);
@@ -949,6 +970,12 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
         writeTenantCache('simplecrm_wa_read_map', next);
       } catch {
         // ignore storage errors
+      }
+      if (currentUser?.id) {
+        if (waReadPushTimerRef.current) clearTimeout(waReadPushTimerRef.current);
+        waReadPushTimerRef.current = setTimeout(() => {
+          pushUserPreferences(currentUser.id);
+        }, 500);
       }
       return next;
     });
