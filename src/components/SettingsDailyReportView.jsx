@@ -142,6 +142,7 @@ function WorkReportSkeleton({ reportType }) {
                     <table className="report-doc-table">
                       <thead>
                         <tr>
+                          <th className="is-sr-no">#</th>
                           <th>MEMBER</th>
                           <th style={{ textAlign: 'right' }}>NEW LEADS</th>
                           <th style={{ textAlign: 'right' }}>ACTIVITIES</th>
@@ -153,6 +154,7 @@ function WorkReportSkeleton({ reportType }) {
                       <tbody>
                         {[118, 96, 108, 92].map((nameW, idx) => (
                           <tr key={idx}>
+                            <td className="is-sr-no"><Skeleton width="14px" height="13px" borderRadius="2px" style={{ marginLeft: 'auto' }} /></td>
                             <td><Skeleton width={`${nameW}px`} height="13px" borderRadius="2px" /></td>
                             <td className="is-num"><Skeleton width="26px" height="13px" borderRadius="2px" style={{ marginLeft: 'auto' }} /></td>
                             <td className="is-num"><Skeleton width="26px" height="13px" borderRadius="2px" style={{ marginLeft: 'auto' }} /></td>
@@ -224,6 +226,7 @@ function WorkReportSkeleton({ reportType }) {
                       <table className="report-doc-table">
                         <thead>
                           <tr>
+                            <th className="is-sr-no">#</th>
                             <th>TYPE</th>
                             <th style={{ textAlign: 'right' }}>COUNT</th>
                           </tr>
@@ -231,6 +234,7 @@ function WorkReportSkeleton({ reportType }) {
                         <tbody>
                           {[92, 76].map((w, idx) => (
                             <tr key={idx}>
+                              <td className="is-sr-no"><Skeleton width="14px" height="13px" borderRadius="2px" style={{ marginLeft: 'auto' }} /></td>
                               <td><Skeleton width={`${w}px`} height="13px" borderRadius="2px" /></td>
                               <td className="is-num"><Skeleton width="22px" height="13px" borderRadius="2px" style={{ marginLeft: 'auto' }} /></td>
                             </tr>
@@ -248,6 +252,7 @@ function WorkReportSkeleton({ reportType }) {
                       <table className="report-doc-table">
                         <thead>
                           <tr>
+                            <th className="is-sr-no">#</th>
                             <th>LEAD</th>
                             <th>DUE</th>
                             <th style={{ textAlign: 'right' }}>STATUS</th>
@@ -256,6 +261,7 @@ function WorkReportSkeleton({ reportType }) {
                         <tbody>
                           {[110, 128].map((w, idx) => (
                             <tr key={idx}>
+                              <td className="is-sr-no"><Skeleton width="14px" height="13px" borderRadius="2px" style={{ marginLeft: 'auto' }} /></td>
                               <td><Skeleton width={`${w}px`} height="13px" borderRadius="2px" /></td>
                               <td><Skeleton width="116px" height="13px" borderRadius="2px" /></td>
                               <td style={{ textAlign: 'right' }}>

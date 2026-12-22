@@ -11,7 +11,7 @@
 
 import { supabase } from './supabase';
 import { getActiveCompanyId, readTenantString, writeTenantString, removeTenantCache } from './tenant';
-import { createStickyNote } from './todos';
+import { createTask, dateKeyToIso, getTodayDateKey } from './todos';
 import { createFollowUp, getStoredFollowUps } from './followups';
 import { recordActivity, getStoredActivities } from './activities';
 import { sendMetaCapiEvent } from './metaCapi';
@@ -1347,7 +1347,13 @@ export function queryLocalCrmEngine(
     }
 
     const matchedLeads = relevant
-      .map((f) => scopedLeads.find((l) => l.id === f.lead_id || (l.name && f.lead_name && l.name.toLowerCase() === f.lead_name.toLowerCase())))
+      .map((f) =>
+        f.lead_id
+          ? scopedLeads.find((l) => String(l.id) === String(f.lead_id))
+          : f.lead_name
+            ? scopedLeads.find((l) => l.name && l.name.toLowerCase() === f.lead_name.toLowerCase())
+            : null
+      )
       .filter(Boolean);
 
     const summaryLines = relevant
@@ -2456,26 +2462,27 @@ async function executeSingleStep(step, { currentUser = {}, pipelinesList = [] })
     return { success: true, message: `Reassigned ${updatedCount} leads across team` };
   }
 
-  // 6. Sticky Note Task
+  // 6. To-Do Task
   if (step.type === 'create_task') {
-    createStickyNote({
+    createTask({
       title: step.title,
       description: step.description || '',
-      color: 'yellow',
-      isPinned: false,
-      createdBy: currentUser?.name || 'AI Co-Pilot'
+      dueDate: dateKeyToIso(getTodayDateKey()),
+      priority: 'medium',
+      currentUser: { name: currentUser?.name || 'AI Co-Pilot' }
     });
     return { success: true, message: `Created task "${step.title}" on To-Do's board` };
   }
 
-  // 7. Batch Sticky Notes
+  // 7. Batch To-Do Tasks
   if (step.type === 'batch_task' && Array.isArray(step.payload)) {
     for (const item of step.payload) {
-      createStickyNote({
+      createTask({
         title: item.title,
         description: item.description || '',
-        color: 'blue',
-        createdBy: currentUser?.name || 'AI Co-Pilot'
+        dueDate: dateKeyToIso(getTodayDateKey()),
+        priority: 'medium',
+        currentUser: { name: currentUser?.name || 'AI Co-Pilot' }
       });
     }
     return { success: true, message: `Created ${step.payload.length} tasks on To-Do's board` };

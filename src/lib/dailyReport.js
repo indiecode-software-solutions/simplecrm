@@ -240,6 +240,18 @@ function countBy(list, keyFn) {
   return counts;
 }
 
+async function fetchAllPages(buildPageQuery, pageSize = 1000, maxRows = 50000) {
+  const rows = [];
+  for (let from = 0; from < maxRows; from += pageSize) {
+    const { data, error } = await buildPageQuery().range(from, from + pageSize - 1);
+    if (error) return { data: null, error };
+    if (!Array.isArray(data) || data.length === 0) break;
+    rows.push(...data);
+    if (data.length < pageSize) break;
+  }
+  return { data: rows, error: null };
+}
+
 export async function fetchWorkReportData(currentUser, { reportType = 'daily_basic', dateStr, targetUserId = 'all' } = {}) {
   const userId = currentUser?.id;
   const companyId = currentUser?.company_id || currentUser?.companyId;
@@ -257,8 +269,22 @@ export async function fetchWorkReportData(currentUser, { reportType = 'daily_bas
   // Load the user directory first so the period range uses the reporting user's
   // current profile timezone (crm_users is the source of truth).
   const [leadsRes, followUpsRes, pipelinesRes, usersRes] = await Promise.all([
-    supabase.from('leads').select('*').eq('company_id', companyId).order('created_at', { ascending: false }).limit(5000),
-    supabase.from('follow_ups').select('*').eq('company_id', companyId).order('due_date', { ascending: true }).limit(2000),
+    fetchAllPages(() =>
+      supabase
+        .from('leads')
+        .select('id, name, phone, email, city, stage, pipeline_id, assigned_to, form_name, created_at')
+        .eq('company_id', companyId)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+    ),
+    fetchAllPages(() =>
+      supabase
+        .from('follow_ups')
+        .select('*')
+        .eq('company_id', companyId)
+        .order('due_date', { ascending: true })
+        .order('id', { ascending: true })
+    ),
     supabase.from('pipelines').select('*').eq('company_id', companyId),
     canViewAllReports
       ? supabase
@@ -306,14 +332,16 @@ export async function fetchWorkReportData(currentUser, { reportType = 'daily_bas
   const startOfRangeIso = getZonedDayRangeUtc(period.startDate, timeZone).startIso;
   const endOfRangeIso = getZonedDayRangeUtc(period.endDate, timeZone).endIso;
 
-  const activitiesRes = await supabase
-    .from('lead_activities')
-    .select('id, created_at, lead_id, lead_name, type, from_stage, to_stage, assigned_to, user_name, details')
-    .eq('company_id', companyId)
-    .gte('created_at', startOfRangeIso)
-    .lte('created_at', endOfRangeIso)
-    .order('created_at', { ascending: false })
-    .limit(2000);
+  const activitiesRes = await fetchAllPages(() =>
+    supabase
+      .from('lead_activities')
+      .select('id, created_at, lead_id, lead_name, type, from_stage, to_stage, assigned_to, user_name, details')
+      .eq('company_id', companyId)
+      .gte('created_at', startOfRangeIso)
+      .lte('created_at', endOfRangeIso)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+  );
 
   if (activitiesRes.error) {
     throw new Error(activitiesRes.error.message || 'Failed to load report activities.');

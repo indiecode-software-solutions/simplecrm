@@ -31,7 +31,6 @@ import {
   UploadCloud,
   Zap,
   Database,
-  StickyNote,
   ListTodo,
   MessageSquare,
   Layers,
@@ -1033,11 +1032,11 @@ export default function DashboardView({
           item.created_by &&
           currentUserName &&
           item.created_by.trim().toLowerCase() === currentUserName;
-        const matchedLead = leads.find(
-          (l) =>
-            (item.lead_id && l.id === item.lead_id) ||
-            (item.lead_name && l.name?.toLowerCase() === item.lead_name?.toLowerCase())
-        );
+        const matchedLead = item.lead_id
+          ? leads.find((l) => String(l.id) === String(item.lead_id))
+          : item.lead_name
+            ? leads.find((l) => l.name?.toLowerCase() === item.lead_name?.toLowerCase())
+            : null;
         const isAssignedLead = matchedLead ? isLeadAssignedToUser(matchedLead, user) : false;
         if (!isCreatedBySelf && !isAssignedLead) return;
       }
@@ -2026,6 +2025,7 @@ export default function DashboardView({
               title="Billing & Active Users"
             >
               <CreditCard size={18} strokeWidth={1.5} />
+              <span>Billing</span>
             </button>
           )}
           <button
@@ -2127,7 +2127,7 @@ export default function DashboardView({
                     badgeUrgent: overdueFollowUpsCount > 0
                   },
                   canViewMessages && { name: 'Messages', label: 'Messages', icon: MessageSquare },
-                  { name: 'Todos', label: "To-Do's", icon: StickyNote },
+                  { name: 'Todos', label: "To-Do's", icon: ListTodo },
                   { name: 'Settings', label: 'Settings', icon: Settings }
                 ].filter(Boolean);
                 const activeIdx = navItems.findIndex((item) => item.name === activeTab);
@@ -3408,7 +3408,7 @@ export default function DashboardView({
           }}
         >
           <div className="mobile-nav-icon-wrap">
-            <StickyNote size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && activeTab === 'Todos' ? 'currentColor' : 'none'} />
+            <ListTodo size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && activeTab === 'Todos' ? 'currentColor' : 'none'} />
           </div>
         </button>
 

@@ -437,7 +437,8 @@ export async function generateWorkReportPdf(report: any): Promise<Uint8Array> {
 
   // 5. Team Performance (if performance mode)
   if (mode === "performance") {
-    const perfRows = (report.teamPerformance || []).map((r: any) => [
+    const perfRows = (report.teamPerformance || []).map((r: any, idx: number) => [
+      { text: String(idx + 1), color: MUTED },
       { text: r.name, bold: true },
       { text: String(r.activeLeads) },
       { text: String(r.newLeads) },
@@ -450,7 +451,8 @@ export async function generateWorkReportPdf(report: any): Promise<Uint8Array> {
     writer.drawTable(
       report.scopeAll ? "Team Performance" : "Employee Performance",
       [
-        { label: "Employee", width: 158 },
+        { label: "#", width: 24, align: "right" },
+        { label: "Employee", width: 134 },
         { label: "Active", width: 48, align: "right" },
         { label: "New", width: 44, align: "right" },
         { label: "Activity", width: 54, align: "right" },
@@ -556,10 +558,12 @@ export async function generateWorkReportPdf(report: any): Promise<Uint8Array> {
   writer.drawTable(
     "Activity Breakdown",
     [
-      { label: "Activity Type", width: CONTENT_W - 80 },
+      { label: "#", width: 24, align: "right" },
+      { label: "Activity Type", width: CONTENT_W - 104 },
       { label: "Count", width: 80, align: "right" }
     ],
-    (report.activityBreakdown || []).map((a: any) => [
+    (report.activityBreakdown || []).map((a: any, idx: number) => [
+      { text: String(idx + 1), color: MUTED },
       { text: formatActivityType(a.type) },
       { text: String(a.count), bold: true }
     ]),
@@ -571,12 +575,14 @@ export async function generateWorkReportPdf(report: any): Promise<Uint8Array> {
   writer.drawTable(
     "Priority Follow-ups",
     [
-      { label: "Lead", width: 170 },
-      { label: "Task", width: 175 },
+      { label: "#", width: 24, align: "right" },
+      { label: "Lead", width: 156 },
+      { label: "Task", width: 165 },
       { label: "Due", width: 112 },
       { label: "Status", width: CONTENT_W - 457, align: "right" }
     ],
-    (report.priorityFollowUps || []).slice(0, priorityLimit).map((f: any) => [
+    (report.priorityFollowUps || []).slice(0, priorityLimit).map((f: any, idx: number) => [
+      { text: String(idx + 1), color: MUTED },
       { text: f.leadName, bold: true },
       { text: f.title },
       { text: formatDateTime(f.dueDate, report.timeZone) },
@@ -592,12 +598,14 @@ export async function generateWorkReportPdf(report: any): Promise<Uint8Array> {
       writer.drawTable(
         "Daily Breakdown",
         [
-          { label: "Date", width: CONTENT_W - 270 },
+          { label: "#", width: 24, align: "right" },
+          { label: "Date", width: CONTENT_W - 294 },
           { label: "New Leads", width: 90, align: "right" },
           { label: "Activities", width: 90, align: "right" },
           { label: "Completed", width: 90, align: "right" }
         ],
-        report.dailyBreakdown.map((d: any) => [
+        report.dailyBreakdown.map((d: any, idx: number) => [
+          { text: String(idx + 1), color: MUTED },
           { text: d.date, bold: true },
           { text: String(d.newLeads) },
           { text: String(d.activities) },
@@ -610,13 +618,15 @@ export async function generateWorkReportPdf(report: any): Promise<Uint8Array> {
     writer.drawTable(
       "New Leads in Period",
       [
-        { label: "Lead", width: 120 },
-        { label: "Pipeline", width: 95 },
-        { label: "Stage", width: 100 },
+        { label: "#", width: 24, align: "right" },
+        { label: "Lead", width: 106 },
+        { label: "Pipeline", width: 92 },
+        { label: "Stage", width: 93 },
         { label: "Contact", width: report.scopeAll ? 125 : CONTENT_W - 315 },
         ...(report.scopeAll ? [{ label: "Assigned", width: CONTENT_W - 440 }] : [])
       ],
-      (report.newLeadsList || []).map((l: any) => [
+      (report.newLeadsList || []).map((l: any, idx: number) => [
+        { text: String(idx + 1), color: MUTED },
         { text: l.name, bold: true },
         { text: l.pipelineName },
         { text: l.stageLabel },
@@ -629,13 +639,15 @@ export async function generateWorkReportPdf(report: any): Promise<Uint8Array> {
     writer.drawTable(
       "Activity Log",
       [
-        { label: isDaily ? "Time" : "Date / Time", width: 98 },
-        ...(report.scopeAll ? [{ label: "User", width: 88 }] : []),
-        { label: "Activity", width: 102 },
-        { label: "Lead", width: 105 },
-        { label: "Details", width: CONTENT_W - (report.scopeAll ? 393 : 305) }
+        { label: "#", width: 24, align: "right" },
+        { label: isDaily ? "Time" : "Date / Time", width: 94 },
+        ...(report.scopeAll ? [{ label: "User", width: 82 }] : []),
+        { label: "Activity", width: 96 },
+        { label: "Lead", width: 97 },
+        { label: "Details", width: CONTENT_W - (report.scopeAll ? 393 : 311) }
       ],
-      (report.activitiesList || []).map((a: any) => [
+      (report.activitiesList || []).map((a: any, idx: number) => [
+        { text: String(idx + 1), color: MUTED },
         { text: isDaily ? formatTime(a.createdAt, report.timeZone) : formatDateTime(a.createdAt, report.timeZone) },
         ...(report.scopeAll ? [{ text: a.userName }] : []),
         { text: formatActivityType(a.type) },

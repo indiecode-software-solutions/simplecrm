@@ -1224,14 +1224,18 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     return () => clearInterval(interval);
   }, []);
 
-  // Helper to get active follow-up for a lead
+  // Helper to get active follow-up for a lead (strict lead_id match; fallback to lead_name only for legacy rows without lead_id)
   const getLeadFollowUp = (leadId, leadName, includeCompleted = false) => {
     if (!followUps || followUps.length === 0) return null;
-    const matched = followUps.filter(
-      (f) =>
-        (includeCompleted ? true : f.status === 'pending') &&
-        ((leadId && f.lead_id === leadId) || (leadName && f.lead_name?.toLowerCase() === leadName?.toLowerCase()))
-    );
+    const leadNameLower = leadName?.toLowerCase();
+    const matched = followUps.filter((f) => {
+      if (!includeCompleted && f.status !== 'pending') return false;
+      if (f.lead_id && leadId) return String(f.lead_id) === String(leadId);
+      if (!f.lead_id && leadNameLower && f.lead_name) {
+        return f.lead_name.toLowerCase() === leadNameLower;
+      }
+      return false;
+    });
     if (matched.length === 0) return null;
     return matched.sort((a, b) => new Date(a.due_date) - new Date(b.due_date))[0];
   };
@@ -1251,11 +1255,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         targetName &&
         f.created_by.trim().toLowerCase() === targetName;
 
-      const matchedLead = leads.find(
-        (l) =>
-          (f.lead_id && l.id === f.lead_id) ||
-          (f.lead_name && l.name?.toLowerCase() === f.lead_name?.toLowerCase())
-      );
+      const matchedLead = f.lead_id
+        ? leads.find((l) => String(l.id) === String(f.lead_id))
+        : f.lead_name
+          ? leads.find((l) => l.name?.toLowerCase() === f.lead_name?.toLowerCase())
+          : null;
       const isAssignedLead = matchedLead ? isLeadAssignedToUser(matchedLead, targetUser) : false;
       return isCreatedByTarget || isAssignedLead;
     };
@@ -1306,9 +1310,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     doneItems.sort((a, b) => new Date(b.completed_at || b.due_date) - new Date(a.completed_at || a.due_date));
 
     const resolveToLead = (item) => {
-      const matched = leads.find(
-        (l) => (item.lead_id && l.id === item.lead_id) || (item.lead_name && l.name?.toLowerCase() === item.lead_name?.toLowerCase())
-      );
+      const matched = item.lead_id
+        ? leads.find((l) => String(l.id) === String(item.lead_id))
+        : item.lead_name
+          ? leads.find((l) => l.name?.toLowerCase() === item.lead_name?.toLowerCase())
+          : null;
       if (matched) return matched;
       return {
         id: item.lead_id || item.id,
@@ -2490,7 +2496,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         followUps
           .filter((f) => {
             const hasValidId = f.lead_id && uuidRegex.test(f.lead_id);
-            if (hasValidId && existingIds.has(f.lead_id)) return false;
+            if (hasValidId) return false;
             const n = String(f.lead_name || '').trim().toLowerCase();
             return n && !existingNames.has(n);
           })

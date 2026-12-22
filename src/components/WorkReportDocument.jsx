@@ -66,7 +66,11 @@ function renderTableBlock(block, rows, continued) {
               <thead>
                 <tr>
                   {block.headers.map((h) => (
-                    <th key={h.key} style={h.align === 'right' ? { textAlign: 'right' } : undefined}>
+                    <th
+                      key={h.key}
+                      className={h.key === 'srNo' ? 'is-sr-no' : undefined}
+                      style={h.align === 'right' ? { textAlign: 'right' } : undefined}
+                    >
                       {h.label}
                     </th>
                   ))}
@@ -111,23 +115,26 @@ function renderLeadGroupsBlock(block, groupChunks, continued) {
                     <colgroup>
                       {block.scopeAll ? (
                         <>
+                          <col style={{ width: '5%' }} />
                           <col style={{ width: '20%' }} />
-                          <col style={{ width: '27%' }} />
+                          <col style={{ width: '29%' }} />
                           <col style={{ width: '17%' }} />
+                          <col style={{ width: '15%' }} />
                           <col style={{ width: '14%' }} />
-                          <col style={{ width: '22%' }} />
                         </>
                       ) : (
                         <>
+                          <col style={{ width: '6%' }} />
                           <col style={{ width: '24%' }} />
-                          <col style={{ width: '32%' }} />
+                          <col style={{ width: '35%' }} />
                           <col style={{ width: '19%' }} />
-                          <col style={{ width: '25%' }} />
+                          <col style={{ width: '16%' }} />
                         </>
                       )}
                     </colgroup>
                     <thead>
                       <tr>
+                        <th className="is-sr-no">#</th>
                         <th>Lead</th>
                         <th>Contact</th>
                         <th>Stage</th>
@@ -330,6 +337,7 @@ function buildReportModel(report, userId) {
       title: report.scopeAll ? 'Team Performance' : 'Employee Performance',
       emptyText: 'No employee performance data for this period.',
       headers: [
+        { key: 'srNo', label: '#' },
         { key: 'employee', label: 'Employee' },
         { key: 'active', label: 'Active Leads', align: 'right' },
         { key: 'new', label: 'New Leads', align: 'right' },
@@ -343,10 +351,11 @@ function buildReportModel(report, userId) {
         { key: 'lost', label: 'Lost', align: 'right' },
         { key: 'completion', label: 'Completion', align: 'right' }
       ],
-      rows: performanceRows.map((row) => ({
+      rows: performanceRows.map((row, idx) => ({
         key: String(row.id),
         nodes: (
           <tr data-row-group={String(row.id)}>
+            <td className="is-sr-no">{idx + 1}</td>
             <td>
               <div style={{ fontWeight: 600, color: '#0f172a' }}>{row.name}</div>
               <div style={{ fontSize: 11, color: '#64748b' }}>{row.role === 'admin' ? 'Admin' : 'Member'}</div>
@@ -400,6 +409,7 @@ function buildReportModel(report, userId) {
     title: 'Activity Breakdown',
     emptyText: 'No activities logged in this period.',
     headers: [
+      { key: 'srNo', label: '#' },
       { key: 'type', label: 'Activity Type' },
       { key: 'count', label: 'Count', align: 'right' }
     ],
@@ -407,6 +417,7 @@ function buildReportModel(report, userId) {
       key: `${item.type}-${idx}`,
       nodes: (
         <tr data-row-group={`${item.type}-${idx}`}>
+          <td className="is-sr-no">{idx + 1}</td>
           <td>{formatActivityType(item.type)}</td>
           <td className="is-num">{item.count}</td>
         </tr>
@@ -420,15 +431,17 @@ function buildReportModel(report, userId) {
     title: 'Priority Follow-ups',
     emptyText: 'No overdue or due follow-ups in this period.',
     headers: [
+      { key: 'srNo', label: '#' },
       { key: 'lead', label: 'Lead' },
       { key: 'due', label: 'Due' },
       { key: 'status', label: 'Status', align: 'right' }
     ],
-    rows: report.priorityFollowUps.slice(0, meta.mode === 'basic' ? 8 : 25).map((f) => ({
+    rows: report.priorityFollowUps.slice(0, meta.mode === 'basic' ? 8 : 25).map((f, idx) => ({
       key: String(f.id),
       nodes: (
         <>
           <tr className="report-followup-main-row" data-row-group={String(f.id)}>
+            <td className="is-sr-no">{idx + 1}</td>
             <td style={{ fontWeight: 500, color: '#0f172a' }}>{f.leadName}</td>
             <td style={{ whiteSpace: 'nowrap' }}>{formatDateTime(f.dueDate, report.timeZone)}</td>
             <td style={{ textAlign: 'right' }}>
@@ -440,6 +453,7 @@ function buildReportModel(report, userId) {
             </td>
           </tr>
           <tr className="report-followup-task-row" data-row-group={String(f.id)}>
+            <td className="is-sr-no" />
             <td colSpan={3}>{f.title}</td>
           </tr>
         </>
@@ -454,15 +468,17 @@ function buildReportModel(report, userId) {
       title: 'Daily Breakdown',
       emptyText: '',
       headers: [
+        { key: 'srNo', label: '#' },
         { key: 'date', label: 'Date' },
         { key: 'newLeads', label: 'New Leads', align: 'right' },
         { key: 'activities', label: 'Activities', align: 'right' },
         { key: 'completed', label: 'Completed Follow-ups', align: 'right' }
       ],
-      rows: report.dailyBreakdown.map((day) => ({
+      rows: report.dailyBreakdown.map((day, idx) => ({
         key: day.date,
         nodes: (
           <tr data-row-group={day.date}>
+            <td className="is-sr-no">{idx + 1}</td>
             <td style={{ fontWeight: 500, color: '#0f172a' }}>{day.date}</td>
             <td className="is-num">{day.newLeads}</td>
             <td className="is-num">{day.activities}</td>
@@ -497,12 +513,13 @@ function buildReportModel(report, userId) {
           key: group.pipelineName,
           pipelineName: group.pipelineName,
           totalCount: countLabel(group.leads.length, 'lead', 'leads'),
-          leads: group.leads.map((lead) => {
+          leads: group.leads.map((lead, idx) => {
             const rowKey = `${group.pipelineName}-${lead.id}`;
             return {
               key: rowKey,
               node: (
                 <tr data-row-group={rowKey}>
+                  <td className="is-sr-no">{idx + 1}</td>
                   <td style={{ fontWeight: 500, color: '#0f172a' }}>{lead.name}</td>
                   <td>
                     <div className="report-contact-line">{lead.phone || '—'}</div>
@@ -511,9 +528,19 @@ function buildReportModel(report, userId) {
                   <td>{lead.stageLabel || '—'}</td>
                   {report.scopeAll && <td>{lead.assignedTo}</td>}
                   <td style={{ whiteSpace: 'nowrap' }}>
-                    {isDailyReport
-                      ? formatTime(lead.createdAt, report.timeZone)
-                      : formatDateTime(lead.createdAt, report.timeZone)}
+                    {isDailyReport ? (
+                      formatTime(lead.createdAt, report.timeZone)
+                    ) : (() => {
+                      const parts = formatDateTime(lead.createdAt, report.timeZone).split(/,\s*/);
+                      return parts.length >= 2 ? (
+                        <>
+                          <div className="report-contact-line">{parts[0]}</div>
+                          <div className="report-contact-line" style={{ color: '#64748b' }}>{parts.slice(1).join(', ')}</div>
+                        </>
+                      ) : (
+                        parts[0]
+                      );
+                    })()}
                   </td>
                 </tr>
               )
@@ -529,16 +556,18 @@ function buildReportModel(report, userId) {
       title: 'Activity Log',
       emptyText: 'No activities logged in this period.',
       headers: [
+        { key: 'srNo', label: '#' },
         { key: 'time', label: isDailyReport ? 'Time' : 'Date / Time' },
         ...(report.scopeAll ? [{ key: 'user', label: 'User' }] : []),
         { key: 'activity', label: 'Activity' },
         { key: 'lead', label: 'Lead' },
         { key: 'details', label: 'Details' }
       ],
-      rows: report.activitiesList.map((activity) => ({
+      rows: report.activitiesList.map((activity, idx) => ({
         key: String(activity.id),
         nodes: (
           <tr data-row-group={String(activity.id)}>
+            <td className="is-sr-no">{idx + 1}</td>
             <td style={{ whiteSpace: 'nowrap' }}>
               {isDailyReport
                 ? formatTime(activity.createdAt, report.timeZone)
@@ -559,15 +588,17 @@ function buildReportModel(report, userId) {
       title: 'Completed Follow-ups',
       emptyText: 'No follow-ups completed in this period.',
       headers: [
+        { key: 'srNo', label: '#' },
         { key: 'lead', label: 'Lead' },
         { key: 'task', label: 'Task' },
         { key: 'completed', label: 'Completed' },
         ...(report.scopeAll ? [{ key: 'by', label: 'By' }] : [])
       ],
-      rows: report.completedFollowUps.map((f) => ({
+      rows: report.completedFollowUps.map((f, idx) => ({
         key: String(f.id),
         nodes: (
           <tr data-row-group={String(f.id)}>
+            <td className="is-sr-no">{idx + 1}</td>
             <td style={{ fontWeight: 500, color: '#0f172a' }}>{f.leadName}</td>
             <td>{f.title}</td>
             <td>{formatDateTime(f.completedAt, report.timeZone)}</td>
@@ -583,15 +614,17 @@ function buildReportModel(report, userId) {
       title: 'Pending & Overdue Follow-ups',
       emptyText: 'No pending or overdue follow-ups.',
       headers: [
+        { key: 'srNo', label: '#' },
         { key: 'lead', label: 'Lead' },
         { key: 'due', label: 'Due' },
         { key: 'status', label: 'Status', align: 'right' }
       ],
-      rows: report.pendingFollowUps.map((f) => ({
+      rows: report.pendingFollowUps.map((f, idx) => ({
         key: String(f.id),
         nodes: (
           <>
             <tr className="report-followup-main-row" data-row-group={String(f.id)}>
+              <td className="is-sr-no">{idx + 1}</td>
               <td style={{ fontWeight: 500, color: '#0f172a' }}>{f.leadName}</td>
               <td style={{ whiteSpace: 'nowrap' }}>{formatDateTime(f.dueDate, report.timeZone)}</td>
               <td style={{ textAlign: 'right' }}>
@@ -603,6 +636,7 @@ function buildReportModel(report, userId) {
               </td>
             </tr>
             <tr className="report-followup-task-row" data-row-group={String(f.id)}>
+              <td className="is-sr-no" />
               <td colSpan={3}>{f.title}</td>
             </tr>
           </>

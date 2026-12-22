@@ -1,766 +1,935 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  StickyNote,
+  Calendar,
+  Check,
+  ChevronDown,
+  Flag,
+  Ghost,
+  ListTodo,
+  Pencil,
   Plus,
   Search,
-  Pin,
   Trash2,
-  CheckSquare,
-  Square,
-  AlignLeft,
-  X,
-  Palette,
-  Check,
-  Filter,
-  ChevronDown
+  X
 } from 'lucide-react';
 import {
-  fetchStickyNotes,
-  createStickyNote,
-  updateStickyNote,
-  deleteStickyNote,
-  getCachedNotes,
-  STICKY_COLORS,
-  DEFAULT_COLOR
+  createTask,
+  dateKeyToIso,
+  deleteTask,
+  fetchTasks,
+  formatDoneLabel,
+  getCachedTasks,
+  getColumnPatch,
+  getDateKeyOffset,
+  getPriorityWeight,
+  getTaskColumn,
+  getTaskColumns,
+  getTaskDueInfo,
+  getTodayDateKey,
+  isoToDateKey,
+  setTaskColumnLabel,
+  subscribeToTaskChanges,
+  unsubscribeFromTaskChanges,
+  updateTask
 } from '../lib/todos';
+import { getActiveCompanyId } from '../lib/tenant';
 import '../styles/todos.css';
 
+const COLUMN_EMPTY_LABELS = {
+  todo: 'No tasks to do',
+  working: 'No tasks in progress',
+  done: 'No tasks done yet'
+};
+
+const COLUMN_ORDER = ['todo', 'working', 'done'];
+
+function compareDueDates(a, b) {
+  const aKey = isoToDateKey(a.dueDate);
+  const bKey = isoToDateKey(b.dueDate);
+  if (aKey && bKey && aKey !== bKey) return aKey.localeCompare(bKey);
+  if (aKey && !bKey) return -1;
+  if (!aKey && bKey) return 1;
+  return 0;
+}
+
+function comparePriority(a, b) {
+  return getPriorityWeight(b.priority) - getPriorityWeight(a.priority);
+}
+
+function compareCreated(a, b) {
+  return new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime();
+}
+
+function getCaretOffsetFromPoint(x, y) {
+  if (typeof document === 'undefined') return null;
+  try {
+    if (typeof document.caretRangeFromPoint === 'function') {
+      const range = document.caretRangeFromPoint(x, y);
+      if (range?.startContainer?.nodeType === Node.TEXT_NODE) {
+        return range.startOffset;
+      }
+    }
+    if (typeof document.caretPositionFromPoint === 'function') {
+      const position = document.caretPositionFromPoint(x, y);
+      if (position?.offsetNode?.nodeType === Node.TEXT_NODE) {
+        return position.offset;
+      }
+    }
+  } catch {
+    // Fall back to the end of the title below.
+  }
+  return null;
+}
+
 export default function TodosView({ currentUser }) {
-  // Ensure there is always at least one note initially
-  const [notes, setNotes] = useState(() => {
-    const cached = getCachedNotes();
-    if (cached.length > 0) return cached;
-    return [
-      {
-        id: `note-${Date.now()}`,
-        title: '',
-        content: '',
-        isChecklist: false,
-        checklist: [],
-        color: DEFAULT_COLOR,
-        isPinned: false,
-        createdAt: new Date().toISOString(),
-        createdBy: currentUser?.name || 'Me'
-      }
-    ];
-  });
-
-  const [isLoading, setIsLoading] = useState(false);
+  const [tasks, setTasks] = useState(() => getCachedTasks());
+  const [, setColumnVersion] = useState(0);
+  const columns = getTaskColumns();
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeColorFilter, setActiveColorFilter] = useState('all'); // 'all' | colorId
-  const [onlyPinned, setOnlyPinned] = useState(false);
-  const [openColorDropdownId, setOpenColorDropdownId] = useState(null);
-  const [newlyAddedNoteId, setNewlyAddedNoteId] = useState(null);
 
-  // Mobile specific search bar toggle & filter dropdown states
-  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
-  const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false);
-  const filterDropdownRef = useRef(null);
-  const mobileSearchInputRef = useRef(null);
+  const [editingTaskId, setEditingTaskId] = useState(null);
+  const [editingTitle, setEditingTitle] = useState('');
+  const editCancelledRef = useRef(false);
+  const inlineTitleInputRef = useRef(null);
+  const inlineTitleCaretRef = useRef(null);
+  const cardDateInputRefs = useRef({});
 
-  // Auto-focus mobile search input when opened
+  const [renamingColumnId, setRenamingColumnId] = useState(null);
+  const [renameValue, setRenameValue] = useState('');
+  const renameCancelledRef = useRef(false);
+
+  const [draggedTaskId, setDraggedTaskId] = useState(null);
+  const [dragOverColumn, setDragOverColumn] = useState(null);
+  const [animatingTasks, setAnimatingTasks] = useState({});
+  const justDraggedRef = useRef(false);
+  const [openStageTaskId, setOpenStageTaskId] = useState(null);
+  const [stageMenuDirection, setStageMenuDirection] = useState('down');
+
+  const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+  const [quickTitle, setQuickTitle] = useState('');
+  const [quickDueKey, setQuickDueKey] = useState(''); // '' | today | tomorrow
+  const [quickPriority, setQuickPriority] = useState('medium'); // 'medium' | 'high' | 'urgent'
+  const boardRef = useRef(null);
+  const quickInputRef = useRef(null);
+  const quickDateInputRef = useRef(null);
+
+  // Keeps due-date badges and sorting accurate as the day rolls over.
+  const [todayKey, setTodayKey] = useState(() => getTodayDateKey());
   useEffect(() => {
-    if (isMobileSearchOpen && mobileSearchInputRef.current) {
-      mobileSearchInputRef.current.focus();
-    }
-  }, [isMobileSearchOpen]);
-
-  // Close filter dropdown on outside click
-  useEffect(() => {
-    const handleOutsideClick = (e) => {
-      if (filterDropdownRef.current && !filterDropdownRef.current.contains(e.target)) {
-        setIsFilterDropdownOpen(false);
-      }
+    const refreshTodayKey = () => setTodayKey(getTodayDateKey());
+    const interval = setInterval(refreshTodayKey, 60000);
+    document.addEventListener('visibilitychange', refreshTodayKey);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshTodayKey);
     };
-    if (isFilterDropdownOpen) {
-      document.addEventListener('mousedown', handleOutsideClick);
-    }
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [isFilterDropdownOpen]);
-
-  // Close color dropdown when clicking outside
-  useEffect(() => {
-    const handleGlobalClick = () => {
-      setOpenColorDropdownId(null);
-    };
-    window.addEventListener('click', handleGlobalClick);
-    return () => window.removeEventListener('click', handleGlobalClick);
   }, []);
 
-  // Load notes on mount and ensure at least 1 note exists
+  // Load tasks + live updates from other sessions/devices
   useEffect(() => {
     let isMounted = true;
-    async function loadData() {
-      try {
-        const data = await fetchStickyNotes();
-        if (isMounted) {
-          if (!data || data.length === 0) {
-            setNotes((prev) => {
-              if (prev && prev.length > 0) return prev;
-              const blank = createStickyNote({
-                title: '',
-                content: '',
-                isChecklist: false,
-                checklist: [],
-                color: DEFAULT_COLOR,
-                isPinned: false,
-                currentUser
-              });
-              return [blank];
-            });
-          } else {
-            // Safely merge with any notes added locally while fetch was in-flight
-            setNotes((prev) => {
-              const fetchedIds = new Set(data.map((d) => d.id));
-              const localPending = prev.filter((p) => !fetchedIds.has(p.id));
-              return [...data, ...localPending];
-            });
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load sticky notes:', err);
-      }
-    }
-    loadData();
+
+    const loadTasks = async () => {
+      const data = await fetchTasks();
+      if (isMounted) setTasks(data);
+    };
+
+    loadTasks();
+
+    const companyId = getActiveCompanyId();
+    const channel = subscribeToTaskChanges(companyId, () => {
+      loadTasks();
+    });
+
+    const handlePullRefresh = () => {
+      loadTasks();
+    };
+    window.addEventListener('crm-pull-refresh', handlePullRefresh);
+
     return () => {
       isMounted = false;
+      window.removeEventListener('crm-pull-refresh', handlePullRefresh);
+      unsubscribeFromTaskChanges(channel);
     };
   }, []);
 
-  // Filtered notes
-  const filteredNotes = useMemo(() => {
-    let result = [...notes];
+  // Close the card status dropdown on outside click.
+  useEffect(() => {
+    if (!openStageTaskId) return;
+    const handleOutsideClick = () => setOpenStageTaskId(null);
+    window.addEventListener('click', handleOutsideClick);
+    return () => window.removeEventListener('click', handleOutsideClick);
+  }, [openStageTaskId]);
 
-    // Text search
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      result = result.filter((n) => {
-        const titleMatch = (n.title || '').toLowerCase().includes(q);
-        const contentMatch = (n.content || '').toLowerCase().includes(q);
-        const checklistMatch = n.isChecklist && (n.checklist || []).some((item) => (item.text || '').toLowerCase().includes(q));
-        return titleMatch || contentMatch || checklistMatch;
-      });
-    }
+  // Grow the inline title editor as the title wraps while typing.
+  useLayoutEffect(() => {
+    const el = inlineTitleInputRef.current;
+    if (!el || !editingTaskId) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [editingTaskId, editingTitle]);
 
-    // Color filter
-    if (activeColorFilter !== 'all') {
-      result = result.filter((n) => n.color === activeColorFilter);
-    }
+  // Start editing at the clicked character, or at the end when unavailable.
+  useLayoutEffect(() => {
+    const el = inlineTitleInputRef.current;
+    if (!el || !editingTaskId) return;
+    const clickedOffset = inlineTitleCaretRef.current;
+    inlineTitleCaretRef.current = null;
+    const caret = typeof clickedOffset === 'number'
+      ? Math.min(Math.max(clickedOffset, 0), el.value.length)
+      : el.value.length;
+    el.focus();
+    el.setSelectionRange(caret, caret);
+  }, [editingTaskId]);
 
-    // Pinned filter
-    if (onlyPinned) {
-      result = result.filter((n) => n.isPinned);
-    }
+  const filteredTasks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return tasks;
+    return tasks.filter(
+      (task) =>
+        (task.title || '').toLowerCase().includes(q) ||
+        (task.description || '').toLowerCase().includes(q)
+    );
+  }, [tasks, searchQuery]);
 
-    // Sort: Pinned first, then chronological order (one after one)
-    result.sort((a, b) => {
-      if (a.isPinned && !b.isPinned) return -1;
-      if (!a.isPinned && b.isPinned) return 1;
-      const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-      return timeA - timeB;
+  const draggedTask = useMemo(() => {
+    if (!draggedTaskId) return null;
+    return tasks.find((task) => task.id === draggedTaskId) || null;
+  }, [draggedTaskId, tasks]);
+
+  const columnTasks = useMemo(() => {
+    const grouped = { todo: [], working: [], done: [] };
+
+    filteredTasks.forEach((task) => {
+      const columnId = getTaskColumn(task);
+      if (!grouped[columnId]) grouped[columnId] = [];
+      grouped[columnId].push(task);
     });
 
-    return result;
-  }, [notes, searchQuery, activeColorFilter, onlyPinned]);
+    Object.keys(grouped).forEach((colId) => {
+      if (colId === 'done') {
+        grouped[colId].sort((a, b) => {
+          const aTime = new Date(a.completedAt || a.createdAt || 0).getTime();
+          const bTime = new Date(b.completedAt || b.createdAt || 0).getTime();
+          return bTime - aTime;
+        });
+      } else {
+        grouped[colId].sort((a, b) => compareDueDates(a, b) || comparePriority(a, b) || compareCreated(a, b));
+      }
+    });
 
-  // Instant direct creation of a blank note (0ms UI latency)
-  const handleAddNewNote = (type = 'note', color = DEFAULT_COLOR) => {
-    // Clear any active search or pinned filter so the new note is visible immediately
-    if (searchQuery) setSearchQuery('');
-    if (onlyPinned) setOnlyPinned(false);
+    return grouped;
+  }, [filteredTasks]);
 
-    const isCheck = type === 'checklist';
-    const note = createStickyNote({
-      title: '',
-      content: '',
-      isChecklist: isCheck,
-      checklist: isCheck ? [{ id: `item-${Date.now()}`, text: '', completed: false }] : [],
-      color: activeColorFilter !== 'all' ? activeColorFilter : color,
-      isPinned: false,
+  const startInlineEdit = (task, caretOffset = null) => {
+    editCancelledRef.current = false;
+    inlineTitleCaretRef.current = caretOffset;
+    setEditingTaskId(task.id);
+    setEditingTitle(task.title || '');
+  };
+
+  const commitInlineEdit = (task) => {
+    if (editingTaskId !== task.id) return;
+    if (editCancelledRef.current) {
+      editCancelledRef.current = false;
+      setEditingTaskId(null);
+      setEditingTitle('');
+      return;
+    }
+    const trimmed = editingTitle.trim();
+    if (trimmed && trimmed !== (task.title || '')) {
+      applyTaskChanges(task.id, { title: trimmed });
+    }
+    setEditingTaskId(null);
+    setEditingTitle('');
+  };
+
+  const handleInlineEditKeyDown = (e, task) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.currentTarget.blur();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      editCancelledRef.current = true;
+      setEditingTaskId(null);
+      setEditingTitle('');
+    }
+  };
+
+  const handleCyclePriority = (task) => {
+    const current = task.priority || 'medium';
+    const next = current === 'medium' || current === 'low' ? 'high' : current === 'high' ? 'urgent' : 'medium';
+    applyTaskChanges(task.id, { priority: next });
+  };
+
+  const openCardDatePicker = (taskId) => {
+    const el = cardDateInputRefs.current[taskId];
+    if (!el) return;
+    if (typeof el.showPicker === 'function') {
+      try {
+        el.showPicker();
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+    el.focus();
+    el.click();
+  };
+
+  const applyTaskChanges = useCallback((id, changes) => {
+    setTasks((prev) =>
+      prev.map((task) => {
+        if (task.id !== id) return task;
+        const next = { ...task, ...changes };
+        if (next.completed) {
+          next.stageId = 'done';
+          if (!next.completedAt) next.completedAt = new Date().toISOString();
+        } else if (changes.completed === false) {
+          next.completedAt = null;
+          if (next.stageId === 'done') next.stageId = 'todo';
+        }
+        return next;
+      })
+    );
+    updateTask(id, changes);
+  }, []);
+
+  const handleMove = useCallback(
+    (task, targetColumn) => {
+      const currentColumn = getTaskColumn(task);
+      if (currentColumn === targetColumn) return;
+
+      const changes = getColumnPatch(task, targetColumn);
+      const currentIndex = COLUMN_ORDER.indexOf(currentColumn);
+      const targetIndex = COLUMN_ORDER.indexOf(targetColumn);
+      const direction = targetIndex >= currentIndex ? 'right' : 'left';
+
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        applyTaskChanges(task.id, changes);
+        return;
+      }
+
+      // Match the leads board: slide the card out of its current column, move
+      // it, then slide it into the target column.
+      setAnimatingTasks((prev) => ({
+        ...prev,
+        [task.id]: { direction, phase: 'exit' }
+      }));
+
+      setTimeout(() => {
+        applyTaskChanges(task.id, changes);
+        setAnimatingTasks((prev) => ({
+          ...prev,
+          [task.id]: { direction, phase: 'enter' }
+        }));
+
+        setTimeout(() => {
+          setAnimatingTasks((prev) => {
+            const next = { ...prev };
+            delete next[task.id];
+            return next;
+          });
+        }, 260);
+      }, 220);
+    },
+    [applyTaskChanges]
+  );
+
+  /* --------------------------- Column renaming --------------------------- */
+
+  const startColumnRename = (col) => {
+    renameCancelledRef.current = false;
+    setRenamingColumnId(col.id);
+    setRenameValue(col.label);
+  };
+
+  const commitColumnRename = () => {
+    if (!renamingColumnId) return;
+    if (renameCancelledRef.current) {
+      renameCancelledRef.current = false;
+      return;
+    }
+    const columnId = renamingColumnId;
+    const nextLabel = renameValue;
+    setTaskColumnLabel(columnId, nextLabel);
+    setColumnVersion((v) => v + 1);
+    setRenamingColumnId(null);
+    setRenameValue('');
+  };
+
+  const handleRenameKeyDown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.currentTarget.blur();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      renameCancelledRef.current = true;
+      setRenamingColumnId(null);
+      setRenameValue('');
+    }
+  };
+
+  const handleDeleteTask = (id) => {
+    deleteTask(id);
+    setTasks((prev) => prev.filter((task) => task.id !== id));
+    if (editingTaskId === id) {
+      setEditingTaskId(null);
+      setEditingTitle('');
+    }
+  };
+
+  /* ----------------------------- Drag & Drop ----------------------------- */
+
+  const handleDragStart = (e, task) => {
+    if (window.matchMedia('(max-width: 768px)').matches) {
+      e.preventDefault();
+      return;
+    }
+    if (e.target.closest('button, input, textarea, select, a')) {
+      e.preventDefault();
+      return;
+    }
+    setDraggedTaskId(task.id);
+    setOpenStageTaskId(null);
+    justDraggedRef.current = true;
+    e.dataTransfer.setData('text/plain', task.id);
+    e.dataTransfer.effectAllowed = 'move';
+
+    const cardElement = e.currentTarget;
+    if (cardElement && e.dataTransfer.setDragImage) {
+      const rect = cardElement.getBoundingClientRect();
+      const offsetX = Math.min(Math.max(20, e.clientX - rect.left), rect.width - 20);
+      const offsetY = Math.min(Math.max(16, e.clientY - rect.top), rect.height - 16);
+      e.dataTransfer.setDragImage(cardElement, offsetX, offsetY);
+    }
+  };
+
+  const handleDragEnd = () => {
+    setDraggedTaskId(null);
+    setDragOverColumn(null);
+    setTimeout(() => {
+      justDraggedRef.current = false;
+    }, 150);
+  };
+
+  const handleColumnDragOver = (e, columnId) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverColumn !== columnId) setDragOverColumn(columnId);
+  };
+
+  const handleColumnDragLeave = (e, columnId) => {
+    if (e.currentTarget.contains(e.relatedTarget)) return;
+    if (dragOverColumn === columnId) setDragOverColumn(null);
+  };
+
+  const handleColumnDrop = (e, columnId) => {
+    e.preventDefault();
+    const taskId = e.dataTransfer.getData('text/plain') || draggedTaskId;
+    setDragOverColumn(null);
+    setDraggedTaskId(null);
+    const task = tasks.find((item) => item.id === taskId);
+    if (task) handleMove(task, columnId);
+  };
+
+  /* ------------------------------- Render -------------------------------- */
+
+  const renderCard = (task) => {
+    const dueInfo = getTaskDueInfo(task.dueDate, todayKey);
+    const priority = task.priority || 'medium';
+    const showDueBadge = task.completed || dueInfo.tone !== 'none';
+    const isEditing = editingTaskId === task.id;
+    const dueDateValue = isoToDateKey(task.dueDate) || '';
+    const currentColumnId = getTaskColumn(task);
+    const currentColumnLabel =
+      columns.find((col) => col.id === currentColumnId)?.label || 'To Do';
+    const isStageMenuOpen = openStageTaskId === task.id;
+    const animation = animatingTasks[task.id];
+    let animationClass = '';
+    if (animation?.phase === 'exit') {
+      animationClass = animation.direction === 'right' ? 'todo-card-slide-out-right' : 'todo-card-slide-out-left';
+    } else if (animation?.phase === 'enter') {
+      animationClass = animation.direction === 'right' ? 'todo-card-slide-in-right' : 'todo-card-slide-in-left';
+    }
+
+    return (
+      <article
+        key={task.id}
+        className={`todo-card ${animationClass} ${task.completed ? 'is-done' : ''} ${draggedTaskId === task.id ? 'is-dragging' : ''} ${!task.completed && dueInfo.tone === 'overdue' ? 'is-overdue' : ''} ${isStageMenuOpen ? 'is-stage-menu-open' : ''}`}
+        draggable={!isEditing}
+        onDragStart={(e) => handleDragStart(e, task)}
+        onDragEnd={handleDragEnd}
+      >
+        <div className="todo-card-body-area">
+          {isEditing ? (
+            <textarea
+              ref={inlineTitleInputRef}
+              className="todo-card-title-input"
+              value={editingTitle}
+              onChange={(e) => setEditingTitle(e.target.value)}
+              onBlur={() => commitInlineEdit(task)}
+              onKeyDown={(e) => handleInlineEditKeyDown(e, task)}
+              onMouseDown={(e) => e.stopPropagation()}
+              rows={1}
+              maxLength={160}
+              autoFocus
+              aria-label="Edit task title"
+            />
+          ) : (
+            <div
+              className={`todo-card-title ${task.completed ? 'is-done' : ''}`}
+              onClick={(e) => {
+                if (justDraggedRef.current) return;
+                startInlineEdit(task, getCaretOffsetFromPoint(e.clientX, e.clientY));
+              }}
+              title="Click to edit"
+            >
+              {task.title || 'Untitled task'}
+            </div>
+          )}
+        </div>
+
+        <div className="todo-card-footer">
+          <div className="todo-card-footer-date">
+            {task.completed ? (
+              <span className="todo-card-footer-label tone-done">
+                {formatDoneLabel(task.completedAt)}
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={`todo-card-date-btn ${dueInfo.tone !== 'none' ? `tone-${dueInfo.tone}` : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openCardDatePicker(task.id);
+                  }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  title={dueDateValue ? 'Change due date' : 'Set due date'}
+                  aria-label="Set due date"
+                >
+                  <Calendar size={12} strokeWidth={1.9} />
+                  <span>{showDueBadge ? dueInfo.label : 'No date'}</span>
+                </button>
+                <input
+                  ref={(el) => {
+                    if (el) cardDateInputRefs.current[task.id] = el;
+                    else delete cardDateInputRefs.current[task.id];
+                  }}
+                  type="date"
+                  className="todo-quick-date-hidden"
+                  value={dueDateValue}
+                  onChange={(e) => {
+                    const nextKey = e.target.value;
+                    applyTaskChanges(task.id, { dueDate: nextKey ? dateKeyToIso(nextKey) : null });
+                  }}
+                  tabIndex={-1}
+                  aria-hidden="true"
+                />
+              </>
+            )}
+          </div>
+
+          <div className="todo-card-footer-actions">
+            {!task.completed && (
+              <button
+                type="button"
+                className={`todo-card-footer-btn todo-card-footer-flag ${priority === 'high' ? 'prio-high' : priority === 'urgent' ? 'prio-urgent' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleCyclePriority(task);
+                }}
+                onMouseDown={(e) => e.stopPropagation()}
+                title={`Priority: ${priority === 'urgent' ? 'Urgent' : priority === 'high' ? 'High' : 'Normal'} (click to change)`}
+                aria-label="Change priority"
+              >
+                <Flag size={13} strokeWidth={2} />
+              </button>
+            )}
+            <div
+              className="todo-card-stage-dropdown-wrap"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                className={`todo-card-footer-btn todo-card-stage-btn ${isStageMenuOpen ? 'active' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const spaceBelow = window.innerHeight - rect.bottom;
+                  setStageMenuDirection(spaceBelow < 300 ? 'up' : 'down');
+                  setOpenStageTaskId((prev) => (prev === task.id ? null : task.id));
+                }}
+                onMouseDown={(e) => e.stopPropagation()}
+                title="Change status"
+                aria-label={`Change status (currently ${currentColumnLabel})`}
+                aria-haspopup="menu"
+                aria-expanded={isStageMenuOpen}
+              >
+                <span className="todo-card-stage-label">{currentColumnLabel}</span>
+                <ChevronDown size={11} strokeWidth={2} className="todo-card-stage-chevron" />
+              </button>
+
+              {isStageMenuOpen && (
+                <div
+                  className={`todo-card-stage-menu ${stageMenuDirection === 'up' ? 'drop-up' : ''}`}
+                  role="menu"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {columns.map((col) => {
+                    const isCurrent = currentColumnId === col.id;
+                    return (
+                      <button
+                        key={col.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isCurrent}
+                        className={`todo-card-stage-menu-item ${isCurrent ? 'selected' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenStageTaskId(null);
+                          handleMove(task, col.id);
+                        }}
+                      >
+                        <span>{col.label}</span>
+                        {isCurrent && <Check size={12} strokeWidth={2.5} className="todo-card-stage-check" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              className="todo-card-footer-btn todo-card-footer-delete"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleDeleteTask(task.id);
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+              aria-label="Delete task"
+              title="Delete task"
+            >
+              <Trash2 size={14} strokeWidth={1.8} />
+            </button>
+          </div>
+        </div>
+      </article>
+    );
+  };
+
+  const openQuickAdd = () => {
+    setIsQuickAddOpen(true);
+    if (boardRef.current && boardRef.current.scrollLeft > 12) {
+      boardRef.current.scrollTo({ left: 0, behavior: 'smooth' });
+    }
+    requestAnimationFrame(() => {
+      quickInputRef.current?.focus();
+    });
+  };
+
+  const handleQuickAddSubmit = (e) => {
+    if (e) e.preventDefault();
+    const trimmed = quickTitle.trim();
+    if (!trimmed) return;
+
+    const newTask = createTask({
+      title: trimmed,
+      description: '',
+      priority: quickPriority,
+      dueDate: quickDueKey ? dateKeyToIso(quickDueKey) : null,
+      stageId: 'todo',
+      completed: false,
       currentUser
     });
 
-    setNewlyAddedNoteId(note.id);
-    setNotes((prev) => [...prev.filter((n) => n.id !== note.id), note]);
+    setTasks((prev) => [...prev.filter((task) => task.id !== newTask.id), newTask]);
+    setQuickTitle('');
+    setQuickDueKey('');
+    setQuickPriority('medium');
+    requestAnimationFrame(() => {
+      quickInputRef.current?.focus();
+    });
   };
 
-  // Update Note fields
-  const handleUpdate = async (id, changes) => {
-    // Optimistic local state update
-    setNotes((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, ...changes } : n))
-    );
-    await updateStickyNote(id, changes);
-  };
-
-  // Toggle checklist item
-  const handleToggleChecklistItem = async (noteId, itemId) => {
-    const note = notes.find((n) => n.id === noteId);
-    if (!note || !note.checklist) return;
-
-    const updatedChecklist = note.checklist.map((item) =>
-      item.id === itemId ? { ...item, completed: !item.completed } : item
-    );
-
-    handleUpdate(noteId, { checklist: updatedChecklist });
-  };
-
-  // Update checklist item text
-  const handleUpdateChecklistItemText = (noteId, itemId, text) => {
-    const note = notes.find((n) => n.id === noteId);
-    if (!note || !note.checklist) return;
-
-    const updatedChecklist = note.checklist.map((item) =>
-      item.id === itemId ? { ...item, text } : item
-    );
-
-    handleUpdate(noteId, { checklist: updatedChecklist });
-  };
-
-  // Add checklist item
-  const handleAddChecklistItem = (noteId) => {
-    const note = notes.find((n) => n.id === noteId);
-    if (!note) return;
-
-    const currentList = note.checklist || [];
-    const newItem = { id: `item-${Date.now()}`, text: '', completed: false };
-    handleUpdate(noteId, { checklist: [...currentList, newItem] });
-  };
-
-  // Remove checklist item
-  const handleRemoveChecklistItem = (noteId, itemId) => {
-    const note = notes.find((n) => n.id === noteId);
-    if (!note || !note.checklist) return;
-
-    const updatedList = note.checklist.filter((i) => i.id !== itemId);
-    handleUpdate(noteId, { checklist: updatedList });
-  };
-
-  // Delete Note - 100% instant in 0ms, zero ghost gap, immediate reflow
-  const handleDeleteNote = (id) => {
-    deleteStickyNote(id);
-    const remaining = notes.filter((n) => n.id !== id);
-
-    if (remaining.length === 0) {
-      const newBlank = createStickyNote({
-        title: '',
-        content: '',
-        isChecklist: false,
-        checklist: [],
-        color: DEFAULT_COLOR,
-        isPinned: false,
-        currentUser
-      });
-      setNewlyAddedNoteId(newBlank.id);
-      setNotes([newBlank]);
-      setTimeout(() => {
-        setNewlyAddedNoteId((current) => (current === newBlank.id ? null : current));
-      }, 300);
-    } else {
-      setNotes(remaining);
+  const handleQuickKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (quickTitle.trim()) {
+        setQuickTitle('');
+      } else {
+        setIsQuickAddOpen(false);
+        setQuickDueKey('');
+        setQuickPriority('medium');
+      }
     }
   };
 
-  const formatNoteTime = (isoString) => {
-    if (!isoString) return '';
-    const date = new Date(isoString);
-    const now = new Date();
-    const diffMs = now - date;
-    const diffMins = Math.floor(diffMs / 60000);
-    const diffHours = Math.floor(diffMins / 60);
-
-    if (diffMins < 1) return 'Just now';
-    if (diffMins < 60) return `${diffMins}m`;
-    if (diffHours < 24) return `${diffHours}h`;
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const handleNewTask = () => {
+    openQuickAdd();
   };
 
   return (
-    <div className="sticky-board-root">
-      {/* Top Controls Toolbar */}
-      <header className={`sticky-board-header ${isMobileSearchOpen ? 'is-searching' : ''}`}>
-        {isMobileSearchOpen ? (
-          <div className="sticky-mobile-search-bar">
-            <Search size={16} className="sticky-mobile-search-icon" />
-            <input
-              ref={mobileSearchInputRef}
-              type="text"
-              placeholder="Search notes..."
-              className="sticky-mobile-search-input"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setIsMobileSearchOpen(false);
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="sticky-mobile-search-close"
-              onClick={() => {
-                setSearchQuery('');
-                setIsMobileSearchOpen(false);
-              }}
-              aria-label="Close search"
-              title="Close search"
-            >
-              <X size={18} />
-            </button>
-          </div>
-        ) : (
-          <>
-            <div className="sticky-header-left">
-              <div className="sticky-title-wrap">
-                <h1 className="sticky-title">Sticky Notes</h1>
-                <span className="sticky-count-badge">
-                  {notes.length}
-                </span>
-              </div>
-
-              {/* Desktop Search input */}
-              <div className="sticky-search-wrap desktop-only">
-                <Search size={15} className="sticky-search-icon" />
-                <input
-                  type="text"
-                  placeholder="Search notes..."
-                  className="sticky-search-input"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    className="sticky-search-clear"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="Clear search"
-                  >
-                    <X size={13} />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="sticky-header-right">
-              {/* Desktop Filter Pills */}
-              <div className="sticky-filter-chips desktop-only">
-                <button
-                  type="button"
-                  className={`sticky-chip ${activeColorFilter === 'all' && !onlyPinned ? 'active' : ''}`}
-                  onClick={() => {
-                    setActiveColorFilter('all');
-                    setOnlyPinned(false);
-                  }}
-                >
-                  All
-                </button>
-                <button
-                  type="button"
-                  className={`sticky-chip ${onlyPinned ? 'active' : ''}`}
-                  onClick={() => setOnlyPinned(!onlyPinned)}
-                >
-                  <Pin size={12} className={onlyPinned ? 'fill-icon' : ''} />
-                  <span>Pinned</span>
-                </button>
-
-                {/* Color Swatch Filters */}
-                <div className="sticky-swatch-filters">
-                  {STICKY_COLORS.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      className={`sticky-swatch-btn ${activeColorFilter === c.id ? 'selected' : ''}`}
-                      style={{ backgroundColor: c.bg, borderColor: c.border }}
-                      onClick={() => {
-                        setActiveColorFilter(activeColorFilter === c.id ? 'all' : c.id);
-                      }}
-                      title={`Filter ${c.name} notes`}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {/* Mobile Filter Dropdown */}
-              <div className="sticky-filter-dropdown-wrap mobile-only" ref={filterDropdownRef}>
-                <button
-                  type="button"
-                  className={`sticky-filter-dropdown-trigger ${activeColorFilter !== 'all' || onlyPinned ? 'has-filter' : ''}`}
-                  onClick={() => setIsFilterDropdownOpen((prev) => !prev)}
-                  aria-expanded={isFilterDropdownOpen}
-                  aria-label="Filter notes"
-                  title="Filter notes"
-                >
-                  {onlyPinned ? (
-                    <Pin size={12} className="fill-icon" />
-                  ) : activeColorFilter !== 'all' ? (
-                    (() => {
-                      const c = STICKY_COLORS.find((col) => col.id === activeColorFilter);
-                      return c ? (
-                        <span
-                          className="sticky-filter-swatch-dot"
-                          style={{ backgroundColor: c.bg, borderColor: c.border }}
-                        />
-                      ) : (
-                        <Filter size={13} />
-                      );
-                    })()
-                  ) : (
-                    <Filter size={13} />
-                  )}
-                  <span className="sticky-filter-current-label">
-                    {onlyPinned
-                      ? 'Pinned'
-                      : activeColorFilter !== 'all'
-                      ? STICKY_COLORS.find((c) => c.id === activeColorFilter)?.name || 'Filter'
-                      : 'All'}
-                  </span>
-                  <ChevronDown
-                    size={12}
-                    strokeWidth={2}
-                    className={`sticky-filter-chevron ${isFilterDropdownOpen ? 'open' : ''}`}
-                  />
-                </button>
-
-                {isFilterDropdownOpen && (
-                  <div className="sticky-filter-menu" role="menu">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className={`sticky-filter-menu-item ${activeColorFilter === 'all' && !onlyPinned ? 'selected' : ''}`}
-                      onClick={() => {
-                        setActiveColorFilter('all');
-                        setOnlyPinned(false);
-                        setIsFilterDropdownOpen(false);
-                      }}
-                    >
-                      <div className="sticky-filter-menu-item-left">
-                        <Filter size={13} />
-                        <span>All Notes</span>
-                      </div>
-                      {activeColorFilter === 'all' && !onlyPinned && <Check size={14} strokeWidth={2.5} />}
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className={`sticky-filter-menu-item ${onlyPinned ? 'selected' : ''}`}
-                      onClick={() => {
-                        setOnlyPinned(true);
-                        setActiveColorFilter('all');
-                        setIsFilterDropdownOpen(false);
-                      }}
-                    >
-                      <div className="sticky-filter-menu-item-left">
-                        <Pin size={13} className="fill-icon" />
-                        <span>Pinned Only</span>
-                      </div>
-                      {onlyPinned && <Check size={14} strokeWidth={2.5} />}
-                    </button>
-
-                    <div className="sticky-filter-menu-divider" />
-                    <div className="sticky-filter-menu-section-label">Filter by color</div>
-
-                    {STICKY_COLORS.map((c) => {
-                      const isSelected = activeColorFilter === c.id && !onlyPinned;
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          role="menuitem"
-                          className={`sticky-filter-menu-item ${isSelected ? 'selected' : ''}`}
-                          onClick={() => {
-                            setActiveColorFilter(c.id);
-                            setOnlyPinned(false);
-                            setIsFilterDropdownOpen(false);
-                          }}
-                        >
-                          <div className="sticky-filter-menu-item-left">
-                            <span
-                              className="sticky-filter-swatch-dot"
-                              style={{ backgroundColor: c.bg, borderColor: c.border }}
-                            />
-                            <span>{c.name}</span>
-                          </div>
-                          {isSelected && <Check size={14} strokeWidth={2.5} />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Mobile Search Icon Button */}
-              <button
-                type="button"
-                className={`sticky-mobile-search-btn mobile-only ${searchQuery ? 'has-query' : ''}`}
-                onClick={() => setIsMobileSearchOpen(true)}
-                aria-label="Search notes"
-                title="Search notes"
-              >
-                <Search size={16} strokeWidth={2} />
-                {searchQuery && <span className="sticky-search-query-dot" />}
-              </button>
-            </div>
-          </>
-        )}
-      </header>
-
-      {/* Main Canvas Area */}
-      <div className="sticky-board-canvas">
-        {/* If search query produced 0 matches */}
-        {filteredNotes.length === 0 && (searchQuery || activeColorFilter !== 'all' || onlyPinned) && (
-          <div className="sticky-no-results">
-            <span>No notes match your filter</span>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery('');
-                setActiveColorFilter('all');
-                setOnlyPinned(false);
-              }}
-            >
-              Reset Filters
-            </button>
-          </div>
-        )}
-
-        {/* Notes Grid */}
-        <div className="sticky-notes-grid">
-          {filteredNotes.map((note) => {
-            const colorDef = STICKY_COLORS.find((c) => c.id === note.color) || STICKY_COLORS[0];
-            const isColorOpen = openColorDropdownId === note.id;
-            const isNewlyAdded = newlyAddedNoteId === note.id;
-
-            return (
-              <div
-                key={note.id}
-                className={`sticky-note-card ${note.color} ${note.isPinned ? 'is-pinned' : ''} ${isNewlyAdded ? 'is-newly-added' : ''}`}
-                style={{
-                  backgroundColor: colorDef.bg,
-                  borderColor: colorDef.border
-                }}
-              >
-                {/* Pin Badge Button */}
-                <button
-                  type="button"
-                  className={`sticky-pin-btn ${note.isPinned ? 'pinned' : ''}`}
-                  onClick={() => handleUpdate(note.id, { isPinned: !note.isPinned })}
-                  title={note.isPinned ? 'Unpin note' : 'Pin to top'}
-                >
-                  {note.isPinned ? <Pin size={16} className="fill-pin" /> : <Pin size={16} />}
-                </button>
-
-                {/* Note Header / Title */}
-                <div className="sticky-note-header">
-                  <input
-                    type="text"
-                    className="sticky-note-title"
-                    placeholder="Title"
-                    value={note.title || ''}
-                    onChange={(e) => handleUpdate(note.id, { title: e.target.value })}
-                    style={{ color: colorDef.text }}
-                    autoFocus={isNewlyAdded}
-                  />
-                </div>
-
-                {/* Note Body */}
-                <div className="sticky-note-body">
-                  {note.isChecklist ? (
-                    <div className="sticky-checklist-container">
-                      {(note.checklist || []).map((item) => (
-                        <div
-                          key={item.id}
-                          className={`sticky-checklist-item ${item.completed ? 'completed' : ''}`}
-                        >
-                          <button
-                            type="button"
-                            className="sticky-item-checkbox"
-                            onClick={() => handleToggleChecklistItem(note.id, item.id)}
-                            aria-label={item.completed ? 'Mark incomplete' : 'Mark complete'}
-                          >
-                            {item.completed ? (
-                              <CheckSquare size={16} style={{ color: colorDef.accent }} />
-                            ) : (
-                              <Square size={16} style={{ color: colorDef.text, opacity: 0.82 }} />
-                            )}
-                          </button>
-
-                          <input
-                            type="text"
-                            className="sticky-item-text-input"
-                            value={item.text || ''}
-                            placeholder="List item..."
-                            onChange={(e) =>
-                              handleUpdateChecklistItemText(note.id, item.id, e.target.value)
-                            }
-                            style={{ color: colorDef.text }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                handleAddChecklistItem(note.id);
-                              }
-                            }}
-                          />
-
-                          <button
-                            type="button"
-                            className="sticky-item-del-btn"
-                            onClick={() => handleRemoveChecklistItem(note.id, item.id)}
-                            title="Remove item"
-                          >
-                            <X size={13} />
-                          </button>
-                        </div>
-                      ))}
-
-                      <button
-                        type="button"
-                        className="btn-add-checklist-row"
-                        onClick={() => handleAddChecklistItem(note.id)}
-                        style={{ color: colorDef.accent }}
-                      >
-                        <Plus size={13} strokeWidth={2.2} />
-                        <span>Add item</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <textarea
-                      className="sticky-note-textarea"
-                      placeholder="Take a note..."
-                      value={note.content || ''}
-                      onChange={(e) => handleUpdate(note.id, { content: e.target.value })}
-                      style={{ color: colorDef.text }}
-                      rows={3}
-                    />
-                  )}
-                </div>
-
-                {/* Note Footer Actions */}
-                <div className="sticky-note-footer">
-                  <div className="sticky-note-footer-left">
-                    {/* Color Selector Dropdown */}
-                    <div className="sticky-color-dropdown-wrap">
-                      <button
-                        type="button"
-                        className={`note-action-btn ${isColorOpen ? 'active' : ''}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOpenColorDropdownId(isColorOpen ? null : note.id);
-                        }}
-                        title="Change note color"
-                        style={{ color: colorDef.text }}
-                      >
-                        <Palette size={16} />
-                      </button>
-
-                      {isColorOpen && (
-                        <div
-                          className="sticky-color-dropdown-menu"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {STICKY_COLORS.map((c) => (
-                            <button
-                              key={c.id}
-                              type="button"
-                              className={`sticky-color-menu-item ${note.color === c.id ? 'selected' : ''}`}
-                              onClick={() => {
-                                handleUpdate(note.id, { color: c.id });
-                                setOpenColorDropdownId(null);
-                              }}
-                            >
-                              <span
-                                className="sticky-color-circle"
-                                style={{ backgroundColor: c.bg, borderColor: c.border }}
-                              />
-                              <span className="sticky-color-name">{c.name}</span>
-                              {note.color === c.id && <Check size={13} className="sticky-color-check" />}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Mode toggle (Text vs Checklist) */}
-                    <button
-                      type="button"
-                      className="note-action-btn"
-                      onClick={() => {
-                        const nextIsCheck = !note.isChecklist;
-                        let checklist = note.checklist || [];
-                        if (nextIsCheck && checklist.length === 0) {
-                          const lines = (note.content || '').split('\n').filter(Boolean);
-                          checklist = lines.length > 0
-                            ? lines.map((l, i) => ({ id: `it-${i}`, text: l, completed: false }))
-                            : [{ id: `it-${Date.now()}`, text: '', completed: false }];
-                        }
-                        handleUpdate(note.id, {
-                          isChecklist: nextIsCheck,
-                          checklist
-                        });
-                      }}
-                      title={note.isChecklist ? 'Convert to text' : 'Convert to checklist'}
-                      style={{ color: colorDef.text }}
-                    >
-                      {note.isChecklist ? <AlignLeft size={16} /> : <CheckSquare size={16} />}
-                    </button>
-                  </div>
-
-                  <div className="sticky-note-footer-right">
-                    <span className="sticky-timestamp" style={{ color: colorDef.text }}>
-                      {formatNoteTime(note.createdAt)}
-                    </span>
-
-                    <button
-                      type="button"
-                      className="sticky-btn-delete"
-                      onClick={() => handleDeleteNote(note.id)}
-                      title="Delete note"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-
-          {/* Desktop Skeleton CTA Card to Add New Note */}
-          <button
-            type="button"
-            className="sticky-note-skeleton-cta desktop-only"
-            onClick={() => handleAddNewNote('note')}
-            aria-label="Create new note"
-          >
-            <div className="sticky-skeleton-plus-circle">
-              <Plus size={18} strokeWidth={2.2} />
-            </div>
-            <span className="sticky-skeleton-text">Add a note...</span>
-          </button>
+    <div className="todo-board-root">
+      <div className="todo-toolbar">
+        <div className="todo-toolbar-title">
+          <ListTodo size={15} strokeWidth={1.9} className="todo-toolbar-icon" />
+          <span className="todo-toolbar-title-text">To-Do's</span>
+          <span className="todo-toolbar-count">{tasks.length}</span>
         </div>
 
-        {/* Empty state when there are no notes (Mobile Only) */}
-        {notes.length === 0 && (
-          <div className="sticky-empty-board mobile-only">
-            <div className="sticky-empty-icon-wrap">
-              <StickyNote size={32} strokeWidth={1.5} />
-            </div>
-            <h3>No sticky notes</h3>
-            <p>Tap the + button below to create your first note.</p>
-          </div>
-        )}
+        <div className="todo-search-wrap">
+          <Search size={15} strokeWidth={1.75} className="todo-search-icon" />
+          <input
+            type="text"
+            placeholder="Search tasks..."
+            className="todo-search-input"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search tasks"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="todo-search-clear"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+
+        <div className="todo-toolbar-actions">
+          <button
+            type="button"
+            className="todo-toolbar-add-btn"
+            onClick={handleNewTask}
+          >
+            <Plus size={15} strokeWidth={2.4} />
+            <span>New Task</span>
+          </button>
+        </div>
       </div>
 
-      {/* Floating Action Button (FAB) only for mobile view */}
-      <button
-        type="button"
-        className="sticky-fab-add mobile-only"
-        onClick={() => handleAddNewNote('note')}
-        aria-label="Add new note"
-        title="Add note"
+      {searchQuery.trim() && filteredTasks.length === 0 && (
+        <div className="todo-no-results">
+          <span>No tasks match “{searchQuery.trim()}”</span>
+          <button type="button" onClick={() => setSearchQuery('')}>
+            Clear search
+          </button>
+        </div>
+      )}
+
+      <div
+        className={`todo-board ${draggedTaskId ? 'is-dragging-active' : ''}`}
+        ref={boardRef}
       >
-        <Plus size={24} strokeWidth={2.4} />
-      </button>
+        {(columns || []).map((col) => {
+          const items = Array.isArray(columnTasks?.[col.id]) ? columnTasks[col.id] : [];
+          const isCurrentColumn = draggedTask ? getTaskColumn(draggedTask) === col.id : false;
+          const isTargetColumn = Boolean(draggedTask) && dragOverColumn === col.id && !isCurrentColumn;
+          const draggedDueInfo = draggedTask ? getTaskDueInfo(draggedTask.dueDate, todayKey) : null;
+          const draggedPriority = draggedTask?.priority || 'medium';
+          return (
+            <section
+              key={col.id}
+              className={`todo-column col-${col.id} ${isTargetColumn ? 'is-drag-over' : ''}`}
+              onDragOver={(e) => handleColumnDragOver(e, col.id)}
+              onDragLeave={(e) => handleColumnDragLeave(e, col.id)}
+              onDrop={(e) => handleColumnDrop(e, col.id)}
+              aria-label={`${col.label} tasks`}
+            >
+              <div className="todo-column-header">
+                <div className="todo-column-title-group">
+                  {renamingColumnId === col.id ? (
+                    <input
+                      type="text"
+                      className="todo-column-rename-input"
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      onBlur={commitColumnRename}
+                      onKeyDown={handleRenameKeyDown}
+                      onFocus={(e) => e.currentTarget.select()}
+                      autoFocus
+                      maxLength={28}
+                      aria-label={`Rename ${col.label} column`}
+                    />
+                  ) : (
+                    <>
+                      <h2 className="todo-column-title" title={col.label}>{col.label}</h2>
+                      <button
+                        type="button"
+                        className="todo-column-rename-btn"
+                        onClick={() => startColumnRename(col)}
+                        aria-label={`Rename ${col.label} column`}
+                        title="Rename column"
+                      >
+                        <Pencil size={12} strokeWidth={2} />
+                      </button>
+                    </>
+                  )}
+                </div>
+                <span className="todo-column-count">{items.length}</span>
+              </div>
+
+              <div className="todo-column-cards">
+                {isTargetColumn && draggedTask && (
+                  <div className="todo-card-drop-preview">
+                    <svg className="todo-drop-preview-animated-border" aria-hidden="true">
+                      <rect x="1" y="1" width="calc(100% - 2px)" height="calc(100% - 2px)" rx="8" ry="8" />
+                    </svg>
+                    <div className="todo-card-body-area">
+                      <div className="todo-card-title">{draggedTask.title || 'Untitled task'}</div>
+                    </div>
+                    <div className="todo-card-footer">
+                      <div className="todo-card-footer-date">
+                        {draggedTask.completed ? (
+                          <span className="todo-card-footer-label tone-done">
+                            {formatDoneLabel(draggedTask.completedAt)}
+                          </span>
+                        ) : (
+                          <span className={`todo-card-date-btn ${draggedDueInfo?.tone !== 'none' ? `tone-${draggedDueInfo?.tone}` : ''}`}>
+                            <Calendar size={12} strokeWidth={1.9} />
+                            <span>{draggedDueInfo?.label}</span>
+                          </span>
+                        )}
+                      </div>
+                      <div className="todo-card-footer-actions">
+                        {!draggedTask.completed && (draggedPriority === 'high' || draggedPriority === 'urgent') && (
+                          <span className={`todo-card-footer-btn todo-card-footer-flag ${draggedPriority === 'high' ? 'prio-high' : 'prio-urgent'}`}>
+                            <Flag size={13} strokeWidth={2} />
+                          </span>
+                        )}
+                        <span className="todo-card-footer-btn todo-card-stage-btn">
+                          <span className="todo-card-stage-label">{col.label}</span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {col.id === 'todo' && isQuickAddOpen && (
+                  <div className="todo-quick-add-wrap">
+                    <form className="todo-quick-add-box" onSubmit={handleQuickAddSubmit}>
+                      <div className="todo-quick-add-body">
+                        <input
+                          ref={quickInputRef}
+                          type="text"
+                          className="todo-quick-add-input"
+                          placeholder="Add a task..."
+                          value={quickTitle}
+                          onChange={(e) => setQuickTitle(e.target.value)}
+                          onKeyDown={handleQuickKeyDown}
+                          maxLength={160}
+                          aria-label="Quick add task"
+                        />
+                      </div>
+
+                      <div className="todo-quick-add-footer">
+                        <div className="todo-quick-add-options">
+                          <button
+                            type="button"
+                            className={`todo-quick-option ${quickPriority !== 'medium' ? `is-active prio-${quickPriority}` : ''}`}
+                            onClick={() =>
+                              setQuickPriority((prev) =>
+                                prev === 'medium' ? 'high' : prev === 'high' ? 'urgent' : 'medium'
+                              )
+                            }
+                            title="Cycle priority (Normal / High / Urgent)"
+                          >
+                            <Flag size={12} strokeWidth={2} />
+                            <span>
+                              {quickPriority === 'urgent' ? 'Urgent' : quickPriority === 'high' ? 'High' : 'Normal'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            className={`todo-quick-option todo-quick-date-btn ${quickDueKey ? 'is-active' : ''}`}
+                            onClick={() => {
+                              const el = quickDateInputRef.current;
+                              if (!el) return;
+                              if (typeof el.showPicker === 'function') {
+                                try {
+                                  el.showPicker();
+                                  return;
+                                } catch {
+                                  // fallback below
+                                }
+                              }
+                              el.focus();
+                              el.click();
+                            }}
+                            title={quickDueKey ? 'Change due date' : 'Set due date'}
+                            aria-label="Set due date"
+                          >
+                            <Calendar size={13} strokeWidth={1.9} />
+                            {quickDueKey && (
+                              <span>
+                                {quickDueKey === todayKey
+                                  ? 'Today'
+                                  : quickDueKey === getDateKeyOffset(1)
+                                    ? 'Tomorrow'
+                                    : new Date(`${quickDueKey}T12:00:00`).toLocaleDateString('en-US', {
+                                        month: 'short',
+                                        day: 'numeric'
+                                      })}
+                              </span>
+                            )}
+                          </button>
+                          <input
+                            ref={quickDateInputRef}
+                            type="date"
+                            className="todo-quick-date-hidden"
+                            value={quickDueKey}
+                            onChange={(e) => setQuickDueKey(e.target.value)}
+                            tabIndex={-1}
+                            aria-hidden="true"
+                          />
+                        </div>
+
+                        <div className="todo-quick-add-actions">
+                          <button
+                            type="button"
+                            className="todo-quick-footer-btn todo-quick-footer-close"
+                            onClick={() => {
+                              setIsQuickAddOpen(false);
+                              setQuickTitle('');
+                              setQuickDueKey('');
+                              setQuickPriority('medium');
+                            }}
+                            aria-label="Close quick add"
+                            title="Close"
+                          >
+                            <X size={14} strokeWidth={1.9} />
+                          </button>
+                          <button
+                            type="submit"
+                            className="todo-quick-footer-btn todo-quick-footer-submit"
+                            disabled={!quickTitle.trim()}
+                          >
+                            Add
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  </div>
+                )}
+
+                {items.map((task) => renderCard(task))}
+
+                {items.length === 0 && (
+                  <div className="todo-column-empty" role="status" aria-label={COLUMN_EMPTY_LABELS[col.id] || 'No tasks'}>
+                    <Ghost size={46} strokeWidth={1.2} className="todo-empty-ghost" aria-hidden="true" />
+                  </div>
+                )}
+              </div>
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }

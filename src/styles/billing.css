@@ -2014,10 +2014,13 @@
   cursor: default;
 }
 
-.header-billing-btn {
+.header-billing-btn,
+.header-icon-btn.header-billing-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  width: auto;
+  min-inline-size: 38px;
   min-block-size: 38px;
   padding: 6px 14px 6px 10px;
   border-radius: 8px;

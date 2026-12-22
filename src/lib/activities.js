@@ -84,27 +84,31 @@ export const recordActivity = async ({
 export const fetchLeadActivities = async (lead) => {
   if (!lead) return [];
 
-  // 1. Local activities for this lead
+  // 1. Local activities for this lead (strict lead_id match; fallback to lead_name only for legacy rows without lead_id)
   const localAll = getStoredActivities();
-  const localForLead = localAll.filter(
-    (a) =>
-      (lead.id && a.lead_id === lead.id) ||
-      (lead.name && a.lead_name && a.lead_name.trim().toLowerCase() === lead.name.trim().toLowerCase())
-  );
+  const leadNameNorm = lead.name ? lead.name.trim().toLowerCase() : '';
+  const localForLead = localAll.filter((a) => {
+    if (a.lead_id && lead.id) return String(a.lead_id) === String(lead.id);
+    if (!a.lead_id && leadNameNorm && a.lead_name) {
+      return a.lead_name.trim().toLowerCase() === leadNameNorm;
+    }
+    return false;
+  });
 
-  // 2. Fetch from Supabase lead_activities if lead has a valid UUID or lead name
+  // 2. Fetch from Supabase lead_activities (strict lead_id when UUID is present; legacy lead_name fallback only when lead_id is null)
   let remoteForLead = [];
   try {
     const isUuid = lead.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(lead.id);
     const companyId = getActiveCompanyId();
     if (companyId) {
       let query = supabase.from('lead_activities').select('*').eq('company_id', companyId);
+      const safeLeadName = lead.name ? `"${String(lead.name).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : '';
       if (isUuid && lead.name) {
-        query = query.or(`lead_id.eq.${lead.id},lead_name.eq.${lead.name}`);
+        query = query.or(`lead_id.eq.${lead.id},and(lead_id.is.null,lead_name.eq.${safeLeadName})`);
       } else if (isUuid) {
         query = query.eq('lead_id', lead.id);
       } else if (lead.name) {
-        query = query.eq('lead_name', lead.name);
+        query = query.is('lead_id', null).eq('lead_name', lead.name);
       }
       const { data, error } = await query.order('created_at', { ascending: false });
       if (!error && Array.isArray(data)) {

@@ -27,6 +27,8 @@ import '../styles/analytics.css';
 // Minimalist Monochrome Palette strictly: black, slate, and gray tones
 const MONO_PALETTE = ['#0f172a', '#334155', '#64748b', '#94a3b8', '#cbd5e1'];
 
+const STAGE_PALETTE = ['#0f172a', '#334155', '#475569', '#64748b', '#94a3b8', '#cbd5e1', '#1e293b', '#6b7280'];
+
 /**
  * High-performance progressive animation hook powered by requestAnimationFrame.
  * Integrates an IntersectionObserver so drawing kicks off only when the chart enters the scroll view.
@@ -107,6 +109,98 @@ function useChartProgress(duration = 1600, triggerKey = '', isReady = true) {
  * - Interactive hover states: slice expansion, opacity dimming of unhovered slices,
  *   floating tooltip details, and two-way legend hovering
  */
+function StageDistributionList({
+  title,
+  data = { total: 0, stages: [] },
+  headerAction = null,
+  emptyMessage = 'No leads in this pipeline yet'
+}) {
+  const stages = Array.isArray(data?.stages) ? data.stages : [];
+  const total = Number(data?.total) || 0;
+  const dataKey = useMemo(() => stages.map((s) => `${s.key}:${s.value}`).join(','), [stages]);
+  const [cardRef, , isRevealed] = useChartProgress(1200, dataKey);
+  const [hoveredKey, setHoveredKey] = useState(null);
+
+  const nonZeroStages = useMemo(
+    () => stages.filter((s) => (Number(s.value) || 0) > 0),
+    [stages]
+  );
+
+  return (
+    <div ref={cardRef} className={`analytics-visual-card analytics-reveal-card ${isRevealed ? 'revealed' : ''}`}>
+      <div className="analytics-card-header">
+        <div className="analytics-card-title-group">
+          <h3 className="analytics-card-title">{title}</h3>
+          <span className="analytics-card-subtitle">{total} lead{total === 1 ? '' : 's'} in pipeline</span>
+        </div>
+        {headerAction}
+      </div>
+
+      {stages.length === 0 ? (
+        <div className="analytics-chart-empty">{emptyMessage}</div>
+      ) : (
+        <div className="analytics-stage-compact" aria-label={`${title} by stage`}>
+          {/* Single proportional stacked bar */}
+          <div className="analytics-stage-stacked-bar" role="presentation">
+            {nonZeroStages.length === 0 ? (
+              <div className="analytics-stage-stacked-empty" />
+            ) : (
+              nonZeroStages.map((stage) => {
+                const value = Number(stage.value) || 0;
+                const share = total > 0 ? (value / total) * 100 : 0;
+                const stageKey = stage.key || stage.name;
+                const isDimmed = hoveredKey !== null && hoveredKey !== stageKey;
+                return (
+                  <div
+                    key={stageKey}
+                    className={`analytics-stage-segment ${isDimmed ? 'is-dimmed' : ''}`}
+                    style={{
+                      width: `${Math.max(0.8, share)}%`,
+                      backgroundColor: stage.color
+                    }}
+                    title={`${stage.name}: ${stage.formattedValue || value} (${(Number(stage.pct) || 0).toFixed(0)}%)`}
+                    onMouseEnter={() => setHoveredKey(stageKey)}
+                    onMouseLeave={() => setHoveredKey(null)}
+                  />
+                );
+              })
+            )}
+          </div>
+
+          {/* Compact 2-column stage grid */}
+          <div className="analytics-stage-grid">
+            {stages.map((stage) => {
+              const value = Number(stage.value) || 0;
+              const pct = Number(stage.pct) || 0;
+              const stageKey = stage.key || stage.name;
+              const isZero = value === 0;
+              const isActive = hoveredKey === stageKey;
+              const isDimmed = hoveredKey !== null && hoveredKey !== stageKey;
+              return (
+                <div
+                  key={stageKey}
+                  className={`analytics-stage-grid-item ${isZero ? 'is-zero' : ''} ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                  onMouseEnter={() => !isZero && setHoveredKey(stageKey)}
+                  onMouseLeave={() => setHoveredKey(null)}
+                >
+                  <div className="analytics-stage-name-wrap">
+                    <span className="analytics-stage-dot" style={{ backgroundColor: stage.color }} />
+                    <span className="analytics-stage-name" title={stage.name}>{stage.name}</span>
+                  </div>
+                  <div className="analytics-stage-meta">
+                    <span className="analytics-stage-count">{stage.formattedValue || value}</span>
+                    <span className="analytics-stage-pct">{pct.toFixed(0)}%</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CalloutCircleChart({
   title,
   data = [],
@@ -243,7 +337,9 @@ function CalloutCircleChart({
       };
     });
 
-    // Stagger callout labels vertically on each side without pushing upper-half labels down into the pie
+    // Layout all callout labels on each side as one collision-free stack.
+    // Treating upper and lower labels separately let labels near 3 or 9 o'clock
+    // (on either side of cy) overlap, so resolve every label on a side together.
     const MIN_LABEL_GAP = 16;
     const MIN_Y = 12;
     const MAX_Y = 228;
@@ -252,43 +348,31 @@ function CalloutCircleChart({
         .filter((s) => s.isRight === sideRight)
         .sort((a, b) => a.p2.y - b.p2.y);
 
-      const upperItems = sideItems.filter((s) => s.p2.y < cy);
-      const lowerItems = sideItems.filter((s) => s.p2.y >= cy);
+      if (sideItems.length === 0) return;
 
-      // Upper half: push colliding labels upward (from lowest to highest) so none drop into the pie
-      for (let i = upperItems.length - 2; i >= 0; i--) {
-        if (upperItems[i + 1].p2.y - upperItems[i].p2.y < MIN_LABEL_GAP) {
-          upperItems[i].p2.y = upperItems[i + 1].p2.y - MIN_LABEL_GAP;
-        }
-      }
-      if (upperItems.length > 0 && upperItems[0].p2.y < MIN_Y) {
-        upperItems[0].p2.y = MIN_Y;
-        for (let i = 1; i < upperItems.length; i++) {
-          if (upperItems[i].p2.y - upperItems[i - 1].p2.y < MIN_LABEL_GAP) {
-            upperItems[i].p2.y = upperItems[i - 1].p2.y + MIN_LABEL_GAP;
-          }
-        }
+      const gap = sideItems.length > 1
+        ? Math.min(MIN_LABEL_GAP, (MAX_Y - MIN_Y) / (sideItems.length - 1))
+        : MIN_LABEL_GAP;
+
+      const ys = sideItems.map((s) => Math.max(MIN_Y, Math.min(MAX_Y, s.p2.y)));
+
+      // Push overlapping labels downward from the top.
+      for (let i = 1; i < ys.length; i++) {
+        ys[i] = Math.max(ys[i], ys[i - 1] + gap);
       }
 
-      // Lower half: push colliding labels downward
-      for (let i = 1; i < lowerItems.length; i++) {
-        if (lowerItems[i].p2.y - lowerItems[i - 1].p2.y < MIN_LABEL_GAP) {
-          lowerItems[i].p2.y = lowerItems[i - 1].p2.y + MIN_LABEL_GAP;
-        }
-      }
-      if (lowerItems.length > 0 && lowerItems[lowerItems.length - 1].p2.y > MAX_Y) {
-        lowerItems[lowerItems.length - 1].p2.y = MAX_Y;
-        for (let i = lowerItems.length - 2; i >= 0; i--) {
-          if (lowerItems[i + 1].p2.y - lowerItems[i].p2.y < MIN_LABEL_GAP) {
-            lowerItems[i].p2.y = lowerItems[i + 1].p2.y - MIN_LABEL_GAP;
-          }
+      // If the stack overflows the bottom, anchor it at MAX_Y and compact upward.
+      if (ys[ys.length - 1] > MAX_Y) {
+        ys[ys.length - 1] = MAX_Y;
+        for (let i = ys.length - 2; i >= 0; i--) {
+          ys[i] = Math.min(ys[i], ys[i + 1] - gap);
         }
       }
 
-      sideItems.forEach((s) => {
-        s.p2.y = Math.max(MIN_Y, Math.min(MAX_Y, s.p2.y));
-        s.p3.y = s.p2.y;
-        s.labelY = s.p2.y + 4;
+      sideItems.forEach((s, i) => {
+        s.p2.y = ys[i];
+        s.p3.y = ys[i];
+        s.labelY = ys[i] + 4;
       });
     });
 
@@ -1402,7 +1486,7 @@ export default function AnalyticsView({
       defaultPipeline ||
       pipelines[0];
 
-    if (!targetPipe) return [];
+    if (!targetPipe) return { total: 0, stages: [] };
 
     // Filter leads belonging to this pipeline
     const pipeLeads = leads.filter((l) => {
@@ -1410,8 +1494,6 @@ export default function AnalyticsView({
       const pName = pipelineMap.get(pId) || defaultName;
       return pName === targetPipe.name || pId === targetPipe.id;
     });
-
-    if (pipeLeads.length === 0) return [];
 
     const rawStages =
       Array.isArray(targetPipe.stages) && targetPipe.stages.length > 0
@@ -1438,54 +1520,40 @@ export default function AnalyticsView({
       stageCounts[key] = 0;
     });
 
+    const assignToStage = (leadStage) => {
+      if (!leadStage) {
+        return sortedStages[0] ? String(sortedStages[0].id || 'stage_0').toLowerCase().trim() : 'new';
+      }
+      for (const st of sortedStages) {
+        const stId = String(st.id || '').toLowerCase().trim();
+        const stLabel = String(st.label || '').toLowerCase().trim();
+        if (stId && (stId === leadStage || stLabel === leadStage)) return stId;
+      }
+      return sortedStages[0] ? String(sortedStages[0].id || 'stage_0').toLowerCase().trim() : 'new';
+    };
+
     pipeLeads.forEach((l) => {
       const leadStage = String(l.stage || '').toLowerCase().trim();
-      if (!leadStage) {
-        const firstKey = sortedStages[0] ? String(sortedStages[0].id || '').toLowerCase().trim() : 'new';
-        stageCounts[firstKey] = (stageCounts[firstKey] || 0) + 1;
-        return;
-      }
-
-      let matchedKey = null;
-      for (const st of sortedStages) {
-        const sId = String(st.id || '').toLowerCase().trim();
-        const sLabel = String(st.label || '').toLowerCase().trim();
-        if (
-          leadStage === sId ||
-          leadStage === sLabel ||
-          (sId === 'new' && (leadStage === 'new' || leadStage === 'new leads')) ||
-          ((st.is_won || sId === 'won') && (leadStage === 'won' || leadStage === 'closed won' || isLeadWon(l))) ||
-          ((st.is_lost || sId === 'lost') && (leadStage === 'lost' || leadStage === 'closed lost' || isLeadLost(l)))
-        ) {
-          matchedKey = sId;
-          break;
-        }
-      }
-
-      if (matchedKey) {
-        stageCounts[matchedKey] = (stageCounts[matchedKey] || 0) + 1;
-      } else {
-        const prettyName = leadStage
-          .replace(/_/g, ' ')
-          .split(' ')
-          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-          .join(' ');
-        stageCounts[prettyName] = (stageCounts[prettyName] || 0) + 1;
-        stageLabels.set(prettyName, prettyName);
-      }
+      const matchedKey = assignToStage(leadStage);
+      stageCounts[matchedKey] = (stageCounts[matchedKey] || 0) + 1;
     });
 
-    const STAGE_PALETTE = ['#0f172a', '#1e293b', '#334155', '#475569', '#64748b', '#94a3b8', '#cbd5e1', '#e2e8f0'];
-
-    return Object.entries(stageCounts)
-      .filter(([_, count]) => count > 0)
-      .sort((a, b) => b[1] - a[1])
-      .map(([key, count], idx) => ({
-        name: stageLabels.get(key) || key,
-        value: count,
-        formattedValue: String(count),
-        color: STAGE_PALETTE[idx % STAGE_PALETTE.length]
-      }));
+    const total = pipeLeads.length;
+    return {
+      total,
+      stages: sortedStages.map((st, idx) => {
+        const key = String(st.id || `stage_${idx}`).toLowerCase().trim();
+        const count = stageCounts[key] || 0;
+        return {
+          key,
+          name: stageLabels.get(key) || key,
+          value: count,
+          formattedValue: String(count),
+          pct: total > 0 ? (count / total) * 100 : 0,
+          color: STAGE_PALETTE[idx % STAGE_PALETTE.length]
+        };
+      })
+    };
   }, [pipelines, currentStagePipelineName, defaultPipeline, leads, pipelineMap, defaultName]);
 
   // Stage pipeline dropdown selector for "Pipeline distribution" header
@@ -2402,12 +2470,10 @@ export default function AnalyticsView({
             isDonut={false}
           />
 
-          <CalloutCircleChart
+          <StageDistributionList
             title="Pipeline distribution"
             data={pipelineDistributionData}
-            isDonut={false}
             headerAction={stagePipelineSelect}
-            showHoverLegendOnly={true}
             emptyMessage="No leads in this pipeline yet"
           />
         </div>
@@ -2462,14 +2528,12 @@ export default function AnalyticsView({
         />
       </div>
 
-      {/* Row 2 of Visual Charts: Pipeline Distribution (Pie) & Team Allocation (Donut) */}
+      {/* Row 2 of Visual Charts: Pipeline Distribution & Team Allocation (Donut) */}
       <div className="analytics-split-grid">
-        <CalloutCircleChart
+        <StageDistributionList
           title="Pipeline distribution"
           data={pipelineDistributionData}
-          isDonut={false}
           headerAction={stagePipelineSelect}
-          showHoverLegendOnly={true}
           emptyMessage="No leads in this pipeline yet"
         />
 

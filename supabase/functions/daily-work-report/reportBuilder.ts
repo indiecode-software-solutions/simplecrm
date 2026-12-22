@@ -391,32 +391,50 @@ export async function buildWorkReportPayload(
   const startOfRangeIso = getZonedDayRangeUtc(period.startDate, timeZone).startIso;
   const endOfRangeIso = getZonedDayRangeUtc(period.endDate, timeZone).endIso;
 
+  const fetchAllPages = async (buildPageQuery: () => any, pageSize = 1000, maxRows = 50000) => {
+    const rows: any[] = [];
+    for (let from = 0; from < maxRows; from += pageSize) {
+      const { data, error } = await buildPageQuery().range(from, from + pageSize - 1);
+      if (error) return { data: null, error };
+      if (!Array.isArray(data) || data.length === 0) break;
+      rows.push(...data);
+      if (data.length < pageSize) break;
+    }
+    return { data: rows, error: null };
+  };
+
   const isAdmin = user?.role === "admin";
   const [leadsRes, followUpsRes, pipelinesRes, usersRes, activitiesRes] = await Promise.all([
-    supabase
-      .from("leads")
-      .select("id, name, phone, email, city, stage, pipeline_id, assigned_to, is_cold, created_at")
-      .eq("company_id", user.company_id)
-      .order("created_at", { ascending: false })
-      .limit(5000),
-    supabase
-      .from("follow_ups")
-      .select("id, lead_id, lead_name, title, status, due_date, completed_at, created_by")
-      .eq("company_id", user.company_id)
-      .order("due_date", { ascending: true })
-      .limit(2000),
-    supabase.from("pipelines").select("id, name, stages, is_cold, pipeline_type, type, is_default, lead_distribution").eq("company_id", user.company_id),
+    fetchAllPages(() =>
+      supabase
+        .from("leads")
+        .select("id, name, phone, email, city, stage, pipeline_id, assigned_to, created_at")
+        .eq("company_id", user.company_id)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+    ),
+    fetchAllPages(() =>
+      supabase
+        .from("follow_ups")
+        .select("id, lead_id, lead_name, title, status, due_date, completed_at, created_by")
+        .eq("company_id", user.company_id)
+        .order("due_date", { ascending: true })
+        .order("id", { ascending: true })
+    ),
+    supabase.from("pipelines").select("id, name, stages, pipeline_type, type, is_default, lead_distribution").eq("company_id", user.company_id),
     isAdmin
       ? supabase.from("crm_users").select("id, name, email, role, permissions, timezone").eq("company_id", user.company_id).order("name", { ascending: true })
       : Promise.resolve({ data: [user], error: null }),
-    supabase
-      .from("lead_activities")
-      .select("id, created_at, lead_id, lead_name, type, from_stage, to_stage, assigned_to, user_name, details")
-      .eq("company_id", user.company_id)
-      .gte("created_at", startOfRangeIso)
-      .lte("created_at", endOfRangeIso)
-      .order("created_at", { ascending: false })
-      .limit(2000)
+    fetchAllPages(() =>
+      supabase
+        .from("lead_activities")
+        .select("id, created_at, lead_id, lead_name, type, from_stage, to_stage, assigned_to, user_name, details")
+        .eq("company_id", user.company_id)
+        .gte("created_at", startOfRangeIso)
+        .lte("created_at", endOfRangeIso)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+    )
   ]);
 
   const firstError = leadsRes.error || followUpsRes.error || pipelinesRes.error || usersRes.error || activitiesRes.error;

@@ -422,11 +422,11 @@ export async function syncFollowUpLocalNotifications(followUps = [], leads = [],
     for (const item of followUps) {
       if (!item || item.status === 'completed' || !item.due_date) continue;
 
-      const matchedLead = leads.find(
-        (l) =>
-          (item.lead_id && l.id === item.lead_id) ||
-          (item.lead_name && l.name?.toLowerCase() === item.lead_name?.toLowerCase())
-      );
+      const matchedLead = item.lead_id
+        ? leads.find((l) => String(l.id) === String(item.lead_id))
+        : item.lead_name
+          ? leads.find((l) => l.name?.toLowerCase() === item.lead_name?.toLowerCase())
+          : null;
 
       const leadAssignedRaw = String(matchedLead?.assigned_to || '').trim().toLowerCase();
       const leadHasExplicitAssignee =
