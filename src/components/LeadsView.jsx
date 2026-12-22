@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowRightLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Video, Maximize2, Minimize2, Flame } from 'lucide-react';
+import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowDownLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Video, Maximize2, Minimize2, Flame } from 'lucide-react';
 import { getHotLeadSettings } from '../lib/hotLeadSettings';
 import { getGeneralSettings } from '../lib/generalSettings';
 import { isReducedMotionActive } from '../lib/motionSettings';
@@ -25,6 +25,7 @@ import { addNotification } from '../lib/notifications';
 import { sendWhatsAppMessage } from '../lib/whatsapp';
 import { sendEmailViaResend, fetchEmailTemplates } from '../lib/email';
 import { sendMetaCapiEvent } from '../lib/metaCapi';
+import { getLeadReassignmentChain } from '../lib/leadReassignment';
 import ScheduleFollowUpModal from './common/ScheduleFollowUpModal';
 import CustomSelect from './common/CustomSelect';
 import CustomDateTimePicker from './common/CustomDateTimePicker';
@@ -4484,9 +4485,12 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         })()}
 
         {(() => {
-          const reassignedMeta = lead.custom_fields?.reassigned_meta;
-          if (!reassignedMeta?.from_name) return null;
+          const { latest, chain, otherCount } = getLeadReassignmentChain(lead);
+          if (!latest?.from_name) return null;
           const hasFollowUpBelow = Boolean(getLeadFollowUp(lead.id, lead.name, includeCompletedFollowUp));
+          const tooltipText = chain
+            .map((entry) => `${entry.from_name}${entry.reassigned_at ? ` (${formatDate(entry.reassigned_at)})` : ''}`)
+            .join(' ← ');
           return (
             <div
               className={`lead-card-reassigned-footer ${hasFollowUpBelow ? 'has-followup-below' : ''}`}
@@ -4494,47 +4498,23 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 e.stopPropagation();
                 openLeadDetailWithMorph(lead, e.currentTarget);
               }}
-              title={`Reassigned from ${reassignedMeta.from_name}${reassignedMeta.reassigned_at ? ` on ${formatDate(reassignedMeta.reassigned_at)}` : ''}`}
+              title={tooltipText}
             >
               <div className="lead-card-reassigned-content">
-                <ArrowRightLeft size={11} strokeWidth={2.2} className="lead-card-reassigned-icon" />
+                <ArrowDownLeft size={12} strokeWidth={2.2} className="lead-card-reassigned-icon" />
                 <span className="lead-card-reassigned-title">
-                  From {reassignedMeta.from_name}
+                  {latest.from_name}
+                  {otherCount > 0 && (
+                    <span className="lead-card-reassigned-more"> &amp; {otherCount} more</span>
+                  )}
                 </span>
               </div>
               <div className="lead-card-reassigned-right">
-                {reassignedMeta.reassigned_at && (
+                {latest.reassigned_at && (
                   <span className="lead-card-reassigned-date">
-                    {formatDate(reassignedMeta.reassigned_at)}
+                    {formatDate(latest.reassigned_at)}
                   </span>
                 )}
-                <button
-                  type="button"
-                  className="lead-card-reassigned-dismiss"
-                  title="Dismiss reassignment notice"
-                  aria-label="Dismiss reassignment notice"
-                  onClick={async (e) => {
-                    e.stopPropagation();
-                    const nextCustomFields = { ...(lead.custom_fields || {}) };
-                    delete nextCustomFields.reassigned_meta;
-                    setLeads((prev) =>
-                      prev.map((l) => (l.id === lead.id ? { ...l, custom_fields: nextCustomFields } : l))
-                    );
-                    try {
-                      if (activeCompanyId) {
-                        await supabase
-                          .from('leads')
-                          .update({ custom_fields: nextCustomFields })
-                          .eq('id', lead.id)
-                          .eq('company_id', activeCompanyId);
-                      }
-                    } catch (err) {
-                      console.warn('Could not dismiss reassignment notice:', err);
-                    }
-                  }}
-                >
-                  <X size={10} strokeWidth={2.4} />
-                </button>
               </div>
             </div>
           );

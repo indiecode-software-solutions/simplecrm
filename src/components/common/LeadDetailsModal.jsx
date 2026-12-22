@@ -11,6 +11,7 @@ import {
   Copy,
   Clock,
   Ghost,
+  ArrowDownLeft,
   ArrowUpRight,
   CalendarClock,
   Video,
@@ -22,6 +23,7 @@ import CustomDateTimePicker from './CustomDateTimePicker';
 import { supabase } from '../../lib/supabase';
 import { getActiveCompanyId } from '../../lib/tenant';
 import { hasPermission, canDeleteFollowUp } from '../../lib/permissions';
+import { getLeadReassignmentChain } from '../../lib/leadReassignment';
 import { recordActivity, fetchLeadActivities } from '../../lib/activities';
 import {
   fetchFollowUps,
@@ -1398,6 +1400,31 @@ export default function LeadDetailsModal({
               <>
                 {leadDetailTab === 'details' ? (
                   <div className="lead-properties-body lead-morph-view">
+                    {(() => {
+                      const { chain } = getLeadReassignmentChain(selectedLead);
+                      if (chain.length === 0) return null;
+                      return (
+                        <div className="lead-detail-reassigned-stack">
+                          {chain.map((entry, idx) => (
+                            <div
+                              key={`${entry.from_name}-${entry.reassigned_at || idx}`}
+                              className="lead-detail-reassigned-bar"
+                            >
+                              <div className="lead-card-reassigned-content">
+                                <ArrowDownLeft size={13} strokeWidth={2.2} className="lead-card-reassigned-icon" />
+                                <span className="lead-card-reassigned-title">{entry.from_name}</span>
+                              </div>
+                              {entry.reassigned_at && (
+                                <span className="lead-card-reassigned-date">
+                                  {formatDate(entry.reassigned_at)}
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
+
                     {selectedLeadFollowUp && (() => {
                       const modalFuUrgency = selectedLeadFollowUp.status === 'completed'
                         ? 'done'
@@ -1891,7 +1918,8 @@ export default function LeadDetailsModal({
                         'submission_count',
                         'last_submitted_at',
                         'submissions_history',
-                        'reassigned_meta'
+                        'reassigned_meta',
+                        'reassigned_history'
                       ]);
 
                       const cf = selectedLead.custom_fields || {};

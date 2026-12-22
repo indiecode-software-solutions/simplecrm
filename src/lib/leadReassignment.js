@@ -170,9 +170,93 @@ export async function sendBulkAssignSummaryNotifications({
 }
 
 /**
+ * Builds the newest-first reassignment history array without losing previous transfer hops.
+ * Backward compatible with legacy leads that only have `custom_fields.reassigned_meta`.
+ */
+export function appendReassignmentHistory(existingCustomFields, nextMeta) {
+  const base = existingCustomFields && typeof existingCustomFields === 'object' ? existingCustomFields : {};
+  const existingHistory = Array.isArray(base.reassigned_history)
+    ? base.reassigned_history.filter((entry) => entry && typeof entry === 'object' && entry.from_name)
+    : [];
+
+  // Seed legacy single `reassigned_meta` if `reassigned_history` was not yet created
+  const seededHistory =
+    existingHistory.length > 0
+      ? existingHistory
+      : base.reassigned_meta?.from_name
+        ? [base.reassigned_meta]
+        : [];
+
+  if (!nextMeta?.from_name) {
+    return seededHistory.slice(0, 20);
+  }
+
+  const keyOf = (entry) =>
+    `${String(entry?.from_name || '').trim().toLowerCase()}|${String(entry?.reassigned_at || '').trim()}`;
+  const nextKey = keyOf(nextMeta);
+  const deduped = seededHistory.filter((entry) => keyOf(entry) !== nextKey);
+
+  return [nextMeta, ...deduped].slice(0, 20);
+}
+
+/**
+ * Returns the newest-first reassignment chain for display on Lead Cards & Lead Details.
+ * Works identically for legacy leads (single `reassigned_meta`) and new leads (`reassigned_history`).
+ */
+export function getLeadReassignmentChain(lead) {
+  const cf = lead?.custom_fields && typeof lead.custom_fields === 'object' ? lead.custom_fields : {};
+  const rawHistory = Array.isArray(cf.reassigned_history)
+    ? cf.reassigned_history.filter((entry) => entry && typeof entry === 'object' && String(entry.from_name || '').trim())
+    : [];
+  const rawMeta =
+    cf.reassigned_meta && typeof cf.reassigned_meta === 'object' && String(cf.reassigned_meta.from_name || '').trim()
+      ? cf.reassigned_meta
+      : null;
+
+  const combined = [];
+  const seen = new Set();
+  const pushUnique = (entry) => {
+    const nameKey = String(entry.from_name || '').trim().toLowerCase();
+    const atKey = String(entry.reassigned_at || '').trim();
+    const dedup = `${nameKey}|${atKey}`;
+    if (!nameKey || seen.has(dedup)) return;
+    seen.add(dedup);
+    combined.push(entry);
+  };
+
+  if (rawMeta) pushUnique(rawMeta);
+  rawHistory.forEach(pushUnique);
+
+  // Sort newest first (keep relative order when timestamps tie or are absent)
+  combined.sort((a, b) => {
+    const ta = a.reassigned_at ? new Date(a.reassigned_at).getTime() : 0;
+    const tb = b.reassigned_at ? new Date(b.reassigned_at).getTime() : 0;
+    return tb - ta;
+  });
+
+  if (combined.length === 0) {
+    return { latest: null, chain: [], otherCount: 0 };
+  }
+
+  const latest = combined[0];
+  const latestNameKey = String(latest.from_name || '').trim().toLowerCase();
+  const distinctOthers = new Set();
+  for (let i = 1; i < combined.length; i += 1) {
+    const k = String(combined[i].from_name || '').trim().toLowerCase();
+    if (k && k !== latestNameKey) distinctOthers.add(k);
+  }
+
+  return {
+    latest,
+    chain: combined,
+    otherCount: distinctOthers.size
+  };
+}
+
+/**
  * Reassigns a deleted user's leads in Supabase while strictly preserving their `stage` / column.
- * Always stamps `custom_fields.reassigned_meta` so the DB trigger suppresses per-lead push spam
- * and sends exactly ONE summary notification per recipient afterward.
+ * Preserves full previous transfer hops in `custom_fields.reassigned_history` and always updates
+ * `custom_fields.reassigned_meta` so the DB trigger suppresses per-lead push spam.
  *
  * @param {object} params
  * @param {object} params.supabase
@@ -243,14 +327,18 @@ export async function reassignUserLeads({
       const results = await Promise.all(
         chunk.map(async (id) => {
           const lead = leadsById.get(id);
+          const baseCustom = lead?.custom_fields && typeof lead.custom_fields === 'object' ? lead.custom_fields : {};
+          const nextMeta = {
+            from_name: fromName || null,
+            to_name: assignee,
+            reassigned_at: reassignedAt,
+            reason
+          };
+          const nextHistory = appendReassignmentHistory(baseCustom, nextMeta);
           const nextCustomFields = {
-            ...(lead?.custom_fields && typeof lead.custom_fields === 'object' ? lead.custom_fields : {}),
-            reassigned_meta: {
-              from_name: fromName || null,
-              to_name: assignee,
-              reassigned_at: reassignedAt,
-              reason
-            }
+            ...baseCustom,
+            reassigned_meta: nextMeta,
+            ...(nextHistory.length > 0 ? { reassigned_history: nextHistory } : {})
           };
           const { error } = await supabase
             .from('leads')

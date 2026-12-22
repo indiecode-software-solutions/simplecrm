@@ -15,7 +15,7 @@ import { createTask, dateKeyToIso, getTodayDateKey } from './todos';
 import { createFollowUp, getStoredFollowUps } from './followups';
 import { recordActivity, getStoredActivities } from './activities';
 import { sendMetaCapiEvent } from './metaCapi';
-import { sendBulkAssignSummaryNotifications } from './leadReassignment';
+import { appendReassignmentHistory, sendBulkAssignSummaryNotifications } from './leadReassignment';
 import {
   hasPermission,
   getLeadScope,
@@ -2462,17 +2462,21 @@ async function executeSingleStep(step, { currentUser = {}, pipelinesList = [] })
     let updatedCount = 0;
     const assignedCounts = new Map();
     for (const item of validAssignments) {
+      const existingCustom = customFieldsById.get(item.leadId) || {};
+      const nextMeta = {
+        from_name: null,
+        to_name: item.assignTo,
+        reassigned_at: reassignedAt,
+        reason: 'bulk_reassign'
+      };
+      const preservedHistory = isBulk ? appendReassignmentHistory(existingCustom, nextMeta) : [];
       const updatePayload = isBulk
         ? {
             assigned_to: item.assignTo,
             custom_fields: {
-              ...(customFieldsById.get(item.leadId) || {}),
-              reassigned_meta: {
-                from_name: null,
-                to_name: item.assignTo,
-                reassigned_at: reassignedAt,
-                reason: 'bulk_reassign'
-              }
+              ...existingCustom,
+              reassigned_meta: nextMeta,
+              ...(preservedHistory.length > 0 ? { reassigned_history: preservedHistory } : {})
             }
           }
         : { assigned_to: item.assignTo };
