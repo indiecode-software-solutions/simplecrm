@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { sendBulkAssignSummaryNotifications } from './leadReassignment';
 import {
   normalizeEmailCompare,
   normalizePhoneCompare,
@@ -455,27 +456,33 @@ export async function executeMetaLeadsImport({
   let processed = 0;
   let importedCount = 0;
   let enrichedCount = 0;
+  const importBatchId = readyRows.length > 1 ? `meta-import-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : null;
+  const assignedCounts = new Map();
 
   const BATCH_SIZE = 50;
   for (let i = 0; i < readyRows.length; i += BATCH_SIZE) {
     const chunk = readyRows.slice(i, i + BATCH_SIZE);
-    const payload = chunk.map((lead) => ({
-      company_id: companyId,
-      name: lead.name,
-      phone: lead.phone || null,
-      email: lead.email || null,
-      city: lead.city || null,
-      notes: lead.notes || null,
-      form_id: lead.formId || form?.form_id || null,
-      form_name: lead.formName || form?.form_name || 'Instant Form',
-      pipeline_id: lead.pipelineId || null,
-      stage: lead.entryStage || 'new',
-      assigned_to: pickAssigneeForPipeline(lead.pipelineId),
-      leadgen_id: lead.leadgenId || null,
-      custom_fields: lead.customFields || {},
-      date: lead.date,
-      created_at: lead.createdTime || new Date().toISOString()
-    }));
+    const payload = chunk.map((lead) => {
+      const assignedTo = pickAssigneeForPipeline(lead.pipelineId);
+      const baseCustom = lead.customFields && typeof lead.customFields === 'object' ? lead.customFields : {};
+      return {
+        company_id: companyId,
+        name: lead.name,
+        phone: lead.phone || null,
+        email: lead.email || null,
+        city: lead.city || null,
+        notes: lead.notes || null,
+        form_id: lead.formId || form?.form_id || null,
+        form_name: lead.formName || form?.form_name || 'Instant Form',
+        pipeline_id: lead.pipelineId || null,
+        stage: lead.entryStage || 'new',
+        assigned_to: assignedTo,
+        leadgen_id: lead.leadgenId || null,
+        custom_fields: importBatchId ? { ...baseCustom, import_batch_id: importBatchId } : baseCustom,
+        date: lead.date,
+        created_at: lead.createdTime || new Date().toISOString()
+      };
+    });
 
     const { error: insertErr } = await supabase.from('leads').insert(payload);
     if (insertErr) {
@@ -494,10 +501,18 @@ export async function executeMetaLeadsImport({
           if (!singleDup) throw singleErr;
         } else {
           importedCount += 1;
+          if (item.assigned_to && item.assigned_to.toLowerCase() !== 'unassigned') {
+            assignedCounts.set(item.assigned_to, (assignedCounts.get(item.assigned_to) || 0) + 1);
+          }
         }
       }
     } else {
       importedCount += payload.length;
+      for (const item of payload) {
+        if (item.assigned_to && item.assigned_to.toLowerCase() !== 'unassigned') {
+          assignedCounts.set(item.assigned_to, (assignedCounts.get(item.assigned_to) || 0) + 1);
+        }
+      }
     }
 
     processed += payload.length;
@@ -542,6 +557,15 @@ export async function executeMetaLeadsImport({
       })
       .eq('id', globalRouting.id)
       .eq('company_id', companyId);
+  }
+
+  if (importBatchId && assignedCounts.size > 0) {
+    await sendBulkAssignSummaryNotifications({
+      supabase,
+      assignedCounts,
+      source: 'meta_import',
+      batchId: importBatchId
+    });
   }
 
   return {

@@ -125,8 +125,54 @@ function syncLeadCacheAssignments(idToUpdate) {
 }
 
 /**
+ * Sends one summary notification per recipient after a bulk assignment / import.
+ * Fail-safe: never breaks the calling flow if notification delivery fails.
+ */
+export async function sendBulkAssignSummaryNotifications({
+  supabase,
+  assignedCounts,
+  source = 'bulk_reassign',
+  fromName = null,
+  batchId = null
+}) {
+  if (!supabase || !assignedCounts || assignedCounts.size === 0) return;
+  const resolvedBatchId = batchId || `${source}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  const tasks = [];
+  for (const [assignee, count] of assignedCounts.entries()) {
+    const clean = String(assignee || '').trim();
+    const lower = clean.toLowerCase();
+    if (!clean || lower === 'unassigned' || lower === 'none' || !count || count <= 0) continue;
+
+    tasks.push(
+      (async () => {
+        try {
+          const { error } = await supabase.rpc('notify_bulk_lead_assignment', {
+            p_assignee_name: clean,
+            p_lead_count: count,
+            p_source: source,
+            p_from_name: fromName || null,
+            p_batch_id: resolvedBatchId
+          });
+          if (error) {
+            console.warn('[BulkNotify] Summary notification error:', error.message || error);
+          }
+        } catch (err) {
+          console.warn('[BulkNotify] Failed to send summary notification:', err?.message || err);
+        }
+      })()
+    );
+  }
+
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks);
+  }
+}
+
+/**
  * Reassigns a deleted user's leads in Supabase while strictly preserving their `stage` / column.
- * Also stores `custom_fields.reassigned_meta` so lead cards can display a reassignment footer.
+ * Always stamps `custom_fields.reassigned_meta` so the DB trigger suppresses per-lead push spam
+ * and sends exactly ONE summary notification per recipient afterward.
  *
  * @param {object} params
  * @param {object} params.supabase
@@ -136,6 +182,7 @@ function syncLeadCacheAssignments(idToUpdate) {
  * @param {string} [params.previousAssigneeName]
  * @param {string} [params.singleAssignee]
  * @param {Array<{ id?: string, name: string, weight: number }>} [params.weightedRecipients]
+ * @param {'user_deleted'|'bulk_reassign'} [params.reason]
  */
 export async function reassignUserLeads({
   supabase,
@@ -144,7 +191,8 @@ export async function reassignUserLeads({
   mode,
   previousAssigneeName,
   singleAssignee,
-  weightedRecipients
+  weightedRecipients,
+  reason = 'user_deleted'
 }) {
   if (!leads || leads.length === 0) return { updatedCount: 0 };
   if (!companyId) throw new Error('No active workspace selected.');
@@ -181,63 +229,61 @@ export async function reassignUserLeads({
   const leadsById = new Map(leads.map((l) => [l.id, l]));
   const reassignedAt = new Date().toISOString();
   const fromName = (previousAssigneeName || '').trim();
+  const batchId = `${reason}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const idToUpdate = new Map();
+  const assignedCounts = new Map();
 
-  // Only update `assigned_to` (and `custom_fields.reassigned_meta` if fromName is known);
+  // Always stamp `custom_fields.reassigned_meta` so DB trigger suppresses per-lead push storms;
   // never modify `stage` or `pipeline_id`.
   for (const [assignee, ids] of batches.entries()) {
     if (!ids.length) continue;
 
-    if (fromName) {
-      // Update in parallel chunks of 20 so each lead preserves its existing custom_fields
-      for (let i = 0; i < ids.length; i += 20) {
-        const chunk = ids.slice(i, i + 20);
-        const results = await Promise.all(
-          chunk.map(async (id) => {
-            const lead = leadsById.get(id);
-            const nextCustomFields = {
-              ...(lead?.custom_fields && typeof lead.custom_fields === 'object' ? lead.custom_fields : {}),
-              reassigned_meta: {
-                from_name: fromName,
-                to_name: assignee,
-                reassigned_at: reassignedAt,
-                reason: 'user_deleted'
-              }
-            };
-            const { error } = await supabase
-              .from('leads')
-              .update({ assigned_to: assignee, custom_fields: nextCustomFields })
-              .eq('id', id)
-              .eq('company_id', companyId);
-            return { id, error, nextCustomFields };
-          })
-        );
-        const failed = results.find((r) => r.error);
-        if (failed) {
-          throw new Error(failed.error.message || 'Failed to reassign leads.');
-        }
-        results.forEach(({ id, nextCustomFields }) => {
-          idToUpdate.set(id, { assigned_to: assignee, custom_fields: nextCustomFields });
-        });
+    for (let i = 0; i < ids.length; i += 20) {
+      const chunk = ids.slice(i, i + 20);
+      const results = await Promise.all(
+        chunk.map(async (id) => {
+          const lead = leadsById.get(id);
+          const nextCustomFields = {
+            ...(lead?.custom_fields && typeof lead.custom_fields === 'object' ? lead.custom_fields : {}),
+            reassigned_meta: {
+              from_name: fromName || null,
+              to_name: assignee,
+              reassigned_at: reassignedAt,
+              reason
+            }
+          };
+          const { error } = await supabase
+            .from('leads')
+            .update({ assigned_to: assignee, custom_fields: nextCustomFields })
+            .eq('id', id)
+            .eq('company_id', companyId);
+          return { id, error, nextCustomFields };
+        })
+      );
+      const failed = results.find((r) => r.error);
+      if (failed) {
+        throw new Error(failed.error.message || 'Failed to reassign leads.');
       }
-    } else {
-      // Chunk by 200 IDs to stay well within URL/query limits
-      for (let i = 0; i < ids.length; i += 200) {
-        const chunk = ids.slice(i, i + 200);
-        const { error } = await supabase
-          .from('leads')
-          .update({ assigned_to: assignee })
-          .in('id', chunk)
-          .eq('company_id', companyId);
+      results.forEach(({ id, nextCustomFields }) => {
+        idToUpdate.set(id, { assigned_to: assignee, custom_fields: nextCustomFields });
+      });
+    }
 
-        if (error) {
-          throw new Error(error.message || 'Failed to reassign leads.');
-        }
-        chunk.forEach((id) => idToUpdate.set(id, { assigned_to: assignee }));
-      }
+    if (assignee && assignee.toLowerCase() !== 'unassigned') {
+      assignedCounts.set(assignee, (assignedCounts.get(assignee) || 0) + ids.length);
     }
   }
 
   syncLeadCacheAssignments(idToUpdate);
+
+  // Send exactly ONE summary notification per recipient (non-blocking fail-safe)
+  await sendBulkAssignSummaryNotifications({
+    supabase,
+    assignedCounts,
+    source: reason,
+    fromName: fromName || null,
+    batchId
+  });
+
   return { updatedCount: idToUpdate.size };
 }

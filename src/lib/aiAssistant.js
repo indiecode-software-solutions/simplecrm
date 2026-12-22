@@ -15,6 +15,7 @@ import { createTask, dateKeyToIso, getTodayDateKey } from './todos';
 import { createFollowUp, getStoredFollowUps } from './followups';
 import { recordActivity, getStoredActivities } from './activities';
 import { sendMetaCapiEvent } from './metaCapi';
+import { sendBulkAssignSummaryNotifications } from './leadReassignment';
 import {
   hasPermission,
   getLeadScope,
@@ -2438,20 +2439,65 @@ async function executeSingleStep(step, { currentUser = {}, pipelinesList = [] })
     }
     if (!activeCompanyId) return { success: false, message: 'No active workspace selected.' };
 
+    const validAssignments = step.assignments.filter((item) => item?.leadId && item?.assignTo);
+    const isBulk = validAssignments.length > 1;
+    const bulkBatchId = isBulk ? `bulk_reassign-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : null;
+    const reassignedAt = new Date().toISOString();
+    const customFieldsById = new Map();
+
+    if (isBulk) {
+      const ids = validAssignments.map((a) => a.leadId);
+      const { data: existingRows } = await supabase
+        .from('leads')
+        .select('id, custom_fields')
+        .eq('company_id', activeCompanyId)
+        .in('id', ids);
+      if (Array.isArray(existingRows)) {
+        existingRows.forEach((r) => {
+          customFieldsById.set(r.id, r.custom_fields && typeof r.custom_fields === 'object' ? r.custom_fields : {});
+        });
+      }
+    }
+
     let updatedCount = 0;
-    for (const item of step.assignments) {
-      if (!item.leadId || !item.assignTo) continue;
+    const assignedCounts = new Map();
+    for (const item of validAssignments) {
+      const updatePayload = isBulk
+        ? {
+            assigned_to: item.assignTo,
+            custom_fields: {
+              ...(customFieldsById.get(item.leadId) || {}),
+              reassigned_meta: {
+                from_name: null,
+                to_name: item.assignTo,
+                reassigned_at: reassignedAt,
+                reason: 'bulk_reassign'
+              }
+            }
+          }
+        : { assigned_to: item.assignTo };
       const { error } = await supabase
         .from('leads')
-        .update({ assigned_to: item.assignTo })
+        .update(updatePayload)
         .eq('id', item.leadId)
         .eq('company_id', activeCompanyId);
       if (!error) {
         updatedCount += 1;
+        if (item.assignTo && item.assignTo.toLowerCase() !== 'unassigned') {
+          assignedCounts.set(item.assignTo, (assignedCounts.get(item.assignTo) || 0) + 1);
+        }
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('crm-lead-updated', { detail: { leadId: item.leadId, patch: { assigned_to: item.assignTo } } }));
         }
       }
+    }
+    if (isBulk && assignedCounts.size > 0) {
+      await sendBulkAssignSummaryNotifications({
+        supabase,
+        assignedCounts,
+        source: 'bulk_reassign',
+        batchId: bulkBatchId
+      });
     }
     await recordActivity({
       type: 'bulk_assignment',

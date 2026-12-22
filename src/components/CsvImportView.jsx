@@ -19,6 +19,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId } from '../lib/tenant';
 import { getPipelineFields } from '../lib/pipelineFields';
+import { sendBulkAssignSummaryNotifications } from '../lib/leadReassignment';
 import {
   cleanPhoneValue,
   filterRulesToActiveUsers,
@@ -845,12 +846,21 @@ export default function CsvImportView({ currentUser, onNavigate }) {
       let enrichedCount = 0;
       let processedCount = 0;
       const totalReady = readyToImport.length;
+      const importBatchId = totalReady > 1 ? `csv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : null;
+      const assignedCounts = new Map();
 
       for (let i = 0; i < totalReady; i += BATCH_SIZE) {
         const batch = readyToImport.slice(i, i + BATCH_SIZE);
         const payload = batch.map((lead) => {
           const assignedTo = getAssignee();
-          const hasCustom = lead.customFields && Object.keys(lead.customFields).length > 0;
+          const baseCustom = lead.customFields && typeof lead.customFields === 'object' ? lead.customFields : {};
+          const mergedCustom = importBatchId
+            ? { ...baseCustom, import_batch_id: importBatchId }
+            : baseCustom;
+          const hasCustom = Object.keys(mergedCustom).length > 0;
+          if (assignedTo && assignedTo.toLowerCase() !== 'unassigned') {
+            assignedCounts.set(assignedTo, (assignedCounts.get(assignedTo) || 0) + 1);
+          }
           return {
             company_id: companyId,
             name: lead.name,
@@ -858,7 +868,7 @@ export default function CsvImportView({ currentUser, onNavigate }) {
             email: lead.email || null,
             city: lead.city || null,
             notes: lead.notes || null,
-            ...(hasCustom ? { custom_fields: lead.customFields } : {}),
+            ...(hasCustom ? { custom_fields: mergedCustom } : {}),
             stage: lead.stage || entryStageId,
             pipeline_id: selectedPipelineId || null,
             assigned_to: assignedTo,
@@ -919,6 +929,15 @@ export default function CsvImportView({ currentUser, onNavigate }) {
             .eq('id', rConfigId)
             .eq('company_id', companyId);
         }
+      }
+
+      if (importBatchId && assignedCounts.size > 0) {
+        await sendBulkAssignSummaryNotifications({
+          supabase,
+          assignedCounts,
+          source: 'csv_import',
+          batchId: importBatchId
+        });
       }
 
       setImportResult({
