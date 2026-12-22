@@ -18,7 +18,7 @@ import { getActiveCompany } from '../lib/tenant';
 import LeadInlineAiPrep from './LeadInlineAiPrep';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
-import { hasPermission, getLeadScope, getFollowUpScope, canDeleteFollowUp, isLeadAssignedToUser, isUserAssignedToPipeline } from '../lib/permissions';
+import { hasPermission, getLeadScope, getFollowUpScope, canDeleteFollowUp, isLeadAssignedToUser, isUserAssignedToPipeline, isUserInSalesLeaderboard } from '../lib/permissions';
 import { recordActivity, fetchLeadActivities } from '../lib/activities';
 import { fetchFollowUps, getStoredFollowUps, getFollowUpUrgency, formatFollowUpTime, formatFollowUpLateLabel, toLocalDateTimeInput, createFollowUp, completeFollowUp, reopenFollowUp, rescheduleFollowUp, deleteFollowUp } from '../lib/followups';
 import { addNotification } from '../lib/notifications';
@@ -337,14 +337,56 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const canDeleteLead = hasPermission(currentUser, 'leads', 'delete');
   const followUpScope = getFollowUpScope(currentUser);
   const canViewFollowUps = hasPermission(currentUser, 'followups', 'view');
+  const isSalesRep = isUserInSalesLeaderboard(currentUser);
+  const defaultLeadFilter = (canViewAllLeads && !isSalesRep) ? 'all' : 'my';
+  const defaultFollowUpFilter = (followUpScope === 'all' && !isSalesRep) ? 'all' : 'my';
+
+  const filterUserKey = String(currentUser?.id || currentUser?.email || 'anon').toLowerCase().trim();
+  const filterViewKey = isFollowUpsView ? 'followups' : pipelineType;
+  const savedFiltersCacheKey = `crm_leads_filters_v1_${filterUserKey}_${filterViewKey}`;
+
+  const readInitialSavedFilters = () => {
+    const saved = readTenantCache(savedFiltersCacheKey, null, activeCompanyId);
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+    return saved;
+  };
+  const validLeadFilterTypes = new Set(['all', 'my', 'unassigned', 'by_user']);
+  const validFollowUpFilters = new Set(['all', 'my', 'by_user']);
+  const validDateFilters = new Set(['all', 'today', 'yesterday', '7days', '30days', 'this_month', 'custom']);
+  const normalizeSavedUser = (u) => {
+    if (!u || typeof u !== 'object' || (!u.id && !u.name && !u.email)) return null;
+    return {
+      id: u.id || null,
+      name: u.name || '',
+      email: u.email || '',
+      role: u.role || ''
+    };
+  };
 
   const [isLoading, setIsLoading] = useState(true);
   const [skeletonCounts, setSkeletonCounts] = useState(() => Array.from({ length: 4 }, () => Math.floor(Math.random() * 3) + 2));
   const [tableMissing, setTableMissing] = useState(false);
-  const [filterType, setFilterType] = useState(
-    isFollowUpsView ? 'followups' : (canViewAllLeads ? 'all' : 'my')
-  ); // 'all' | 'my' | 'unassigned' | 'followups'
-  const [followUpOwnerFilter, setFollowUpOwnerFilter] = useState(followUpScope === 'all' ? 'all' : 'my');
+  const [filterType, setFilterType] = useState(() => {
+    if (isFollowUpsView) return 'followups';
+    if (!canViewAllLeads) return 'my';
+    const saved = readInitialSavedFilters();
+    const candidate = saved.filterType;
+    if (candidate === 'by_user' && !normalizeSavedUser(saved.selectedFilterUser)) {
+      return defaultLeadFilter;
+    }
+    if (validLeadFilterTypes.has(candidate)) return candidate;
+    return defaultLeadFilter;
+  }); // 'all' | 'my' | 'unassigned' | 'by_user' | 'followups'
+  const [followUpOwnerFilter, setFollowUpOwnerFilter] = useState(() => {
+    if (followUpScope !== 'all') return 'my';
+    const saved = readInitialSavedFilters();
+    const candidate = saved.followUpOwnerFilter;
+    if (candidate === 'by_user' && !normalizeSavedUser(saved.selectedFilterUser)) {
+      return defaultFollowUpFilter;
+    }
+    if (validFollowUpFilters.has(candidate)) return candidate;
+    return defaultFollowUpFilter;
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [columnPagination, setColumnPagination] = useState({});
@@ -354,7 +396,14 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const loadingMoreColsRef = useRef(new Set());
   const pipelinesLoadedRef = useRef(false);
   const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false);
-  const [selectedFilterUser, setSelectedFilterUser] = useState(null);
+  const [selectedFilterUser, setSelectedFilterUser] = useState(() => {
+    const allowed = isFollowUpsView ? followUpScope === 'all' : canViewAllLeads;
+    if (!allowed) return null;
+    const saved = readInitialSavedFilters();
+    const activeMode = isFollowUpsView ? saved.followUpOwnerFilter : saved.filterType;
+    if (activeMode !== 'by_user') return null;
+    return normalizeSavedUser(saved.selectedFilterUser);
+  });
   const [isByUserMenuOpen, setIsByUserMenuOpen] = useState(false);
   const byUserCloseTimerRef = useRef(null);
   const byUserSubmenuRef = useRef(null);
@@ -543,11 +592,63 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const [duplicateLeadWarning, setDuplicateLeadWarning] = useState(null);
 
   // Date Filter State
-  const [dateFilter, setDateFilter] = useState('all'); // 'all', 'today', 'yesterday', '7days', '30days', 'this_month', 'custom'
-  const [customStartDate, setCustomStartDate] = useState('');
-  const [customEndDate, setCustomEndDate] = useState('');
+  const [dateFilter, setDateFilter] = useState(() => {
+    const saved = readInitialSavedFilters();
+    return validDateFilters.has(saved.dateFilter) ? saved.dateFilter : 'all';
+  }); // 'all', 'today', 'yesterday', '7days', '30days', 'this_month', 'custom'
+  const [customStartDate, setCustomStartDate] = useState(() => {
+    const saved = readInitialSavedFilters();
+    return typeof saved.customStartDate === 'string' ? saved.customStartDate : '';
+  });
+  const [customEndDate, setCustomEndDate] = useState(() => {
+    const saved = readInitialSavedFilters();
+    return typeof saved.customEndDate === 'string' ? saved.customEndDate : '';
+  });
   const [isDateDropdownOpen, setIsDateDropdownOpen] = useState(false);
   const dateDropdownRef = useRef(null);
+
+  // Persist user filter selections per company, user, and view tab (leads / cold / followups)
+  useEffect(() => {
+    if (!activeCompanyId) return;
+    const compactUser =
+      selectedFilterUser && (selectedFilterUser.id || selectedFilterUser.name || selectedFilterUser.email)
+        ? {
+            id: selectedFilterUser.id || null,
+            name: selectedFilterUser.name || '',
+            email: selectedFilterUser.email || '',
+            role: selectedFilterUser.role || ''
+          }
+        : null;
+    const payload = isFollowUpsView
+      ? {
+          followUpOwnerFilter: followUpScope === 'all' ? followUpOwnerFilter : 'my',
+          selectedFilterUser: followUpOwnerFilter === 'by_user' ? compactUser : null,
+          dateFilter,
+          customStartDate,
+          customEndDate
+        }
+      : {
+          filterType: canViewAllLeads ? (filterType === 'followups' ? defaultLeadFilter : filterType) : 'my',
+          selectedFilterUser: filterType === 'by_user' ? compactUser : null,
+          dateFilter,
+          customStartDate,
+          customEndDate
+        };
+    writeTenantCache(savedFiltersCacheKey, payload, activeCompanyId);
+  }, [
+    activeCompanyId,
+    savedFiltersCacheKey,
+    isFollowUpsView,
+    canViewAllLeads,
+    followUpScope,
+    defaultLeadFilter,
+    filterType,
+    followUpOwnerFilter,
+    selectedFilterUser,
+    dateFilter,
+    customStartDate,
+    customEndDate
+  ]);
 
   useEffect(() => {
     const handleOutsideClick = (e) => {
@@ -582,13 +683,13 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       return;
     }
     if (filterType === 'followups') {
-      setFilterType(canViewAllLeads ? 'all' : 'my');
+      setFilterType(defaultLeadFilter);
       return;
     }
     if (!canViewAllLeads && filterType !== 'my') {
       setFilterType('my');
     }
-  }, [isFollowUpsView, canViewAllLeads, followUpScope, followUpOwnerFilter, filterType]);
+  }, [isFollowUpsView, canViewAllLeads, followUpScope, followUpOwnerFilter, filterType, defaultLeadFilter]);
 
   // Selected Lead Details Modal State
   const [selectedLead, setSelectedLead] = useState(null);

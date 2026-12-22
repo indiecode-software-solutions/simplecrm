@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { isReducedMotionActive } from '../lib/motionSettings';
 import {
@@ -12,6 +12,7 @@ import {
   EyeOff,
   Sliders,
   ChevronRight,
+  ChevronDown,
   Mail,
   Copy,
   CheckCircle2
@@ -39,7 +40,6 @@ import {
   validatePasswordStrength
 } from '../lib/auth.js';
 import Skeleton from './common/Skeleton';
-import CustomSelect from './common/CustomSelect';
 import { haptic } from '../lib/haptics';
 import { registerBackHandler } from '../lib/backButton';
 import '../styles/admin.css';
@@ -47,10 +47,936 @@ import '../styles/pipeline.css';
 import '../styles/securityModal.css';
 import '../styles/billing.css';
 
+function allocateEvenPercentages(targets) {
+  const enabledIndices = [];
+  targets.forEach((t, idx) => {
+    if (t.enabled) enabledIndices.push(idx);
+  });
+  const count = enabledIndices.length;
+  if (count === 0) return targets.map((t) => ({ ...t, weight: 0 }));
+
+  const base = Math.floor(100 / count);
+  let remainder = 100 - base * count;
+  const pctByIndex = new Map();
+  enabledIndices.forEach((idx) => {
+    pctByIndex.set(idx, base + (remainder > 0 ? 1 : 0));
+    if (remainder > 0) remainder -= 1;
+  });
+
+  return targets.map((t, idx) =>
+    t.enabled ? { ...t, weight: pctByIndex.get(idx) ?? 0 } : { ...t, weight: 0 }
+  );
+}
+
 const ROLE_OPTIONS = [
   { value: 'member', label: 'Team Member' },
   { value: 'admin', label: 'Administrator' }
 ];
+
+function RemoveAssigneeMenu({
+  value,
+  options,
+  onChange,
+  disabled = false,
+  placeholder = 'Select team member',
+  allowEmpty = false,
+  prefixIcon = null
+}) {
+  const [open, setOpen] = useState(false);
+  const [menuStyle, setMenuStyle] = useState(null);
+  const wrapRef = useRef(null);
+  const menuRef = useRef(null);
+
+  const selected = allowEmpty
+    ? options.find((opt) => opt.value === value) || null
+    : options.find((opt) => opt.value === value) || options[0] || null;
+
+  useEffect(() => {
+    if (!open) return;
+
+    const updatePosition = () => {
+      if (!wrapRef.current) return;
+      const rect = wrapRef.current.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      const openUpward = spaceBelow < 200 && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(120, Math.min(260, openUpward ? spaceAbove : spaceBelow));
+
+      setMenuStyle({
+        position: 'fixed',
+        left: `${rect.left}px`,
+        width: `${rect.width}px`,
+        maxHeight: `${maxHeight}px`,
+        ...(openUpward
+          ? { bottom: `${window.innerHeight - rect.top + 6}px` }
+          : { top: `${rect.bottom + 6}px` })
+      });
+    };
+
+    updatePosition();
+
+    const handleOutside = (e) => {
+      if (
+        wrapRef.current &&
+        !wrapRef.current.contains(e.target) &&
+        menuRef.current &&
+        !menuRef.current.contains(e.target)
+      ) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [open]);
+
+  return (
+    <div ref={wrapRef} className="admin-remove-menu-wrap">
+      <button
+        type="button"
+        className={`admin-remove-menu-trigger ${open ? 'is-open' : ''}`}
+        onClick={() => !disabled && setOpen((prev) => !prev)}
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        <span className={`admin-remove-menu-name ${!selected ? 'is-placeholder' : ''}`}>
+          {prefixIcon ? <span className="admin-remove-menu-prefix">{prefixIcon}</span> : null}
+          {selected ? selected.name : placeholder}
+        </span>
+        <span className="admin-remove-menu-right">
+          {selected ? (
+            <span className="admin-remove-menu-role">{selected.roleLabel}</span>
+          ) : null}
+          <ChevronDown
+            size={15}
+            strokeWidth={2}
+            className={`admin-remove-menu-chevron ${open ? 'is-open' : ''}`}
+          />
+        </span>
+      </button>
+
+      {open && menuStyle && createPortal(
+        <div
+          ref={menuRef}
+          className="admin-remove-menu-popover"
+          style={menuStyle}
+          role="listbox"
+          aria-label="Assign leads to"
+        >
+          {options.map((opt) => {
+            const isSelected = opt.value === value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                className={`admin-remove-menu-item ${isSelected ? 'is-selected' : ''}`}
+                onClick={() => {
+                  onChange(opt.value);
+                  setOpen(false);
+                }}
+              >
+                <span className="admin-remove-menu-item-name">{opt.name}</span>
+                <span className="admin-remove-menu-item-role">{opt.roleLabel}</span>
+              </button>
+            );
+          })}
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}
+
+function RemoveTeamMemberModal({
+  user,
+  remainingUsers,
+  leadsCount,
+  isLoadingLeads,
+  isSubmitting,
+  onClose,
+  onConfirm
+}) {
+  const [reassignMode, setReassignMode] = useState('unassigned');
+  const [singleAssignee, setSingleAssignee] = useState(() => remainingUsers[0]?.name || '');
+  const [weightedTargets, setWeightedTargets] = useState(() =>
+    remainingUsers.map((u) => ({
+      id: u.id,
+      name: u.name,
+      role: u.role || 'member',
+      enabled: false,
+      weight: 0
+    }))
+  );
+  const [isEvenSplit, setIsEvenSplit] = useState(true);
+  const [deleteSecret, setDeleteSecret] = useState('');
+  const [showDeleteSecret, setShowDeleteSecret] = useState(false);
+  const [deleteSecretError, setDeleteSecretError] = useState('');
+  const [reassignError, setReassignError] = useState('');
+
+  const splitAnimRafRef = useRef(null);
+  const inputRefs = useRef(new Map());
+  const pctWrapRefs = useRef(new Map());
+  const shareRefs = useRef(new Map());
+
+  const clearAnimatingClasses = () => {
+    pctWrapRefs.current.forEach((el) => el?.classList.remove('is-animating'));
+    shareRefs.current.forEach((el) => el?.classList.remove('is-animating'));
+  };
+
+  const stopSplitAnimation = () => {
+    if (splitAnimRafRef.current) {
+      cancelAnimationFrame(splitAnimRafRef.current);
+      splitAnimRafRef.current = null;
+    }
+    clearAnimatingClasses();
+  };
+
+  useEffect(() => () => {
+    if (splitAnimRafRef.current) {
+      cancelAnimationFrame(splitAnimRafRef.current);
+    }
+  }, []);
+
+  const totalSplitPercent = useMemo(
+    () => weightedTargets.reduce((sum, t) => sum + (t.enabled ? Number(t.weight) || 0 : 0), 0),
+    [weightedTargets]
+  );
+
+  const weightedRecipientsPayload = useMemo(() => {
+    if (isEvenSplit) {
+      return weightedTargets.filter((t) => t.enabled).map((t) => ({ ...t, weight: 1 }));
+    }
+    return weightedTargets.filter((t) => t.enabled && Number(t.weight) > 0);
+  }, [weightedTargets, isEvenSplit]);
+
+  const weightedCountsPreview = useMemo(() => {
+    if (reassignMode !== 'weighted') return [];
+    return computeWeightedCounts(leadsCount, weightedRecipientsPayload);
+  }, [reassignMode, weightedRecipientsPayload, leadsCount]);
+
+  const isReassignValid = useMemo(() => {
+    if (leadsCount === 0 || reassignMode === 'unassigned') return true;
+    if (reassignMode === 'single') return Boolean(singleAssignee);
+    if (reassignMode === 'weighted') {
+      return weightedRecipientsPayload.length > 0 && (isEvenSplit || totalSplitPercent === 100);
+    }
+    return true;
+  }, [leadsCount, reassignMode, singleAssignee, weightedRecipientsPayload.length, isEvenSplit, totalSplitPercent]);
+
+  const handleEqualizeWeights = () => {
+    const nextTargets = allocateEvenPercentages(weightedTargets);
+    const enabledTargets = nextTargets.filter((t) => t.enabled);
+
+    const fromById = new Map();
+    const showDirect = !isEvenSplit && totalSplitPercent !== 100;
+    weightedTargets.forEach((t) => {
+      if (!t.enabled) return;
+      const pct = Number(t.weight) || 0;
+      const preview = weightedCountsPreview.find((p) => p.name === t.name);
+      const count = showDirect
+        ? Math.round((leadsCount * pct) / 100)
+        : (preview ? preview.count : 0);
+      fromById.set(t.id, { pct, count });
+    });
+
+    const evenRecipients = enabledTargets.map((t) => ({ ...t, weight: 1 }));
+    const evenCounts = computeWeightedCounts(leadsCount, evenRecipients);
+    const toById = new Map();
+    enabledTargets.forEach((t) => {
+      const targetCount = evenCounts.find((p) => p.name === t.name)?.count ?? 0;
+      toById.set(t.id, { pct: Number(t.weight) || 0, count: targetCount });
+    });
+
+    setIsEvenSplit(true);
+    setWeightedTargets(nextTargets);
+    if (reassignError) setReassignError('');
+
+    if (enabledTargets.length < 2 || isReducedMotionActive()) {
+      stopSplitAnimation();
+      return;
+    }
+
+    const hasDiff = enabledTargets.some((t) => {
+      const from = fromById.get(t.id);
+      const to = toById.get(t.id);
+      return from && to && (from.pct !== to.pct || from.count !== to.count);
+    });
+    if (!hasDiff) return;
+
+    stopSplitAnimation();
+
+    enabledTargets.forEach((t) => {
+      pctWrapRefs.current.get(t.id)?.classList.add('is-animating');
+      shareRefs.current.get(t.id)?.classList.add('is-animating');
+    });
+
+    const duration = 340;
+    const startTime = performance.now();
+
+    const step = (now) => {
+      const progress = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+
+      enabledTargets.forEach((t) => {
+        const from = fromById.get(t.id) || { pct: 0, count: 0 };
+        const to = toById.get(t.id) || { pct: 0, count: 0 };
+        const pct = Math.round(from.pct + (to.pct - from.pct) * eased);
+        const count = Math.round(from.count + (to.count - from.count) * eased);
+
+        const inputEl = inputRefs.current.get(t.id);
+        if (inputEl) inputEl.value = String(pct);
+
+        const shareEl = shareRefs.current.get(t.id);
+        if (shareEl && !isLoadingLeads) {
+          shareEl.textContent = `${count} ${count === 1 ? 'lead' : 'leads'}`;
+        }
+      });
+
+      if (progress < 1) {
+        splitAnimRafRef.current = requestAnimationFrame(step);
+      } else {
+        splitAnimRafRef.current = null;
+        clearAnimatingClasses();
+      }
+    };
+
+    splitAnimRafRef.current = requestAnimationFrame(step);
+  };
+
+  const handleSubmit = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    if (isLoadingLeads || isSubmitting) return;
+    setDeleteSecretError('');
+    setReassignError('');
+
+    if (leadsCount > 0) {
+      if (reassignMode === 'single' && !singleAssignee) {
+        setReassignError('Please select a team member to receive the leads.');
+        return;
+      }
+      if (reassignMode === 'weighted') {
+        if (weightedRecipientsPayload.length === 0) {
+          setReassignError('Select at least one team member to split leads.');
+          return;
+        }
+        if (!isEvenSplit && totalSplitPercent !== 100) {
+          setReassignError(
+            totalSplitPercent < 100
+              ? `Percentages total ${totalSplitPercent}%. Add ${100 - totalSplitPercent}% more to reach 100%.`
+              : `Percentages total ${totalSplitPercent}%. Reduce by ${totalSplitPercent - 100}% to reach 100%.`
+          );
+          return;
+        }
+      }
+    }
+
+    const trimmedSecret = (deleteSecret || '').trim();
+    if (!trimmedSecret) {
+      setDeleteSecretError('Please enter your admin password to confirm deletion.');
+      return;
+    }
+
+    const errResult = await onConfirm({
+      reassignMode,
+      singleAssignee,
+      weightedRecipients: weightedRecipientsPayload,
+      adminPassword: trimmedSecret
+    });
+
+    if (errResult?.message) {
+      if (errResult.field === 'reassign') {
+        setReassignError(errResult.message);
+      } else {
+        setDeleteSecretError(errResult.message);
+      }
+    }
+  };
+
+  const selectedMembers = weightedTargets.filter((t) => t.enabled);
+  const availableMembers = weightedTargets.filter((t) => !t.enabled);
+  const showDirectPctPreview = !isEvenSplit && totalSplitPercent !== 100;
+
+  return createPortal(
+    <div
+      className="admin-modal-backdrop"
+      onClick={() => {
+        if (!isSubmitting) {
+          stopSplitAnimation();
+          onClose();
+        }
+      }}
+    >
+      <div
+        className="admin-modal-card admin-modal-delete"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="admin-delete-modal-title"
+      >
+        <div className="admin-modal-header">
+          <div className="admin-modal-title-group">
+            <h2 id="admin-delete-modal-title" className="admin-modal-title">
+              Remove {user.name}
+            </h2>
+            {user.email ? (
+              <p className="admin-modal-subtitle">{user.email}</p>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="admin-modal-close-btn"
+            onClick={() => {
+              stopSplitAnimation();
+              onClose();
+            }}
+            aria-label="Close"
+            disabled={isSubmitting}
+          >
+            <X size={16} strokeWidth={1.8} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit}>
+          <div className="admin-modal-body">
+            <div className="admin-remove-notice">
+              Immediately revokes CRM sign-in access. This cannot be undone.
+            </div>
+
+            {isLoadingLeads || leadsCount > 0 ? (
+              <div className="admin-remove-section">
+                <div className="admin-remove-section-head">
+                  <span className="admin-remove-section-title">
+                    {isLoadingLeads
+                      ? 'Reassign leads'
+                      : `Reassign ${leadsCount} ${leadsCount === 1 ? 'lead' : 'leads'}`}
+                  </span>
+                  <span className="admin-remove-section-meta">
+                    {isLoadingLeads ? 'Counting leads…' : 'Stages preserved'}
+                  </span>
+                </div>
+
+                <div className="admin-remove-segmented" role="radiogroup" aria-label="Lead reassignment mode">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={reassignMode === 'unassigned'}
+                    className={`admin-remove-seg-btn ${reassignMode === 'unassigned' ? 'is-active' : ''}`}
+                    onClick={() => {
+                      stopSplitAnimation();
+                      setReassignMode('unassigned');
+                      if (reassignError) setReassignError('');
+                    }}
+                    disabled={isSubmitting}
+                  >
+                    Unassigned
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={reassignMode === 'single'}
+                    className={`admin-remove-seg-btn ${reassignMode === 'single' ? 'is-active' : ''}`}
+                    onClick={() => {
+                      stopSplitAnimation();
+                      setReassignMode('single');
+                      if (reassignError) setReassignError('');
+                    }}
+                    disabled={isSubmitting}
+                  >
+                    Single user
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={reassignMode === 'weighted'}
+                    className={`admin-remove-seg-btn ${reassignMode === 'weighted' ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setReassignMode('weighted');
+                      if (reassignError) setReassignError('');
+                    }}
+                    disabled={isSubmitting}
+                  >
+                    Split
+                  </button>
+                </div>
+
+                {reassignMode === 'single' && (
+                  <div className="admin-remove-single">
+                    <RemoveAssigneeMenu
+                      value={singleAssignee}
+                      onChange={(val) => setSingleAssignee(val)}
+                      disabled={isSubmitting}
+                      options={weightedTargets.map((u) => ({
+                        value: u.name,
+                        name: u.name,
+                        roleLabel: u.role === 'admin' ? 'Admin' : 'Member'
+                      }))}
+                    />
+                  </div>
+                )}
+
+                {reassignMode === 'weighted' && (
+                  <div className="admin-remove-weighted">
+                    {selectedMembers.length > 0 && (
+                      <>
+                        <div className="admin-remove-weighted-head">
+                          <span className="admin-remove-sublabel">
+                            {selectedMembers.length} {selectedMembers.length === 1 ? 'member' : 'members'}
+                          </span>
+
+                          <div className="admin-remove-split-meta">
+                            {isEvenSplit || totalSplitPercent === 100 ? (
+                              <span className="admin-remove-split-status is-ok">
+                                {isEvenSplit && selectedMembers.length >= 2 ? 'Even split · 100%' : '100% allocated'}
+                              </span>
+                            ) : totalSplitPercent < 100 ? (
+                              <span className="admin-remove-split-status is-warn">
+                                {100 - totalSplitPercent}% left
+                              </span>
+                            ) : (
+                              <span className="admin-remove-split-status is-over">
+                                {totalSplitPercent - 100}% over
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="admin-remove-roster">
+                          {selectedMembers.map((member) => {
+                            const preview = weightedCountsPreview.find((p) => p.name === member.name);
+                            const pctVal = Number(member.weight) || 0;
+                            const displayCount = showDirectPctPreview
+                              ? Math.round((leadsCount * pctVal) / 100)
+                              : (preview ? preview.count : 0);
+
+                            return (
+                              <div key={member.id} className="admin-remove-roster-row">
+                                <span className="admin-remove-check-name">{member.name}</span>
+
+                                <div className="admin-remove-weight-group">
+                                  <div
+                                    ref={(el) => {
+                                      if (el) pctWrapRefs.current.set(member.id, el);
+                                      else pctWrapRefs.current.delete(member.id);
+                                    }}
+                                    className="admin-remove-pct-wrap"
+                                  >
+                                    <input
+                                      ref={(el) => {
+                                        if (el) inputRefs.current.set(member.id, el);
+                                        else inputRefs.current.delete(member.id);
+                                      }}
+                                      type="number"
+                                      min="0"
+                                      max="100"
+                                      step="1"
+                                      placeholder="0"
+                                      value={member.weight === 0 ? '0' : member.weight}
+                                      disabled={isSubmitting}
+                                      onChange={(e) => {
+                                        stopSplitAnimation();
+                                        const raw = e.target.value;
+                                        setIsEvenSplit(false);
+                                        if (reassignError) setReassignError('');
+                                        if (raw === '') {
+                                          setWeightedTargets((prev) =>
+                                            prev.map((t) => (t.id === member.id ? { ...t, weight: '' } : t))
+                                          );
+                                          return;
+                                        }
+                                        const val = Math.min(100, Math.max(0, Math.round(Number(raw) || 0)));
+                                        setWeightedTargets((prev) =>
+                                          prev.map((t) => (t.id === member.id ? { ...t, weight: val } : t))
+                                        );
+                                      }}
+                                      className="admin-remove-weight-input"
+                                      aria-label={`Percentage share for ${member.name}`}
+                                    />
+                                    <span className="admin-remove-pct-symbol">%</span>
+                                  </div>
+
+                                  <span
+                                    ref={(el) => {
+                                      if (el) shareRefs.current.set(member.id, el);
+                                      else shareRefs.current.delete(member.id);
+                                    }}
+                                    className="admin-remove-share"
+                                  >
+                                    {isLoadingLeads
+                                      ? '—'
+                                      : `${displayCount} ${displayCount === 1 ? 'lead' : 'leads'}`}
+                                  </span>
+
+                                  <button
+                                    type="button"
+                                    className="admin-remove-row-x"
+                                    onClick={() => {
+                                      stopSplitAnimation();
+                                      const updated = weightedTargets.map((t) =>
+                                        t.id === member.id ? { ...t, enabled: false, weight: 0 } : t
+                                      );
+                                      const remainingCount = updated.filter((t) => t.enabled).length;
+                                      if (remainingCount === 0) {
+                                        setIsEvenSplit(true);
+                                        setWeightedTargets(updated);
+                                      } else if (isEvenSplit) {
+                                        setWeightedTargets(allocateEvenPercentages(updated));
+                                      } else {
+                                        setWeightedTargets(updated);
+                                      }
+                                    }}
+                                    disabled={isSubmitting}
+                                    aria-label={`Remove ${member.name}`}
+                                  >
+                                    <X size={14} strokeWidth={1.8} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {(() => {
+                          const showSplitHint = !isEvenSplit && totalSplitPercent !== 100;
+                          const showSplitEvenBtn = !isEvenSplit && selectedMembers.length >= 2;
+                          const showActionsRow = showSplitHint || showSplitEvenBtn;
+
+                          return (
+                            <div
+                              className={`admin-remove-split-actions ${showActionsRow ? 'is-visible' : ''}`}
+                              aria-hidden={!showActionsRow}
+                            >
+                              <div className="admin-remove-split-actions-inner">
+                                <span
+                                  className={`admin-remove-hint-warn ${totalSplitPercent > 100 ? 'is-over' : 'is-under'} ${showSplitHint ? 'is-visible' : ''}`}
+                                >
+                                  {totalSplitPercent < 100
+                                    ? `Total must be 100% — add ${100 - totalSplitPercent}% more`
+                                    : totalSplitPercent > 100
+                                      ? `Total must be 100% — reduce by ${totalSplitPercent - 100}%`
+                                      : ''}
+                                </span>
+
+                                {selectedMembers.length >= 2 && (
+                                  <button
+                                    type="button"
+                                    className="admin-remove-equalize-btn"
+                                    onClick={handleEqualizeWeights}
+                                    disabled={isSubmitting || isEvenSplit}
+                                    tabIndex={showSplitEvenBtn ? 0 : -1}
+                                  >
+                                    Split evenly
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </>
+                    )}
+
+                    {availableMembers.length > 0 && (
+                      <RemoveAssigneeMenu
+                        value=""
+                        allowEmpty
+                        placeholder="Add member"
+                        prefixIcon={<Plus size={14} strokeWidth={2} />}
+                        disabled={isSubmitting}
+                        onChange={(memberId) => {
+                          if (!memberId) return;
+                          stopSplitAnimation();
+                          if (reassignError) setReassignError('');
+                          const nextCount = selectedMembers.length + 1;
+                          const remainingPct = Math.max(0, 100 - totalSplitPercent);
+                          const updated = weightedTargets.map((t) =>
+                            t.id === memberId
+                              ? { ...t, enabled: true, weight: remainingPct }
+                              : t
+                          );
+                          if (isEvenSplit || nextCount === 1) {
+                            setIsEvenSplit(true);
+                            setWeightedTargets(allocateEvenPercentages(updated));
+                          } else {
+                            setWeightedTargets(updated);
+                          }
+                        }}
+                        options={availableMembers.map((u) => ({
+                          value: u.id,
+                          name: u.name,
+                          roleLabel: u.role === 'admin' ? 'Admin' : 'Member'
+                        }))}
+                      />
+                    )}
+                  </div>
+                )}
+
+                {reassignError && (
+                  <span className="admin-remove-error">{reassignError}</span>
+                )}
+              </div>
+            ) : (
+              <div className="admin-remove-empty-row">
+                <span>No leads assigned to {user.name}.</span>
+              </div>
+            )}
+
+            <div className="admin-password-field">
+              <label htmlFor="delete-secret-input" className="admin-field-label">
+                Admin password
+              </label>
+              <div className="admin-password-input-wrap">
+                <input
+                  id="delete-secret-input"
+                  type={showDeleteSecret ? 'text' : 'password'}
+                  autoFocus
+                  placeholder="Enter your password"
+                  value={deleteSecret}
+                  onChange={(e) => {
+                    setDeleteSecret(e.target.value);
+                    if (deleteSecretError) setDeleteSecretError('');
+                  }}
+                  className={`admin-field-input admin-password-input ${deleteSecretError ? 'has-error' : ''}`}
+                  disabled={isSubmitting}
+                  autoComplete="current-password"
+                />
+                <button
+                  type="button"
+                  className="admin-password-toggle-btn"
+                  onClick={() => setShowDeleteSecret((prev) => !prev)}
+                  aria-label={showDeleteSecret ? 'Hide password' : 'Show password'}
+                  data-tooltip={showDeleteSecret ? 'Hide password' : 'Show password'}
+                  data-tooltip-pos="right-edge"
+                >
+                  {showDeleteSecret ? <EyeOff size={16} strokeWidth={1.75} /> : <Eye size={16} strokeWidth={1.75} />}
+                </button>
+              </div>
+              {deleteSecretError ? (
+                <span className="admin-remove-error">{deleteSecretError}</span>
+              ) : (
+                <span className="admin-field-helper">
+                  Confirm with your account password to remove this member.
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="admin-modal-footer">
+            <button
+              type="button"
+              className="btn-minimal"
+              onClick={() => {
+                stopSplitAnimation();
+                onClose();
+              }}
+              disabled={isSubmitting}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn-danger-confirm"
+              disabled={isSubmitting || isLoadingLeads || !deleteSecret || !isReassignValid}
+            >
+              {isSubmitting ? 'Removing...' : 'Remove member'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+function SetPasswordModal({ user, isSubmitting, onClose, onSubmit }) {
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
+
+  const isReset = Boolean(user.password_hash);
+  const canSubmit = !isSubmitting && password.trim().length >= 6;
+
+  const handleGenerate = () => {
+    const gen = generateHumanPassword(user?.name || '');
+    setPassword(gen);
+    setShowPassword(true);
+    if (error) setError('');
+    setCopied(false);
+  };
+
+  const handleCopy = () => {
+    if (!password) return;
+    try {
+      navigator.clipboard.writeText(password);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
+    } catch {}
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setError('');
+
+    const val = validatePasswordStrength(password);
+    if (!val.isValid) {
+      setError(val.message);
+      return;
+    }
+
+    const errMsg = await onSubmit(password.trim());
+    if (errMsg) setError(errMsg);
+  };
+
+  return createPortal(
+    <div
+      className="admin-modal-backdrop"
+      onClick={() => {
+        if (!isSubmitting) onClose();
+      }}
+    >
+      <div
+        className="admin-modal-card admin-modal-password"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="admin-password-modal-title"
+      >
+        <div className="admin-modal-header">
+          <div className="admin-modal-title-group">
+            <h2 id="admin-password-modal-title" className="admin-modal-title">
+              {isReset ? `Reset password for ${user.name}` : `Set password for ${user.name}`}
+            </h2>
+            {user.email ? (
+              <p className="admin-modal-subtitle">{user.email}</p>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="admin-modal-close-btn"
+            onClick={onClose}
+            aria-label="Close"
+            disabled={isSubmitting}
+          >
+            <X size={16} strokeWidth={1.8} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit}>
+          <div className="admin-modal-body">
+            <div className="admin-pwd-notice">
+              They can sign in with this password immediately.
+            </div>
+
+            <div className="admin-password-field">
+              <label className="admin-field-label" htmlFor="admin-new-password">
+                New password
+              </label>
+
+              <div className="admin-password-input-wrap">
+                <input
+                  id="admin-new-password"
+                  type={showPassword ? 'text' : 'password'}
+                  className={`admin-field-input admin-password-input ${error ? 'has-error' : ''}`}
+                  placeholder="Enter new password"
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (error) setError('');
+                    if (copied) setCopied(false);
+                  }}
+                  autoFocus
+                  disabled={isSubmitting}
+                  autoComplete="new-password"
+                />
+                <button
+                  type="button"
+                  className="admin-password-toggle-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  data-tooltip={showPassword ? 'Hide password' : 'Show password'}
+                  data-tooltip-pos="right-edge"
+                >
+                  {showPassword ? <EyeOff size={16} strokeWidth={1.75} /> : <Eye size={16} strokeWidth={1.75} />}
+                </button>
+              </div>
+
+              <div className="admin-pwd-generator-row">
+                {error ? (
+                  <span className="admin-remove-error">{error}</span>
+                ) : (
+                  <span className="admin-field-helper">At least 6 characters.</span>
+                )}
+
+                <div className="admin-pwd-actions">
+                  {password ? (
+                    <button
+                      type="button"
+                      className="admin-pwd-action-btn"
+                      onClick={handleCopy}
+                      disabled={isSubmitting}
+                    >
+                      {copied ? <Check size={13} strokeWidth={2.2} /> : <Copy size={13} strokeWidth={1.75} />}
+                      <span>{copied ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    className="admin-pwd-action-btn"
+                    onClick={handleGenerate}
+                    disabled={isSubmitting}
+                  >
+                    <KeyRound size={13} strokeWidth={1.75} />
+                    <span>Generate</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="admin-modal-footer">
+            <button
+              type="button"
+              className="btn-minimal"
+              onClick={onClose}
+              disabled={isSubmitting}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn-minimal-save"
+              disabled={!canSubmit}
+            >
+              {isSubmitting ? 'Saving...' : isReset ? 'Update password' : 'Set password'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>,
+    document.body
+  );
+}
 
 export default function AdminUsersView({
   currentUser,
@@ -95,20 +1021,14 @@ export default function AdminUsersView({
   const [createdInviteInfo, setCreatedInviteInfo] = useState(null);
   const [copiedTempPwd, setCopiedTempPwd] = useState(false);
 
-  // Set / Reset Password state
-  const [newPassword, setNewPassword] = useState('');
-  const [showNewPassword, setShowNewPassword] = useState(false);
+  // Set / Reset Password state (input state isolated in SetPasswordModal)
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Delete User Confirmation & Lead Reassignment state
-  const [deleteSecret, setDeleteSecret] = useState('');
-  const [deleteSecretError, setDeleteSecretError] = useState('');
+  // Delete User Confirmation & Lead Reassignment state (local modal UI lives inside RemoveTeamMemberModal)
   const [userLeadsToReassign, setUserLeadsToReassign] = useState([]);
   const [isLoadingUserLeads, setIsLoadingUserLeads] = useState(false);
-  const [reassignMode, setReassignMode] = useState('unassigned'); // 'unassigned' | 'single' | 'weighted'
-  const [singleAssignee, setSingleAssignee] = useState('');
-  const [weightedTargets, setWeightedTargets] = useState([]);
+  const deleteLeadsReqIdRef = useRef(0);
 
   // Native back button handling for modals & mobile sheet
   useEffect(() => {
@@ -367,27 +1287,16 @@ export default function AdminUsersView({
   };
 
   // Handle Set / Reset Password
-  const handleSetPassword = async (e) => {
-    e.preventDefault();
-    setFormError('');
-
-    const val = validatePasswordStrength(newPassword);
-    if (!val.isValid) {
-      setFormError(val.message);
-      return;
-    }
-
-    if (!selectedUser) return;
+  const handleSetPassword = async (password) => {
+    if (!selectedUser) return null;
 
     setIsSubmitting(true);
     const updatedUserId = selectedUser.id;
 
     try {
-      const res = await setUserPassword(updatedUserId, newPassword.trim());
+      const res = await setUserPassword(updatedUserId, password);
       if (!res.success) {
-        setFormError(res.error || 'Failed to update password.');
-        setIsSubmitting(false);
-        return;
+        return res.error || 'Failed to update password.';
       }
 
       setUsers((prev) =>
@@ -403,11 +1312,10 @@ export default function AdminUsersView({
         )
       );
       setIsPasswordModalOpen(false);
-      setNewPassword('');
-      setShowNewPassword(false);
+      return null;
     } catch (err) {
       console.warn('Error updating password:', err);
-      setFormError('Failed to update password.');
+      return 'Failed to update password.';
     } finally {
       setIsSubmitting(false);
     }
@@ -585,89 +1493,104 @@ export default function AdminUsersView({
       return;
     }
 
-    const remainingUsers = users.filter((u) => u.id !== user.id);
-    const defaultWeight = remainingUsers.length > 0 ? Math.max(1, Math.round(100 / remainingUsers.length)) : 50;
+    const reqId = ++deleteLeadsReqIdRef.current;
 
     setUserToDelete(user);
-    setDeleteSecret('');
-    setDeleteSecretError('');
-    setReassignMode('unassigned');
-    setSingleAssignee(remainingUsers[0]?.name || '');
-    setWeightedTargets(
-      remainingUsers.map((u) => ({
-        id: u.id,
-        name: u.name,
-        role: u.role || 'member',
-        enabled: true,
-        weight: defaultWeight
-      }))
-    );
     setUserLeadsToReassign([]);
     setIsLoadingUserLeads(true);
     setIsDeleteModalOpen(true);
 
     try {
       if (activeCompanyId) {
-        const { data, error } = await supabase
-          .from('leads')
-          .select('id, name, stage, assigned_to, custom_fields')
-          .eq('company_id', activeCompanyId);
-        if (!error && Array.isArray(data)) {
-          const matched = data.filter((lead) => isLeadAssignedToUser(lead, user));
+        const escapeIlike = (val) =>
+          String(val || '')
+            .replace(/\\/g, '\\\\')
+            .replace(/%/g, '\\%')
+            .replace(/_/g, '\\_')
+            .replace(/"/g, '\\"');
+
+        const rawName = String(user.name || '').trim();
+        const matchTerms = [
+          ...new Set(
+            [
+              rawName,
+              rawName.split(/\s+/)[0] || '',
+              String(user.email || '').trim(),
+              String(user.id || '').trim()
+            ].filter(Boolean)
+          )
+        ];
+        const orFilter = matchTerms
+          .map((term) => `assigned_to.ilike."${escapeIlike(term)}"`)
+          .join(',');
+
+        const matched = [];
+        const PAGE_SIZE = 1000;
+        let from = 0;
+
+        while (true) {
+          let query = supabase
+            .from('leads')
+            .select('id, name, stage, assigned_to, custom_fields')
+            .eq('company_id', activeCompanyId)
+            .order('id', { ascending: true })
+            .range(from, from + PAGE_SIZE - 1);
+
+          if (orFilter) query = query.or(orFilter);
+
+          const { data, error } = await query;
+          if (reqId !== deleteLeadsReqIdRef.current) return;
+          if (error) {
+            console.warn('Could not load leads for user deletion:', error);
+            break;
+          }
+          if (!Array.isArray(data) || data.length === 0) break;
+
+          for (const lead of data) {
+            if (isLeadAssignedToUser(lead, user)) {
+              matched.push(lead);
+            }
+          }
+
+          if (data.length < PAGE_SIZE) break;
+          from += PAGE_SIZE;
+        }
+
+        if (reqId === deleteLeadsReqIdRef.current) {
           setUserLeadsToReassign(matched);
         }
       }
     } catch (err) {
       console.warn('Could not load leads for user deletion:', err);
     } finally {
-      setIsLoadingUserLeads(false);
+      if (reqId === deleteLeadsReqIdRef.current) {
+        setIsLoadingUserLeads(false);
+      }
     }
   };
 
   const handleCloseDeleteModal = () => {
     if (isSubmitting) return;
+    deleteLeadsReqIdRef.current += 1;
     setIsDeleteModalOpen(false);
     setUserToDelete(null);
-    setDeleteSecret('');
-    setDeleteSecretError('');
     setUserLeadsToReassign([]);
     setIsLoadingUserLeads(false);
   };
 
-  const weightedCountsPreview = useMemo(() => {
-    if (reassignMode !== 'weighted') return [];
-    const activeTargets = weightedTargets.filter((t) => t.enabled && Number(t.weight) > 0);
-    return computeWeightedCounts(userLeadsToReassign.length, activeTargets);
-  }, [reassignMode, weightedTargets, userLeadsToReassign.length]);
+  const remainingUsersForDelete = useMemo(
+    () => (userToDelete ? users.filter((u) => u.id !== userToDelete.id) : []),
+    [users, userToDelete]
+  );
 
-  const handleEqualizeWeights = () => {
-    setWeightedTargets((prev) => {
-      const enabledCount = prev.filter((t) => t.enabled).length;
-      if (enabledCount === 0) return prev;
-      const equalShare = Math.max(1, Math.round(100 / enabledCount));
-      return prev.map((t) => (t.enabled ? { ...t, weight: equalShare } : t));
-    });
-  };
-
-  // Perform Delete after user confirmation
-  const handleConfirmDelete = async (e) => {
-    if (e && e.preventDefault) e.preventDefault();
-    if (!userToDelete) return;
-    setDeleteSecretError('');
-
-    if (userLeadsToReassign.length > 0) {
-      if (reassignMode === 'single' && !singleAssignee) {
-        setDeleteSecretError('Please select a team member to receive the leads.');
-        return;
-      }
-      if (reassignMode === 'weighted') {
-        const activeWeighted = weightedTargets.filter((t) => t.enabled && Number(t.weight) > 0);
-        if (activeWeighted.length === 0) {
-          setDeleteSecretError('Select at least one team member with a weight greater than 0.');
-          return;
-        }
-      }
-    }
+  // Perform Delete after user confirmation (called by isolated RemoveTeamMemberModal)
+  const handleConfirmDelete = async ({
+    reassignMode,
+    singleAssignee,
+    weightedRecipients,
+    adminPassword
+  }) => {
+    if (!userToDelete || isLoadingUserLeads) return null;
 
     // Active logged-in administrator credential check
     const activeAdmin = users.find(
@@ -676,17 +1599,15 @@ export default function AdminUsersView({
         (currentUser?.email && u.email?.toLowerCase() === currentUser.email?.toLowerCase())
     ) || currentUser;
 
-    const trimmedSecret = (deleteSecret || '').trim();
+    const trimmedSecret = (adminPassword || '').trim();
     if (!trimmedSecret) {
-      setDeleteSecretError('Please enter your admin password to confirm deletion.');
-      return;
+      return { field: 'password', message: 'Please enter your admin password to confirm deletion.' };
     }
 
     const adminEmail = currentUser?.email || activeAdmin?.email;
     const authCheck = await verifyUserCredentials(adminEmail, trimmedSecret, { attachSession: false });
     if (!authCheck.success) {
-      setDeleteSecretError('Incorrect credentials. Please enter your valid admin password.');
-      return;
+      return { field: 'password', message: 'Incorrect credentials. Please enter your valid admin password.' };
     }
 
     const userId = userToDelete.id;
@@ -706,7 +1627,7 @@ export default function AdminUsersView({
           mode: reassignMode,
           previousAssigneeName: targetUser.name,
           singleAssignee,
-          weightedRecipients: weightedTargets.filter((t) => t.enabled && Number(t.weight) > 0)
+          weightedRecipients
         });
       }
 
@@ -809,14 +1730,11 @@ export default function AdminUsersView({
       setUsers((prev) => prev.filter((u) => u.id !== userId));
       setIsDeleteModalOpen(false);
       setUserToDelete(null);
-      setDeleteSecret('');
-      setDeleteSecretError('');
       setUserLeadsToReassign([]);
     } catch (err) {
       console.warn('Error deleting user:', err);
-      setDeleteSecretError(err?.message || 'Could not complete user deletion.');
       setIsSubmitting(false);
-      return;
+      return { field: 'password', message: err?.message || 'Could not complete user deletion.' };
     } finally {
       setIsSubmitting(false);
     }
@@ -832,6 +1750,8 @@ export default function AdminUsersView({
         onLogout();
       }
     }
+
+    return null;
   };
 
   return (
@@ -999,7 +1919,6 @@ export default function AdminUsersView({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelectedUser(user);
-                                setNewPassword('');
                                 setFormError('');
                                 setIsPasswordModalOpen(true);
                               }}
@@ -1512,350 +2431,30 @@ export default function AdminUsersView({
       )}
 
       {/* 2. Modal: Set or Reset Password */}
-      {isPasswordModalOpen && selectedUser && createPortal(
-        <div className="admin-modal-backdrop" onClick={() => setIsPasswordModalOpen(false)}>
-          <div
-            className="admin-modal-card admin-modal-password"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="admin-modal-header">
-              <div className="admin-modal-title-group">
-                <h2 className="admin-modal-title">
-                  {selectedUser.password_hash ? 'Reset password' : 'Set password'}
-                </h2>
-                {selectedUser.email ? (
-                  <p className="admin-modal-subtitle">{selectedUser.email}</p>
-                ) : null}
-              </div>
-              <button
-                type="button"
-                className="admin-modal-close-btn"
-                onClick={() => setIsPasswordModalOpen(false)}
-                aria-label="Close"
-              >
-                <X size={16} strokeWidth={1.8} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSetPassword}>
-              <div className="admin-modal-body">
-                {formError && (
-                  <div className="admin-modal-error-banner">
-                    <span>{formError}</span>
-                  </div>
-                )}
-
-                <div className="admin-password-field">
-                  <label className="admin-field-label" htmlFor="admin-new-password">New password</label>
-
-                  <div className="admin-password-input-wrap">
-                    <input
-                      id="admin-new-password"
-                      type={showNewPassword ? 'text' : 'password'}
-                      className="admin-field-input admin-password-input"
-                      placeholder="Enter new password"
-                      value={newPassword}
-                      onChange={(e) => {
-                        setNewPassword(e.target.value);
-                        if (formError) setFormError('');
-                      }}
-                      autoFocus
-                      required
-                      autoComplete="new-password"
-                    />
-                    <button
-                      type="button"
-                      className="admin-password-toggle-btn"
-                      onClick={() => setShowNewPassword(!showNewPassword)}
-                      aria-label={showNewPassword ? 'Hide password' : 'Show password'}
-                      data-tooltip={showNewPassword ? 'Hide password' : 'Show password'}
-                      data-tooltip-pos="right-edge"
-                    >
-                      {showNewPassword ? <EyeOff size={16} strokeWidth={1.75} /> : <Eye size={16} strokeWidth={1.75} />}
-                    </button>
-                  </div>
-
-                  <div className="admin-pwd-generator-row">
-                    <span className="admin-field-helper">Use at least 6 characters.</span>
-                    <button
-                      type="button"
-                      className="admin-pwd-generate-btn"
-                      onClick={() => {
-                        const gen = generateHumanPassword(selectedUser?.name || '');
-                        setNewPassword(gen);
-                        setShowNewPassword(true);
-                      }}
-                    >
-                      <KeyRound size={13} strokeWidth={1.75} />
-                      <span>Generate password</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="admin-modal-footer">
-                <button
-                  type="button"
-                  className="btn-minimal"
-                  onClick={() => setIsPasswordModalOpen(false)}
-                  disabled={isSubmitting}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-minimal-save"
-                  disabled={isSubmitting || !newPassword}
-                >
-                  {isSubmitting ? 'Saving...' : selectedUser.password_hash ? 'Update password' : 'Set password'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>,
-        document.body
+      {isPasswordModalOpen && selectedUser && (
+        <SetPasswordModal
+          key={selectedUser.id}
+          user={selectedUser}
+          isSubmitting={isSubmitting}
+          onClose={() => setIsPasswordModalOpen(false)}
+          onSubmit={handleSetPassword}
+        />
       )}
 
 
 
       {/* 4. Modal: Delete User Confirmation */}
-      {isDeleteModalOpen && userToDelete && createPortal(
-        <div
-          className="admin-modal-backdrop"
-          onClick={handleCloseDeleteModal}
-        >
-          <div
-            className="admin-modal-card admin-modal-delete"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
-            <form onSubmit={handleConfirmDelete} style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
-              <div className="admin-modal-header">
-                <div className="admin-modal-title-group" style={{ flexDirection: 'row', alignItems: 'center', gap: '10px' }}>
-                  <div className="admin-delete-icon-badge">
-                    <Trash2 size={16} strokeWidth={2} />
-                  </div>
-                  <div>
-                    <h2 className="admin-modal-title">Delete Team Member</h2>
-                    <span className="admin-modal-subtitle">Confirm permanent removal</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="admin-modal-close-btn"
-                  onClick={handleCloseDeleteModal}
-                  aria-label="Close"
-                  disabled={isSubmitting}
-                >
-                  <X size={16} strokeWidth={1.8} />
-                </button>
-              </div>
-
-              <div className="admin-modal-body">
-                <p className="admin-delete-prompt">
-                  Are you sure you want to remove this user from your team?
-                </p>
-
-                <div className="admin-delete-user-card">
-                  <div className="admin-user-details-col">
-                    <span className="admin-user-title" style={{ fontSize: '14px', fontWeight: 500 }}>{userToDelete.name}</span>
-                    <span className="admin-user-subtext">{userToDelete.email}</span>
-                  </div>
-                </div>
-
-                <div className="admin-delete-warning-banner">
-                  <span>This action cannot be undone. The user will immediately lose sign-in access to the CRM.</span>
-                </div>
-
-                {/* Lead Reassignment Section */}
-                {isLoadingUserLeads ? (
-                  <div className="admin-reassign-box">
-                    <span className="admin-reassign-loading">Checking assigned leads...</span>
-                  </div>
-                ) : userLeadsToReassign.length === 0 ? (
-                  <div className="admin-reassign-empty">
-                    <span>No leads are currently assigned to {userToDelete.name}.</span>
-                  </div>
-                ) : (
-                  <div className="admin-reassign-box">
-                    <div className="admin-reassign-header">
-                      <span className="admin-reassign-title">
-                        Reassign {userLeadsToReassign.length}{' '}
-                        {userLeadsToReassign.length === 1 ? 'Lead' : 'Leads'}
-                      </span>
-                      <span className="admin-reassign-badge">Columns &amp; stages preserved</span>
-                    </div>
-                    <p className="admin-reassign-desc">
-                      Choose what happens to {userToDelete.name}&apos;s leads. Every lead will stay in its current pipeline column.
-                    </p>
-
-                    <div className="admin-reassign-modes" role="radiogroup" aria-label="Lead reassignment mode">
-                      <button
-                        type="button"
-                        className={`admin-reassign-mode-btn ${reassignMode === 'unassigned' ? 'active' : ''}`}
-                        onClick={() => setReassignMode('unassigned')}
-                        disabled={isSubmitting}
-                      >
-                        Make Unassigned
-                      </button>
-                      <button
-                        type="button"
-                        className={`admin-reassign-mode-btn ${reassignMode === 'single' ? 'active' : ''}`}
-                        onClick={() => setReassignMode('single')}
-                        disabled={isSubmitting}
-                      >
-                        Specific User
-                      </button>
-                      <button
-                        type="button"
-                        className={`admin-reassign-mode-btn ${reassignMode === 'weighted' ? 'active' : ''}`}
-                        onClick={() => setReassignMode('weighted')}
-                        disabled={isSubmitting}
-                      >
-                        Distribute (Weighted)
-                      </button>
-                    </div>
-
-                    {reassignMode === 'single' && (
-                      <div className="admin-reassign-single">
-                        <label className="admin-reassign-sublabel">Assign all {userLeadsToReassign.length} leads to</label>
-                        <CustomSelect
-                          value={singleAssignee}
-                          onChange={(val) => setSingleAssignee(val)}
-                          options={weightedTargets.map((u) => ({
-                            value: u.name,
-                            label: `${u.name} (${u.role === 'admin' ? 'Admin' : 'Member'})`
-                          }))}
-                        />
-                      </div>
-                    )}
-
-                    {reassignMode === 'weighted' && (
-                      <div className="admin-reassign-weighted">
-                        <div className="admin-reassign-weighted-top">
-                          <span className="admin-reassign-sublabel">Select users &amp; weights</span>
-                          <button
-                            type="button"
-                            className="admin-reassign-equalize-btn"
-                            onClick={handleEqualizeWeights}
-                            disabled={isSubmitting}
-                          >
-                            Equalize
-                          </button>
-                        </div>
-
-                        <div className="admin-reassign-roster">
-                          {weightedTargets.map((member) => {
-                            const preview = weightedCountsPreview.find((p) => p.name === member.name);
-                            return (
-                              <div
-                                key={member.id}
-                                className={`admin-reassign-row ${member.enabled ? 'is-enabled' : 'is-disabled'}`}
-                              >
-                                <label className="admin-reassign-user-check">
-                                  <input
-                                    type="checkbox"
-                                    checked={member.enabled}
-                                    onChange={(e) => {
-                                      const checked = e.target.checked;
-                                      setWeightedTargets((prev) =>
-                                        prev.map((t) =>
-                                          t.id === member.id ? { ...t, enabled: checked } : t
-                                        )
-                                      );
-                                    }}
-                                    disabled={isSubmitting}
-                                  />
-                                  <span className="admin-reassign-user-name">{member.name}</span>
-                                </label>
-
-                                <div className="admin-reassign-weight-controls">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    max="1000"
-                                    step="1"
-                                    value={member.weight}
-                                    disabled={!member.enabled || isSubmitting}
-                                    onChange={(e) => {
-                                      const val = Math.max(0, Number(e.target.value) || 0);
-                                      setWeightedTargets((prev) =>
-                                        prev.map((t) =>
-                                          t.id === member.id ? { ...t, weight: val } : t
-                                        )
-                                      );
-                                    }}
-                                    className="admin-reassign-weight-input"
-                                    aria-label={`Weight for ${member.name}`}
-                                  />
-                                  <span className="admin-reassign-share-pill">
-                                    {member.enabled && preview
-                                      ? `${Math.round(preview.percentage)}% · ${preview.count} ${preview.count === 1 ? 'lead' : 'leads'}`
-                                      : '0% · 0 leads'}
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="admin-delete-password-group">
-                  <label htmlFor="delete-secret-input" className="admin-delete-password-label">
-                    Enter your admin password to confirm
-                  </label>
-                  <div className="admin-delete-password-wrapper">
-                    <input
-                      id="delete-secret-input"
-                      type="password"
-                      autoFocus
-                      placeholder="Admin password"
-                      value={deleteSecret}
-                      onChange={(e) => {
-                        setDeleteSecret(e.target.value);
-                        if (deleteSecretError) setDeleteSecretError('');
-                      }}
-                      className={`admin-delete-password-input ${deleteSecretError ? 'has-error' : ''}`}
-                      style={{ width: '220px', fontFamily: 'inherit', fontSize: '14px' }}
-                      disabled={isSubmitting}
-                      autoComplete="current-password"
-                    />
-                  </div>
-                  {deleteSecretError ? (
-                    <span className="admin-delete-password-error">{deleteSecretError}</span>
-                  ) : (
-                    <span className="admin-delete-password-hint">Enter your admin credentials to authorize permanent deletion</span>
-                  )}
-                </div>
-              </div>
-
-              <div className="admin-modal-footer">
-                <button
-                  type="button"
-                  className="btn-minimal"
-                  onClick={handleCloseDeleteModal}
-                  disabled={isSubmitting}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-danger-confirm"
-                  disabled={isSubmitting || !deleteSecret}
-                >
-                  {isSubmitting ? 'Deleting...' : 'Delete Member'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>,
-        document.body
+      {isDeleteModalOpen && userToDelete && (
+        <RemoveTeamMemberModal
+          key={userToDelete.id}
+          user={userToDelete}
+          remainingUsers={remainingUsersForDelete}
+          leadsCount={userLeadsToReassign.length}
+          isLoadingLeads={isLoadingUserLeads}
+          isSubmitting={isSubmitting}
+          onClose={handleCloseDeleteModal}
+          onConfirm={handleConfirmDelete}
+        />
       )}
 
       {/* 5. Mobile Bottom Sheet: Member Details & Quick Management */}
@@ -1929,7 +2528,6 @@ export default function AdminUsersView({
                       className="admin-sheet-tile-btn"
                       onClick={() => {
                         setSelectedUser(currentUserData);
-                        setNewPassword('');
                         setFormError('');
                         setIsPasswordModalOpen(true);
                         setActiveMobileUser(null);

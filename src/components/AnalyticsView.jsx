@@ -109,6 +109,69 @@ function useChartProgress(duration = 1600, triggerKey = '', isReady = true) {
  * - Interactive hover states: slice expansion, opacity dimming of unhovered slices,
  *   floating tooltip details, and two-way legend hovering
  */
+function StagePipelineMenu({ value, total, options, onChange }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={wrapRef} className="analytics-pipe-menu-wrap">
+      <button
+        type="button"
+        className={`analytics-pipe-menu-trigger ${open ? 'is-open' : ''}`}
+        onClick={() => setOpen((prev) => !prev)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        <span className="analytics-pipe-menu-label">{value}</span>
+        <span className="analytics-pipe-menu-count">{total}</span>
+        <ChevronDown size={14} strokeWidth={2} className={`analytics-pipe-menu-chevron ${open ? 'is-open' : ''}`} />
+      </button>
+
+      {open && (
+        <div className="analytics-pipe-menu-popover" role="listbox" aria-label="Select pipeline">
+          {options.map((opt) => {
+            const isSelected = opt.value === value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                className={`analytics-pipe-menu-item ${isSelected ? 'is-selected' : ''}`}
+                onClick={() => {
+                  onChange(opt.value);
+                  setOpen(false);
+                }}
+              >
+                <span className="analytics-pipe-menu-item-name">{opt.label}</span>
+                <span className="analytics-pipe-menu-item-count">{opt.count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function StageDistributionList({
   title,
   data = { total: 0, stages: [] },
@@ -116,22 +179,14 @@ function StageDistributionList({
   emptyMessage = 'No leads in this pipeline yet'
 }) {
   const stages = Array.isArray(data?.stages) ? data.stages : [];
-  const total = Number(data?.total) || 0;
   const dataKey = useMemo(() => stages.map((s) => `${s.key}:${s.value}`).join(','), [stages]);
   const [cardRef, , isRevealed] = useChartProgress(1200, dataKey);
-  const [hoveredKey, setHoveredKey] = useState(null);
-
-  const nonZeroStages = useMemo(
-    () => stages.filter((s) => (Number(s.value) || 0) > 0),
-    [stages]
-  );
 
   return (
     <div ref={cardRef} className={`analytics-visual-card analytics-reveal-card ${isRevealed ? 'revealed' : ''}`}>
       <div className="analytics-card-header">
         <div className="analytics-card-title-group">
           <h3 className="analytics-card-title">{title}</h3>
-          <span className="analytics-card-subtitle">{total} lead{total === 1 ? '' : 's'} in pipeline</span>
         </div>
         {headerAction}
       </div>
@@ -139,62 +194,28 @@ function StageDistributionList({
       {stages.length === 0 ? (
         <div className="analytics-chart-empty">{emptyMessage}</div>
       ) : (
-        <div className="analytics-stage-compact" aria-label={`${title} by stage`}>
-          {/* Single proportional stacked bar */}
-          <div className="analytics-stage-stacked-bar" role="presentation">
-            {nonZeroStages.length === 0 ? (
-              <div className="analytics-stage-stacked-empty" />
-            ) : (
-              nonZeroStages.map((stage) => {
-                const value = Number(stage.value) || 0;
-                const share = total > 0 ? (value / total) * 100 : 0;
-                const stageKey = stage.key || stage.name;
-                const isDimmed = hoveredKey !== null && hoveredKey !== stageKey;
-                return (
-                  <div
-                    key={stageKey}
-                    className={`analytics-stage-segment ${isDimmed ? 'is-dimmed' : ''}`}
-                    style={{
-                      width: `${Math.max(0.8, share)}%`,
-                      backgroundColor: stage.color
-                    }}
-                    title={`${stage.name}: ${stage.formattedValue || value} (${(Number(stage.pct) || 0).toFixed(0)}%)`}
-                    onMouseEnter={() => setHoveredKey(stageKey)}
-                    onMouseLeave={() => setHoveredKey(null)}
-                  />
-                );
-              })
-            )}
-          </div>
-
-          {/* Compact 2-column stage grid */}
-          <div className="analytics-stage-grid">
-            {stages.map((stage) => {
-              const value = Number(stage.value) || 0;
-              const pct = Number(stage.pct) || 0;
-              const stageKey = stage.key || stage.name;
-              const isZero = value === 0;
-              const isActive = hoveredKey === stageKey;
-              const isDimmed = hoveredKey !== null && hoveredKey !== stageKey;
-              return (
-                <div
-                  key={stageKey}
-                  className={`analytics-stage-grid-item ${isZero ? 'is-zero' : ''} ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
-                  onMouseEnter={() => !isZero && setHoveredKey(stageKey)}
-                  onMouseLeave={() => setHoveredKey(null)}
-                >
-                  <div className="analytics-stage-name-wrap">
-                    <span className="analytics-stage-dot" style={{ backgroundColor: stage.color }} />
-                    <span className="analytics-stage-name" title={stage.name}>{stage.name}</span>
-                  </div>
-                  <div className="analytics-stage-meta">
-                    <span className="analytics-stage-count">{stage.formattedValue || value}</span>
-                    <span className="analytics-stage-pct">{pct.toFixed(0)}%</span>
-                  </div>
+        <div className="analytics-stage-grid" aria-label={`${title} by stage`}>
+          {stages.map((stage) => {
+            const value = Number(stage.value) || 0;
+            const pct = Number(stage.pct) || 0;
+            const stageKey = stage.key || stage.name;
+            const isZero = value === 0;
+            return (
+              <div
+                key={stageKey}
+                className={`analytics-stage-grid-item ${isZero ? 'is-zero' : ''}`}
+              >
+                <div className="analytics-stage-name-wrap">
+                  <span className="analytics-stage-dot" style={{ backgroundColor: stage.color }} />
+                  <span className="analytics-stage-name" title={stage.name}>{stage.name}</span>
                 </div>
-              );
-            })}
-          </div>
+                <div className="analytics-stage-meta">
+                  <span className="analytics-stage-count">{stage.formattedValue || value}</span>
+                  <span className="analytics-stage-pct">{pct.toFixed(0)}%</span>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
@@ -1558,21 +1579,23 @@ export default function AnalyticsView({
 
   // Stage pipeline dropdown selector for "Pipeline distribution" header
   const stagePipelineSelect = (
-    <div className="analytics-select-wrapper">
-      <select
-        className="analytics-pipeline-select"
-        value={currentStagePipelineName}
-        onChange={(e) => setSelectedStagePipeline(e.target.value)}
-        aria-label="Filter stages by pipeline"
-      >
-        {pipelineList.map((p) => (
-          <option key={p.name} value={p.name}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-      <ChevronDown size={14} className="analytics-select-chevron" />
-    </div>
+    <StagePipelineMenu
+      value={currentStagePipelineName}
+      total={pipelineDistributionData?.total || 0}
+      onChange={(val) => setSelectedStagePipeline(val)}
+      options={pipelineList.map((p) => {
+        const pIdStr = p.id ? String(p.id) : null;
+        const pNameLower = String(p.name || '').trim().toLowerCase();
+        const cnt = leads.filter((l) => {
+          const lpId = l.pipeline_id ? String(l.pipeline_id) : null;
+          if (pIdStr && lpId) return lpId === pIdStr;
+          const mapped = lpId ? pipelineMap.get(lpId) : null;
+          const ln = String(mapped?.name || l.pipeline || defaultName || '').trim().toLowerCase();
+          return ln === pNameLower;
+        }).length;
+        return { value: p.name, label: p.name, count: cnt };
+      })}
+    />
   );
 
   // 4. "Team allocation" Data (Real assignees from Supabase)

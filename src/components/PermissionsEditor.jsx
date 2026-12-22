@@ -490,7 +490,7 @@ export default function PermissionsEditor({
             <div className="perm-col-actions">
               <PermissionActionsDropdown
                 items={[
-                  { key: 'included', label: 'Included', checked: salesRepValue, onChange: (v) => onSalesRepChange && onSalesRepChange(v), className: 'perm-always-enabled', title: 'Include in leaderboard, SLA metrics, and team allocation' }
+                  { key: 'included', label: 'Included', checked: salesRepValue, onChange: (v) => onSalesRepChange && onSalesRepChange(v), className: 'perm-always-enabled', title: 'Include in leaderboard, SLA metrics, team allocation, and default to own leads' }
                 ]}
               />
             </div>
