@@ -643,6 +643,78 @@ export async function fetchWorkReportData(currentUser, { reportType = 'daily_bas
       : 'Personal (Rep)';
   const preparedFor = scopeAll ? (currentUser?.name || 'Member') : (targetUser?.name || currentUser?.name || 'Member');
 
+  const todayInZone = getDateStrInTimeZone(now, timeZone);
+  const isPastPeriod = period.endDate < todayInZone;
+
+  let snapshotMode = 'live'; // 'live' | 'snapshot' | 'current_fallback'
+  let snapshotDate = null;
+  let effectiveTotalLeads = scopedLeads.length;
+  let effectiveUntouchedCount = untouchedCount;
+  let effectiveOverdueCount = overdueCount;
+  let effectivePipelineBreakdowns = pipelineBreakdowns;
+
+  if (isPastPeriod && activePipelineIds.size > 0) {
+    try {
+      let snapQuery = supabase
+        .from('daily_pipeline_snapshots')
+        .select('pipeline_id, user_id, owner_key, total_leads, untouched_24h, overdue_follow_ups, stage_counts')
+        .eq('company_id', companyId)
+        .eq('snapshot_date', period.endDate)
+        .in('pipeline_id', Array.from(activePipelineIds));
+
+      if (!scopeAll && targetUser?.id) {
+        snapQuery = snapQuery.eq('user_id', targetUser.id);
+      }
+
+      const { data: snapRows, error: snapErr } = await snapQuery;
+      if (!snapErr && Array.isArray(snapRows) && snapRows.length > 0) {
+        snapshotMode = 'snapshot';
+        snapshotDate = period.endDate;
+
+        const byPipeline = new Map();
+        let sumTotal = 0;
+        let sumUntouched = 0;
+        let sumOverdue = 0;
+
+        for (const r of snapRows) {
+          const pid = String(r.pipeline_id);
+          sumTotal += Number(r.total_leads) || 0;
+          sumUntouched += Number(r.untouched_24h) || 0;
+          sumOverdue += Number(r.overdue_follow_ups) || 0;
+
+          if (!byPipeline.has(pid)) {
+            byPipeline.set(pid, { total: 0, counts: {} });
+          }
+          const bucket = byPipeline.get(pid);
+          bucket.total += Number(r.total_leads) || 0;
+          const sc = r.stage_counts && typeof r.stage_counts === 'object' ? r.stage_counts : {};
+          for (const [label, cnt] of Object.entries(sc)) {
+            bucket.counts[label] = (bucket.counts[label] || 0) + (Number(cnt) || 0);
+          }
+        }
+
+        effectiveTotalLeads = sumTotal;
+        effectiveUntouchedCount = sumUntouched;
+        effectiveOverdueCount = sumOverdue;
+        effectivePipelineBreakdowns = activePipelines
+          .map((p) => {
+            const bucket = byPipeline.get(String(p.id)) || { total: 0, counts: {} };
+            return {
+              id: p.id,
+              name: p.name || 'Pipeline',
+              total: bucket.total,
+              stages: Object.entries(bucket.counts).sort((a, b) => b[1] - a[1])
+            };
+          })
+          .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+      } else {
+        snapshotMode = 'current_fallback';
+      }
+    } catch {
+      snapshotMode = 'current_fallback';
+    }
+  }
+
   return {
     reportType,
     meta,
@@ -653,6 +725,8 @@ export async function fetchWorkReportData(currentUser, { reportType = 'daily_bas
     startIso: startOfRangeIso,
     endIso: endOfRangeIso,
     timeZone,
+    snapshotMode,
+    snapshotDate,
     isAdmin,
     scopeAll,
     targetUser: targetUser
@@ -667,20 +741,20 @@ export async function fetchWorkReportData(currentUser, { reportType = 'daily_bas
       role: u.role || 'member'
     })),
     stageNameMap,
-    totalLeads: scopedLeads.length,
+    totalLeads: effectiveTotalLeads,
     newLeadsToday: newLeadsInRange.length,
     newLeadsCount: newLeadsInRange.length,
     activitiesCount: scopedActivities.length,
     completedToday: completedCount,
     completedCount,
-    overdueCount,
+    overdueCount: effectiveOverdueCount,
     dueTodayCount: dueInRangeCount,
     dueInRangeCount,
-    untouchedCount,
+    untouchedCount: effectiveUntouchedCount,
     stageChangesCount,
     wonLeadsCount,
     lostLeadsCount,
-    pipelineBreakdowns,
+    pipelineBreakdowns: effectivePipelineBreakdowns,
     activityBreakdown,
     newLeadsList,
     activitiesList,

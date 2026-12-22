@@ -265,13 +265,21 @@ function buildReportModel(report, userId) {
       ? `${report.targetUser?.name || report.preparedFor} — Personal`
       : `${report.targetUser?.name || 'Employee'} — ${report.targetUser?.role === 'admin' ? 'Admin' : 'Employee'}`;
 
+  const isCurrentFallback = report.snapshotMode === 'current_fallback';
+  const isHistoricalSnapshot = report.snapshotMode === 'snapshot' && Boolean(report.snapshotDate);
+  const pipelineSectionTitle = isHistoricalSnapshot
+    ? `Pipeline Breakdown (As of ${report.snapshotDate})`
+    : isCurrentFallback
+      ? 'Pipeline Breakdown (Current Snapshot)'
+      : 'Pipeline Breakdown';
+
   const metricItems = [
     { label: 'New Leads', value: report.newLeadsCount },
     { label: 'Activities', value: report.activitiesCount },
     { label: 'Completed', value: report.completedCount },
-    { label: 'Overdue', value: report.overdueCount, danger: report.overdueCount > 0 },
-    { label: 'Total Leads', value: report.totalLeads },
-    { label: 'Untouched >24h', value: report.untouchedCount },
+    { label: isCurrentFallback ? 'Overdue (Now)' : 'Overdue', value: report.overdueCount, danger: report.overdueCount > 0 },
+    { label: isCurrentFallback ? 'Total Leads (Now)' : 'Total Leads', value: report.totalLeads },
+    { label: isCurrentFallback ? 'Untouched >24h (Now)' : 'Untouched >24h', value: report.untouchedCount },
     { label: 'Due in Period', value: report.dueInRangeCount },
     { label: 'Stage Moves', value: report.stageChangesCount }
   ];
@@ -386,7 +394,7 @@ function buildReportModel(report, userId) {
       key: 'pipelines',
       kind: 'atomic',
       node: (
-        <ReportSection title="Pipeline Breakdown">
+        <ReportSection title={pipelineSectionTitle}>
           <div className="report-section-body is-padded-sm">No active pipelines allocated.</div>
         </ReportSection>
       )
@@ -395,7 +403,7 @@ function buildReportModel(report, userId) {
     blocks.push({
       key: 'pipelines',
       kind: 'pipelines',
-      title: 'Pipeline Breakdown',
+      title: pipelineSectionTitle,
       cards: report.pipelineBreakdowns.map((pl) => ({
         key: String(pl.id),
         node: renderPipelineCard(pl)

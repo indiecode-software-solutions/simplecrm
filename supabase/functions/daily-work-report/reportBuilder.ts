@@ -627,6 +627,79 @@ export async function buildWorkReportPayload(
     })
     .sort((a: any, b: any) => b.activities - a.activities || b.completedFollowUps - a.completedFollowUps || a.name.localeCompare(b.name));
 
+  const todayInZone = getDateStrInTimeZone(now, timeZone);
+  const isPastPeriod = period.endDate < todayInZone;
+
+  let snapshotMode: "live" | "snapshot" | "current_fallback" = "live";
+  let snapshotDate: string | null = null;
+  let effectiveTotalLeads = scopedLeads.length;
+  let effectiveUntouchedCount = untouchedCount;
+  let effectiveOverdueCount = overdueFollowUps.length;
+  let effectivePipelineBreakdowns = pipelineBreakdowns;
+
+  if (isPastPeriod && activePipelineIds.size > 0) {
+    try {
+      let snapQuery = supabase
+        .from("daily_pipeline_snapshots")
+        .select("pipeline_id, user_id, owner_key, total_leads, untouched_24h, overdue_follow_ups, stage_counts")
+        .eq("company_id", user.company_id)
+        .eq("snapshot_date", period.endDate)
+        .in("pipeline_id", Array.from(activePipelineIds));
+
+      if (!scopeAll && user?.id) {
+        snapQuery = snapQuery.eq("user_id", user.id);
+      }
+
+      const { data: snapRows, error: snapErr } = await snapQuery;
+      if (!snapErr && Array.isArray(snapRows) && snapRows.length > 0) {
+        snapshotMode = "snapshot";
+        snapshotDate = period.endDate;
+
+        const byPipeline = new Map<string, { total: number; counts: Record<string, number> }>();
+        let sumTotal = 0;
+        let sumUntouched = 0;
+        let sumOverdue = 0;
+
+        for (const r of snapRows) {
+          const pid = String(r.pipeline_id);
+          sumTotal += Number(r.total_leads) || 0;
+          sumUntouched += Number(r.untouched_24h) || 0;
+          sumOverdue += Number(r.overdue_follow_ups) || 0;
+
+          if (!byPipeline.has(pid)) {
+            byPipeline.set(pid, { total: 0, counts: {} });
+          }
+          const bucket = byPipeline.get(pid)!;
+          bucket.total += Number(r.total_leads) || 0;
+          const sc = r.stage_counts && typeof r.stage_counts === "object" ? r.stage_counts : {};
+          for (const [label, cnt] of Object.entries(sc)) {
+            bucket.counts[label] = (bucket.counts[label] || 0) + (Number(cnt) || 0);
+          }
+        }
+
+        effectiveTotalLeads = sumTotal;
+        effectiveUntouchedCount = sumUntouched;
+        effectiveOverdueCount = sumOverdue;
+        effectivePipelineBreakdowns = activePipelines
+          .map((p: any) => {
+            const bucket = byPipeline.get(String(p.id)) || { total: 0, counts: {} };
+            return {
+              id: p.id,
+              name: p.name || "Pipeline",
+              total: bucket.total,
+              stages: Object.entries(bucket.counts).sort((a, b) => b[1] - a[1])
+            };
+          })
+          .filter((p: any) => p.total > 0)
+          .sort((a: any, b: any) => b.total - a.total || a.name.localeCompare(b.name));
+      } else {
+        snapshotMode = "current_fallback";
+      }
+    } catch {
+      snapshotMode = "current_fallback";
+    }
+  }
+
   return {
     reportType,
     meta,
@@ -635,17 +708,19 @@ export async function buildWorkReportPayload(
     startDate: period.startDate,
     endDate: period.endDate,
     timeZone,
+    snapshotMode,
+    snapshotDate,
     scopeAll,
     reportForText: scopeAll ? "Workspace — All team members" : `${user.name || "Member"} — Personal`,
-    totalLeads: scopedLeads.length,
+    totalLeads: effectiveTotalLeads,
     newLeadsCount: newLeadsInRange.length,
     activitiesCount: scopedActivities.length,
     completedCount: completedFollowUps.length,
-    overdueCount: overdueFollowUps.length,
+    overdueCount: effectiveOverdueCount,
     dueInRangeCount: pendingDueInRange.length,
-    untouchedCount,
+    untouchedCount: effectiveUntouchedCount,
     stageChangesCount: scopedActivities.filter((a: any) => a.type === "stage_change").length,
-    pipelineBreakdowns,
+    pipelineBreakdowns: effectivePipelineBreakdowns,
     activityBreakdown,
     priorityFollowUps: priorityFollowUps.map((f: any) => ({
       leadName: f.lead_name || leadsById.get(f.lead_id)?.name || "—",

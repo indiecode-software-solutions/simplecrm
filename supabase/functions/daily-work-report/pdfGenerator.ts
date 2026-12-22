@@ -401,13 +401,21 @@ export async function generateWorkReportPdf(report: any): Promise<Uint8Array> {
     color: BORDER_DARK
   });
 
+  const isCurrentFallback = report.snapshotMode === "current_fallback";
+  const isHistoricalSnapshot = report.snapshotMode === "snapshot" && Boolean(report.snapshotDate);
+  const pipelineSectionTitle = isHistoricalSnapshot
+    ? `Pipeline Breakdown (As of ${report.snapshotDate})`
+    : isCurrentFallback
+      ? "Pipeline Breakdown (Current Snapshot)"
+      : "Pipeline Breakdown";
+
   const kpis = [
     { label: "NEW LEADS", value: String(report.newLeadsCount) },
     { label: "ACTIVITIES", value: String(report.activitiesCount) },
     { label: "COMPLETED", value: String(report.completedCount) },
-    { label: "OVERDUE", value: String(report.overdueCount), danger: report.overdueCount > 0 },
-    { label: "TOTAL LEADS", value: String(report.totalLeads) },
-    { label: "UNTOUCHED >24H", value: String(report.untouchedCount) },
+    { label: isCurrentFallback ? "OVERDUE (NOW)" : "OVERDUE", value: String(report.overdueCount), danger: report.overdueCount > 0 },
+    { label: isCurrentFallback ? "TOTAL LEADS (NOW)" : "TOTAL LEADS", value: String(report.totalLeads) },
+    { label: isCurrentFallback ? "UNTOUCHED >24H (NOW)" : "UNTOUCHED >24H", value: String(report.untouchedCount) },
     { label: "DUE IN PERIOD", value: String(report.dueInRangeCount) },
     { label: "STAGE MOVES", value: String(report.stageChangesCount) }
   ];
@@ -468,7 +476,7 @@ export async function generateWorkReportPdf(report: any): Promise<Uint8Array> {
 
   // 6. Pipeline Breakdown (2-col cards)
   const pipelines = report.pipelineBreakdowns || [];
-  writer.drawSectionTitle("Pipeline Breakdown");
+  writer.drawSectionTitle(pipelineSectionTitle);
   if (pipelines.length === 0) {
     writer.drawEmptyBox("No active pipelines allocated.");
   } else {
