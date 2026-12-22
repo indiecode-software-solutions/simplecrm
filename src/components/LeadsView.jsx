@@ -210,6 +210,15 @@ const getDateRangeBounds = (dateFilter, customStartDate, customEndDate) => {
   return { startIso: null, endIso: null };
 };
 
+const hasReassignedFromMeta = (lead) =>
+  Boolean(String(lead?.custom_fields?.reassigned_meta?.from_name || '').trim());
+
+const REASSIGNED_EXCLUDE_OR =
+  'custom_fields.is.null,custom_fields->reassigned_meta->>from_name.is.null,custom_fields->reassigned_meta->>from_name.eq.""';
+
+const UNASSIGNED_ASSIGNEE_OR =
+  'assigned_to.is.null,assigned_to.eq."",assigned_to.ilike."unassigned",assigned_to.ilike."none",assigned_to.ilike."unassigned pool"';
+
 const buildColumnLeadsQuery = ({
   column,
   allColumns,
@@ -222,6 +231,8 @@ const buildColumnLeadsQuery = ({
   filterType,
   currentUser,
   selectedFilterUser,
+  reassignedFromFilter,
+  reassignedOwnerFilter,
   dateFilter,
   customStartDate,
   customEndDate,
@@ -264,27 +275,51 @@ const buildColumnLeadsQuery = ({
     query = query.eq('stage', column.id);
   }
 
-  // Scope / Assignee filter
-  const targetUser = !canViewAllLeads
-    ? currentUser
-    : filterType === 'my'
-      ? currentUser
-      : filterType === 'by_user'
-        ? selectedFilterUser
-        : null;
-
-  if (targetUser) {
-    const terms = getAssigneeFilterTerms(targetUser);
+  // Scope / Assignee filter (permanently separates reassigned leads out of My Leads and By User)
+  const applyAssigneeEq = (userObj) => {
+    const terms = getAssigneeFilterTerms(userObj);
     if (terms.length > 0) {
       const orClauses = terms
         .map((term) => `assigned_to.ilike."${escapePostgrestQuoted(escapeIlikeExact(term))}"`)
         .join(',');
       query = query.or(orClauses);
     }
-  } else if (canViewAllLeads && filterType === 'unassigned') {
-    query = query.or(
-      'assigned_to.is.null,assigned_to.eq."",assigned_to.ilike."unassigned",assigned_to.ilike."none",assigned_to.ilike."unassigned pool"'
-    );
+  };
+
+  if (filterType === 'reassigned') {
+    if (reassignedFromFilter && reassignedFromFilter !== 'all') {
+      query = query.ilike(
+        'custom_fields->reassigned_meta->>from_name',
+        escapeIlikeExact(reassignedFromFilter)
+      );
+    } else {
+      query = query
+        .not('custom_fields->reassigned_meta->>from_name', 'is', null)
+        .neq('custom_fields->reassigned_meta->>from_name', '');
+    }
+
+    if (!canViewAllLeads) {
+      applyAssigneeEq(currentUser);
+    } else if (reassignedOwnerFilter === 'unassigned') {
+      query = query.or(UNASSIGNED_ASSIGNEE_OR);
+    } else if (reassignedOwnerFilter && reassignedOwnerFilter !== 'all') {
+      applyAssigneeEq(reassignedOwnerFilter);
+    }
+  } else {
+    const targetUser = !canViewAllLeads
+      ? currentUser
+      : filterType === 'my'
+        ? currentUser
+        : filterType === 'by_user'
+          ? selectedFilterUser
+          : null;
+
+    if (targetUser) {
+      applyAssigneeEq(targetUser);
+      query = query.or(REASSIGNED_EXCLUDE_OR);
+    } else if (canViewAllLeads && filterType === 'unassigned') {
+      query = query.or(UNASSIGNED_ASSIGNEE_OR);
+    }
   }
 
   // Date filter
@@ -351,7 +386,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
     return saved;
   };
-  const validLeadFilterTypes = new Set(['all', 'my', 'unassigned', 'by_user']);
+  const validLeadFilterTypes = new Set(['all', 'my', 'unassigned', 'reassigned', 'by_user']);
   const validFollowUpFilters = new Set(['all', 'my', 'by_user']);
   const validDateFilters = new Set(['all', 'today', 'yesterday', '7days', '30days', 'this_month', 'custom']);
   const normalizeSavedUser = (u) => {
@@ -369,15 +404,37 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const [tableMissing, setTableMissing] = useState(false);
   const [filterType, setFilterType] = useState(() => {
     if (isFollowUpsView) return 'followups';
-    if (!canViewAllLeads) return 'my';
     const saved = readInitialSavedFilters();
     const candidate = saved.filterType;
+    if (!canViewAllLeads) {
+      return candidate === 'reassigned' ? 'reassigned' : 'my';
+    }
     if (candidate === 'by_user' && !normalizeSavedUser(saved.selectedFilterUser)) {
       return defaultLeadFilter;
     }
     if (validLeadFilterTypes.has(candidate)) return candidate;
     return defaultLeadFilter;
-  }); // 'all' | 'my' | 'unassigned' | 'by_user' | 'followups'
+  }); // 'all' | 'my' | 'unassigned' | 'reassigned' | 'by_user' | 'followups'
+  const [reassignedFromFilter, setReassignedFromFilter] = useState(() => {
+    if (isFollowUpsView) return 'all';
+    const saved = readInitialSavedFilters();
+    return typeof saved.reassignedFromFilter === 'string' && saved.reassignedFromFilter.trim()
+      ? saved.reassignedFromFilter.trim()
+      : 'all';
+  });
+  const [reassignedOwnerFilter, setReassignedOwnerFilter] = useState(() => {
+    if (isFollowUpsView || !canViewAllLeads) return 'all';
+    const saved = readInitialSavedFilters();
+    if (saved.reassignedOwnerFilter === 'unassigned') return 'unassigned';
+    const norm = normalizeSavedUser(saved.reassignedOwnerFilter);
+    return norm || 'all';
+  });
+  const [reassignedSources, setReassignedSources] = useState([]);
+  const [isReassignedMenuOpen, setIsReassignedMenuOpen] = useState(false);
+  const [isReassignedOwnerOpen, setIsReassignedOwnerOpen] = useState(false);
+  const reassignedCloseTimerRef = useRef(null);
+  const reassignedSubmenuRef = useRef(null);
+  const reassignedOwnerDropdownRef = useRef(null);
   const [followUpOwnerFilter, setFollowUpOwnerFilter] = useState(() => {
     if (followUpScope !== 'all') return 'my';
     const saved = readInitialSavedFilters();
@@ -456,6 +513,43 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       return;
     }
     setIsByUserMenuOpen(false);
+  };
+
+  const isInReassignedSafeTriangle = (clientX, clientY) => {
+    const submenuEl = reassignedSubmenuRef.current;
+    if (!submenuEl) return false;
+    const rect = submenuEl.getBoundingClientRect();
+    const { x: ax, y: ay } = filterMenuCursorRef.current;
+    return isPointInTriangle(
+      clientX,
+      clientY,
+      ax,
+      ay,
+      rect.left,
+      rect.top - 6,
+      rect.left,
+      rect.bottom + 6
+    );
+  };
+
+  const openReassignedMenu = () => {
+    if (reassignedCloseTimerRef.current) {
+      clearTimeout(reassignedCloseTimerRef.current);
+      reassignedCloseTimerRef.current = null;
+    }
+    setIsByUserMenuOpen(false);
+    setIsReassignedMenuOpen(true);
+  };
+
+  const handleLeaveReassignedMenu = (e) => {
+    if (reassignedCloseTimerRef.current) clearTimeout(reassignedCloseTimerRef.current);
+    if (e && isInReassignedSafeTriangle(e.clientX, e.clientY)) {
+      reassignedCloseTimerRef.current = setTimeout(() => {
+        setIsReassignedMenuOpen(false);
+      }, 220);
+      return;
+    }
+    setIsReassignedMenuOpen(false);
   };
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [openDrawerDropdown, setOpenDrawerDropdown] = useState(null); // null | 'scope' | 'date'
@@ -575,13 +669,28 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const activeFilterLabel =
     filterType === 'by_user' && selectedFilterUser
       ? `User: ${selectedFilterUser.name}`
-      : userFilterOptions.find((o) => o.value === filterType)?.label || (canViewAllLeads ? 'All Leads' : 'My Assigned Leads');
+      : filterType === 'reassigned'
+        ? (reassignedFromFilter && reassignedFromFilter !== 'all'
+            ? `From: ${reassignedFromFilter}`
+            : 'Reassigned')
+        : userFilterOptions.find((o) => o.value === filterType)?.label || (canViewAllLeads ? 'All Leads' : 'My Assigned Leads');
+
+  const activeReassignedOwnerLabel =
+    reassignedOwnerFilter === 'unassigned'
+      ? 'Owner: Unassigned'
+      : reassignedOwnerFilter && reassignedOwnerFilter !== 'all'
+        ? `Owner: ${reassignedOwnerFilter.name}`
+        : 'Owner: All';
 
   useEffect(() => {
     const handleOutsideClick = (e) => {
       if (filterDropdownRef.current && !filterDropdownRef.current.contains(e.target)) {
         setIsFilterDropdownOpen(false);
         setIsByUserMenuOpen(false);
+        setIsReassignedMenuOpen(false);
+      }
+      if (reassignedOwnerDropdownRef.current && !reassignedOwnerDropdownRef.current.contains(e.target)) {
+        setIsReassignedOwnerOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
@@ -629,8 +738,24 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
           customEndDate
         }
       : {
-          filterType: canViewAllLeads ? (filterType === 'followups' ? defaultLeadFilter : filterType) : 'my',
+          filterType: canViewAllLeads
+            ? (filterType === 'followups' ? defaultLeadFilter : filterType)
+            : (filterType === 'reassigned' ? 'reassigned' : 'my'),
           selectedFilterUser: filterType === 'by_user' ? compactUser : null,
+          reassignedFromFilter: filterType === 'reassigned' ? reassignedFromFilter : 'all',
+          reassignedOwnerFilter:
+            canViewAllLeads && filterType === 'reassigned'
+              ? (reassignedOwnerFilter === 'unassigned'
+                  ? 'unassigned'
+                  : (reassignedOwnerFilter && typeof reassignedOwnerFilter === 'object'
+                      ? {
+                          id: reassignedOwnerFilter.id || null,
+                          name: reassignedOwnerFilter.name || '',
+                          email: reassignedOwnerFilter.email || '',
+                          role: reassignedOwnerFilter.role || ''
+                        }
+                      : 'all'))
+              : 'all',
           dateFilter,
           customStartDate,
           customEndDate
@@ -646,6 +771,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     filterType,
     followUpOwnerFilter,
     selectedFilterUser,
+    reassignedFromFilter,
+    reassignedOwnerFilter,
     dateFilter,
     customStartDate,
     customEndDate
@@ -687,7 +814,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       setFilterType(defaultLeadFilter);
       return;
     }
-    if (!canViewAllLeads && filterType !== 'my') {
+    if (!canViewAllLeads && filterType !== 'my' && filterType !== 'reassigned') {
       setFilterType('my');
     }
   }, [isFollowUpsView, canViewAllLeads, followUpScope, followUpOwnerFilter, filterType, defaultLeadFilter]);
@@ -701,6 +828,72 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const [isDeletingFollowUp, setIsDeletingFollowUp] = useState(false);
   const [followUpNowTick, setFollowUpNowTick] = useState(0);
   const [pullRefreshTick, setPullRefreshTick] = useState(0);
+
+  // Load distinct former owners from reassigned leads (scoped strictly to what the caller can see)
+  useEffect(() => {
+    if (isFollowUpsView || !activeCompanyId) return;
+    let isMounted = true;
+    const loadReassignedSources = async () => {
+      try {
+        const countsByKey = new Map();
+        const PAGE_SIZE = 1000;
+        let from = 0;
+
+        while (true) {
+          let q = supabase
+            .from('leads')
+            .select('id, assigned_to, reassigned_meta:custom_fields->reassigned_meta')
+            .eq('company_id', activeCompanyId)
+            .not('custom_fields->reassigned_meta->>from_name', 'is', null)
+            .neq('custom_fields->reassigned_meta->>from_name', '')
+            .order('id', { ascending: true })
+            .range(from, from + PAGE_SIZE - 1);
+
+          if (!canViewAllLeads && currentUser) {
+            const terms = getAssigneeFilterTerms(currentUser);
+            if (terms.length > 0) {
+              q = q.or(
+                terms.map((term) => `assigned_to.ilike."${escapePostgrestQuoted(escapeIlikeExact(term))}"`).join(',')
+              );
+            }
+          }
+
+          const { data, error } = await q;
+          if (error || !Array.isArray(data) || data.length === 0) break;
+
+          for (const row of data) {
+            const rawName = String(row?.reassigned_meta?.from_name || '').trim();
+            if (!rawName) continue;
+            const key = rawName.toLowerCase();
+            const existing = countsByKey.get(key);
+            if (existing) {
+              existing.count += 1;
+            } else {
+              countsByKey.set(key, { name: rawName, count: 1 });
+            }
+          }
+
+          if (data.length < PAGE_SIZE) break;
+          from += PAGE_SIZE;
+        }
+
+        if (!isMounted) return;
+        const sorted = Array.from(countsByKey.values()).sort((a, b) => {
+          if (b.count !== a.count) return b.count - a.count;
+          return a.name.localeCompare(b.name);
+        });
+        setReassignedSources(sorted);
+      } catch (err) {
+        console.warn('Could not load reassigned lead sources:', err);
+      }
+    };
+
+    loadReassignedSources();
+    return () => {
+      isMounted = false;
+    };
+  }, [isFollowUpsView, activeCompanyId, canViewAllLeads, currentUser?.id, currentUser?.name, pullRefreshTick]);
+
   const [rescheduleTarget, setRescheduleTarget] = useState(null);
   const [rescheduleDueDate, setRescheduleDueDate] = useState('');
   const [rescheduleError, setRescheduleError] = useState('');
@@ -2567,6 +2760,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     canViewAllLeads,
     filterType,
     selectedFilterUser,
+    reassignedFromFilter,
+    reassignedOwnerFilter,
     currentUser,
     dateFilter,
     customStartDate,
@@ -2693,6 +2888,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               filterType,
               currentUser,
               selectedFilterUser,
+              reassignedFromFilter,
+              reassignedOwnerFilter,
               dateFilter,
               customStartDate,
               customEndDate,
@@ -2764,6 +2961,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     canViewAllLeads,
     filterType,
     selectedFilterUser?.id,
+    reassignedFromFilter,
+    reassignedOwnerFilter === 'unassigned' ? 'unassigned' : (reassignedOwnerFilter?.id || 'all'),
     dateFilter,
     customStartDate,
     customEndDate,
@@ -2838,6 +3037,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         filterType,
         currentUser,
         selectedFilterUser,
+        reassignedFromFilter,
+        reassignedOwnerFilter,
         dateFilter,
         customStartDate,
         customEndDate,
@@ -2919,6 +3120,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     canViewAllLeads,
     currentUser,
     selectedFilterUser,
+    reassignedFromFilter,
+    reassignedOwnerFilter,
     dateFilter,
     customStartDate,
     customEndDate,
@@ -3060,23 +3263,40 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         }
       }
 
-      // If user scope is restricted to assigned leads only
-      if (!canViewAllLeads) {
-        if (!isLeadAssignedToUser(lead, currentUser)) return false;
-      } else {
-        // Multi-tab filter for users with 'all' scope or admin
-        if (filterType === 'my') {
+      // Scope & reassignment separation (matches server-side buildColumnLeadsQuery)
+      const isReassignedLead = hasReassignedFromMeta(lead);
+      const isLeadUnassigned = (() => {
+        const rawAssigned = (lead.assigned_to || lead.assignedTo || '').toLowerCase().trim();
+        return (
+          !rawAssigned ||
+          rawAssigned === 'unassigned' ||
+          rawAssigned === 'none' ||
+          rawAssigned === 'unassigned pool'
+        );
+      })();
+
+      if (filterType === 'reassigned') {
+        if (!isReassignedLead) return false;
+        if (reassignedFromFilter && reassignedFromFilter !== 'all') {
+          const leadFrom = String(lead.custom_fields?.reassigned_meta?.from_name || '').trim().toLowerCase();
+          if (leadFrom !== reassignedFromFilter.trim().toLowerCase()) return false;
+        }
+        if (!canViewAllLeads) {
           if (!isLeadAssignedToUser(lead, currentUser)) return false;
+        } else if (reassignedOwnerFilter === 'unassigned') {
+          if (!isLeadUnassigned) return false;
+        } else if (reassignedOwnerFilter && reassignedOwnerFilter !== 'all') {
+          if (!isLeadAssignedToUser(lead, reassignedOwnerFilter)) return false;
+        }
+      } else if (!canViewAllLeads) {
+        if (!isLeadAssignedToUser(lead, currentUser) || isReassignedLead) return false;
+      } else {
+        if (filterType === 'my') {
+          if (!isLeadAssignedToUser(lead, currentUser) || isReassignedLead) return false;
         } else if (filterType === 'by_user' && selectedFilterUser) {
-          if (!isLeadAssignedToUser(lead, selectedFilterUser)) return false;
+          if (!isLeadAssignedToUser(lead, selectedFilterUser) || isReassignedLead) return false;
         } else if (filterType === 'unassigned') {
-          const rawAssigned = (lead.assigned_to || lead.assignedTo || '').toLowerCase().trim();
-          const isUnassigned =
-            !rawAssigned ||
-            rawAssigned === 'unassigned' ||
-            rawAssigned === 'none' ||
-            rawAssigned === 'unassigned pool';
-          if (!isUnassigned) return false;
+          if (!isLeadUnassigned) return false;
         }
       }
 
@@ -3128,7 +3348,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
       return true;
     });
-  }, [leads, activePipelineId, pipelineForms, pipelinesList, filterType, selectedFilterUser, searchQuery, currentUser, canViewAllLeads, dateFilter, customStartDate, customEndDate, isColdPipeline]);
+  }, [leads, activePipelineId, pipelineForms, pipelinesList, filterType, selectedFilterUser, reassignedFromFilter, reassignedOwnerFilter, searchQuery, currentUser, canViewAllLeads, dateFilter, customStartDate, customEndDate, isColdPipeline]);
 
   const handleExportCSV = () => {
     setIsExportModalOpen(true);
@@ -4792,113 +5012,275 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               </div>
             )
           ) : (
-            <div className="leads-filter-dropdown-wrap" ref={filterDropdownRef}>
-            <button
-              type="button"
-              className={`lead-filter-dropdown-btn ${isFilterDropdownOpen ? 'active' : ''}`}
-              onClick={() => setIsFilterDropdownOpen((prev) => !prev)}
-              aria-haspopup="listbox"
-              aria-expanded={isFilterDropdownOpen}
-            >
-              <span>{activeFilterLabel}</span>
-              <ChevronDown size={14} strokeWidth={2} className={`filter-chevron ${isFilterDropdownOpen ? 'open' : ''}`} />
-            </button>
+            <>
+              <div className="leads-filter-dropdown-wrap" ref={filterDropdownRef}>
+                <button
+                  type="button"
+                  className={`lead-filter-dropdown-btn ${isFilterDropdownOpen ? 'active' : ''}`}
+                  onClick={() => setIsFilterDropdownOpen((prev) => !prev)}
+                  aria-haspopup="listbox"
+                  aria-expanded={isFilterDropdownOpen}
+                >
+                  <span>{activeFilterLabel}</span>
+                  <ChevronDown size={14} strokeWidth={2} className={`filter-chevron ${isFilterDropdownOpen ? 'open' : ''}`} />
+                </button>
 
-            {isFilterDropdownOpen && (
-              <div
-                className="lead-filter-dropdown-menu"
-                role="listbox"
-                onMouseMove={(e) => {
-                  const nextX = e.clientX;
-                  const nextY = e.clientY;
-                  if (isByUserMenuOpen && !isInByUserSafeTriangle(nextX, nextY)) {
-                    // Outside safe triangle when not over submenu wrap; keep updated
-                  }
-                  filterMenuCursorRef.current = { x: nextX, y: nextY };
-                }}
-              >
-                {userFilterOptions.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="option"
-                    aria-selected={filterType === opt.value}
-                    className={`lead-filter-dropdown-item ${filterType === opt.value ? 'selected' : ''}`}
-                    onMouseEnter={(e) => {
-                      if (isByUserMenuOpen && !isInByUserSafeTriangle(e.clientX, e.clientY)) {
-                        setIsByUserMenuOpen(false);
-                      }
-                    }}
-                    onClick={() => {
-                      setFilterType(opt.value);
-                      setSelectedFilterUser(null);
-                      setIsByUserMenuOpen(false);
-                      setIsFilterDropdownOpen(false);
-                    }}
-                  >
-                    <span>{opt.label}</span>
-                    {filterType === opt.value && <Check size={14} strokeWidth={2} />}
-                  </button>
-                ))}
-
-                {canViewAllLeads && teamMembers.length > 0 && (
+                {isFilterDropdownOpen && (
                   <div
-                    className={`lead-filter-submenu-wrap ${isByUserMenuOpen ? 'is-open' : ''}`}
-                    style={{ '--submenu-h': `${Math.min(260, teamMembers.length * 38 + 8)}px` }}
-                    onMouseEnter={openByUserMenu}
-                    onMouseLeave={handleLeaveByUserMenu}
+                    className="lead-filter-dropdown-menu"
+                    role="listbox"
+                    onMouseMove={(e) => {
+                      filterMenuCursorRef.current = { x: e.clientX, y: e.clientY };
+                    }}
                   >
-                    <button
-                      type="button"
-                      className={`lead-filter-dropdown-item ${filterType === 'by_user' ? 'selected' : ''}`}
-                      onClick={() => setIsByUserMenuOpen((prev) => !prev)}
-                      aria-expanded={isByUserMenuOpen}
-                    >
-                      <span>By User</span>
-                      <ChevronRight size={14} strokeWidth={2} />
-                    </button>
-
-                    {isByUserMenuOpen && (
-                      <div
-                        ref={byUserSubmenuRef}
-                        className="lead-filter-submenu"
-                        role="listbox"
-                        aria-label="Filter leads by user"
-                        onMouseEnter={openByUserMenu}
+                    {userFilterOptions.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="option"
+                        aria-selected={filterType === opt.value}
+                        className={`lead-filter-dropdown-item ${filterType === opt.value ? 'selected' : ''}`}
+                        onMouseEnter={(e) => {
+                          if (isByUserMenuOpen && !isInByUserSafeTriangle(e.clientX, e.clientY)) {
+                            setIsByUserMenuOpen(false);
+                          }
+                          if (isReassignedMenuOpen && !isInReassignedSafeTriangle(e.clientX, e.clientY)) {
+                            setIsReassignedMenuOpen(false);
+                          }
+                        }}
+                        onClick={() => {
+                          setFilterType(opt.value);
+                          setSelectedFilterUser(null);
+                          setReassignedFromFilter('all');
+                          setReassignedOwnerFilter('all');
+                          setIsByUserMenuOpen(false);
+                          setIsReassignedMenuOpen(false);
+                          setIsFilterDropdownOpen(false);
+                        }}
                       >
-                        {teamMembers.map((member) => {
-                          const isSelectedMember =
-                            filterType === 'by_user' &&
-                            (selectedFilterUser?.id === member.id ||
-                              selectedFilterUser?.name === member.name);
-                          return (
+                        <span>{opt.label}</span>
+                        {filterType === opt.value && <Check size={14} strokeWidth={2} />}
+                      </button>
+                    ))}
+
+                    {(reassignedSources.length > 0 || filterType === 'reassigned') && (
+                      <div
+                        className={`lead-filter-submenu-wrap ${isReassignedMenuOpen ? 'is-open' : ''}`}
+                        style={{ '--submenu-h': `${Math.min(260, (reassignedSources.length + 1) * 38 + 8)}px` }}
+                        onMouseEnter={openReassignedMenu}
+                        onMouseLeave={handleLeaveReassignedMenu}
+                      >
+                        <button
+                          type="button"
+                          className={`lead-filter-dropdown-item ${filterType === 'reassigned' ? 'selected' : ''}`}
+                          onClick={() => {
+                            setIsByUserMenuOpen(false);
+                            setIsReassignedMenuOpen((prev) => !prev);
+                          }}
+                          aria-expanded={isReassignedMenuOpen}
+                        >
+                          <span>Reassigned</span>
+                          <ChevronRight size={14} strokeWidth={2} />
+                        </button>
+
+                        {isReassignedMenuOpen && (
+                          <div
+                            ref={reassignedSubmenuRef}
+                            className="lead-filter-submenu"
+                            role="listbox"
+                            aria-label="Filter reassigned leads by previous owner"
+                            onMouseEnter={openReassignedMenu}
+                          >
                             <button
-                              key={member.id || member.name}
                               type="button"
                               role="option"
-                              aria-selected={isSelectedMember}
-                              className={`lead-filter-dropdown-item ${isSelectedMember ? 'selected' : ''}`}
+                              aria-selected={filterType === 'reassigned' && reassignedFromFilter === 'all'}
+                              className={`lead-filter-dropdown-item ${filterType === 'reassigned' && reassignedFromFilter === 'all' ? 'selected' : ''}`}
                               onClick={() => {
-                                setFilterType('by_user');
-                                setSelectedFilterUser(member);
-                                setIsByUserMenuOpen(false);
+                                setFilterType('reassigned');
+                                setSelectedFilterUser(null);
+                                setReassignedFromFilter('all');
+                                setIsReassignedMenuOpen(false);
                                 setIsFilterDropdownOpen(false);
                               }}
                             >
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {member.name}
-                              </span>
-                              {isSelectedMember && <Check size={14} strokeWidth={2} style={{ flexShrink: 0 }} />}
+                              <span>All Reassigned</span>
+                              {filterType === 'reassigned' && reassignedFromFilter === 'all' && (
+                                <Check size={14} strokeWidth={2} style={{ flexShrink: 0 }} />
+                              )}
                             </button>
-                          );
-                        })}
+
+                            {reassignedSources.map((src) => {
+                              const isSelectedSrc =
+                                filterType === 'reassigned' &&
+                                reassignedFromFilter.toLowerCase() === src.name.toLowerCase();
+                              return (
+                                <button
+                                  key={src.name}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={isSelectedSrc}
+                                  className={`lead-filter-dropdown-item ${isSelectedSrc ? 'selected' : ''}`}
+                                  onClick={() => {
+                                    setFilterType('reassigned');
+                                    setSelectedFilterUser(null);
+                                    setReassignedFromFilter(src.name);
+                                    setIsReassignedMenuOpen(false);
+                                    setIsFilterDropdownOpen(false);
+                                  }}
+                                >
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {src.name}
+                                  </span>
+                                  {isSelectedSrc && <Check size={14} strokeWidth={2} style={{ flexShrink: 0 }} />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {canViewAllLeads && teamMembers.length > 0 && (
+                      <div
+                        className={`lead-filter-submenu-wrap ${isByUserMenuOpen ? 'is-open' : ''}`}
+                        style={{ '--submenu-h': `${Math.min(260, teamMembers.length * 38 + 8)}px` }}
+                        onMouseEnter={() => {
+                          setIsReassignedMenuOpen(false);
+                          openByUserMenu();
+                        }}
+                        onMouseLeave={handleLeaveByUserMenu}
+                      >
+                        <button
+                          type="button"
+                          className={`lead-filter-dropdown-item ${filterType === 'by_user' ? 'selected' : ''}`}
+                          onClick={() => {
+                            setIsReassignedMenuOpen(false);
+                            setIsByUserMenuOpen((prev) => !prev);
+                          }}
+                          aria-expanded={isByUserMenuOpen}
+                        >
+                          <span>By User</span>
+                          <ChevronRight size={14} strokeWidth={2} />
+                        </button>
+
+                        {isByUserMenuOpen && (
+                          <div
+                            ref={byUserSubmenuRef}
+                            className="lead-filter-submenu"
+                            role="listbox"
+                            aria-label="Filter leads by user"
+                            onMouseEnter={openByUserMenu}
+                          >
+                            {teamMembers.map((member) => {
+                              const isSelectedMember =
+                                filterType === 'by_user' &&
+                                (selectedFilterUser?.id === member.id ||
+                                  selectedFilterUser?.name === member.name);
+                              return (
+                                <button
+                                  key={member.id || member.name}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={isSelectedMember}
+                                  className={`lead-filter-dropdown-item ${isSelectedMember ? 'selected' : ''}`}
+                                  onClick={() => {
+                                    setFilterType('by_user');
+                                    setSelectedFilterUser(member);
+                                    setReassignedFromFilter('all');
+                                    setReassignedOwnerFilter('all');
+                                    setIsByUserMenuOpen(false);
+                                    setIsFilterDropdownOpen(false);
+                                  }}
+                                >
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {member.name}
+                                  </span>
+                                  {isSelectedMember && <Check size={14} strokeWidth={2} style={{ flexShrink: 0 }} />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 )}
               </div>
-            )}
-          </div>
+
+              {canViewAllLeads && filterType === 'reassigned' && (
+                <div className="leads-filter-dropdown-wrap" ref={reassignedOwnerDropdownRef}>
+                  <button
+                    type="button"
+                    className={`lead-filter-dropdown-btn ${isReassignedOwnerOpen ? 'active' : ''}`}
+                    onClick={() => setIsReassignedOwnerOpen((prev) => !prev)}
+                    aria-haspopup="listbox"
+                    aria-expanded={isReassignedOwnerOpen}
+                  >
+                    <span>{activeReassignedOwnerLabel}</span>
+                    <ChevronDown size={14} strokeWidth={2} className={`filter-chevron ${isReassignedOwnerOpen ? 'open' : ''}`} />
+                  </button>
+
+                  {isReassignedOwnerOpen && (
+                    <div className="lead-filter-dropdown-menu" role="listbox" aria-label="Filter reassigned leads by current owner">
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={reassignedOwnerFilter === 'all'}
+                        className={`lead-filter-dropdown-item ${reassignedOwnerFilter === 'all' ? 'selected' : ''}`}
+                        onClick={() => {
+                          setReassignedOwnerFilter('all');
+                          setIsReassignedOwnerOpen(false);
+                        }}
+                      >
+                        <span>All Owners</span>
+                        {reassignedOwnerFilter === 'all' && <Check size={14} strokeWidth={2} />}
+                      </button>
+
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={reassignedOwnerFilter === 'unassigned'}
+                        className={`lead-filter-dropdown-item ${reassignedOwnerFilter === 'unassigned' ? 'selected' : ''}`}
+                        onClick={() => {
+                          setReassignedOwnerFilter('unassigned');
+                          setIsReassignedOwnerOpen(false);
+                        }}
+                      >
+                        <span>Unassigned</span>
+                        {reassignedOwnerFilter === 'unassigned' && <Check size={14} strokeWidth={2} />}
+                      </button>
+
+                      {teamMembers.map((member) => {
+                        const isSelectedOwner =
+                          reassignedOwnerFilter &&
+                          typeof reassignedOwnerFilter === 'object' &&
+                          (reassignedOwnerFilter.id === member.id ||
+                            reassignedOwnerFilter.name === member.name);
+                        return (
+                          <button
+                            key={member.id || member.name}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelectedOwner}
+                            className={`lead-filter-dropdown-item ${isSelectedOwner ? 'selected' : ''}`}
+                            onClick={() => {
+                              setReassignedOwnerFilter(member);
+                              setIsReassignedOwnerOpen(false);
+                            }}
+                          >
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {member.name}
+                            </span>
+                            {isSelectedOwner && <Check size={14} strokeWidth={2} style={{ flexShrink: 0 }} />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -5170,6 +5552,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                                 } else {
                                   setFilterType(opt.value);
                                   setSelectedFilterUser(null);
+                                  setReassignedFromFilter('all');
+                                  setReassignedOwnerFilter('all');
                                 }
                                 setOpenDrawerDropdown(null);
                                 closeMobileDrawer();
@@ -5180,10 +5564,181 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                             </button>
                           );
                         })}
+                        {!isFollowUpsView && (reassignedSources.length > 0 || filterType === 'reassigned') && (
+                          <button
+                            type="button"
+                            className={`leads-drawer-dropdown-option ${filterType === 'reassigned' ? 'active' : ''}`}
+                            onClick={() => {
+                              setFilterType('reassigned');
+                              setSelectedFilterUser(null);
+                              setOpenDrawerDropdown(null);
+                            }}
+                          >
+                            <span>Reassigned</span>
+                            {filterType === 'reassigned' && <Check size={14} strokeWidth={2.5} />}
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
                 </div>
+
+                {/* Mobile Reassigned From / Owner Controls */}
+                {!isFollowUpsView && (reassignedSources.length > 0 || filterType === 'reassigned') && (
+                  <div className="leads-drawer-section">
+                    <div className="leads-drawer-section-title">
+                      <span>Reassigned From</span>
+                      {filterType === 'reassigned' && reassignedFromFilter !== 'all' && (
+                        <button
+                          type="button"
+                          className="leads-drawer-reset-date-btn"
+                          onClick={() => setReassignedFromFilter('all')}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <div className="leads-drawer-dropdown">
+                      <button
+                        type="button"
+                        className={`leads-drawer-dropdown-trigger ${openDrawerDropdown === 'reassigned_from' ? 'open' : ''}`}
+                        onClick={() => setOpenDrawerDropdown((prev) => (prev === 'reassigned_from' ? null : 'reassigned_from'))}
+                        aria-expanded={openDrawerDropdown === 'reassigned_from'}
+                      >
+                        <span>
+                          {filterType === 'reassigned' && reassignedFromFilter !== 'all'
+                            ? reassignedFromFilter
+                            : 'All Reassigned'}
+                        </span>
+                        <ChevronDown size={15} strokeWidth={2} className="leads-drawer-dropdown-chevron" />
+                      </button>
+                      {openDrawerDropdown === 'reassigned_from' && (
+                        <div className="leads-drawer-dropdown-menu">
+                          <button
+                            type="button"
+                            className={`leads-drawer-dropdown-option ${filterType === 'reassigned' && reassignedFromFilter === 'all' ? 'active' : ''}`}
+                            onClick={() => {
+                              setFilterType('reassigned');
+                              setSelectedFilterUser(null);
+                              setReassignedFromFilter('all');
+                              setOpenDrawerDropdown(null);
+                              closeMobileDrawer();
+                            }}
+                          >
+                            <span>All Reassigned</span>
+                            {filterType === 'reassigned' && reassignedFromFilter === 'all' && <Check size={14} strokeWidth={2.5} />}
+                          </button>
+                          {reassignedSources.map((src) => {
+                            const isSelected =
+                              filterType === 'reassigned' &&
+                              reassignedFromFilter.toLowerCase() === src.name.toLowerCase();
+                            return (
+                              <button
+                                key={src.name}
+                                type="button"
+                                className={`leads-drawer-dropdown-option ${isSelected ? 'active' : ''}`}
+                                onClick={() => {
+                                  setFilterType('reassigned');
+                                  setSelectedFilterUser(null);
+                                  setReassignedFromFilter(src.name);
+                                  setOpenDrawerDropdown(null);
+                                  closeMobileDrawer();
+                                }}
+                              >
+                                <span>{src.name}</span>
+                                {isSelected && <Check size={14} strokeWidth={2.5} />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {!isFollowUpsView && canViewAllLeads && filterType === 'reassigned' && (
+                  <div className="leads-drawer-section">
+                    <div className="leads-drawer-section-title">
+                      <span>Reassigned Owner</span>
+                      {reassignedOwnerFilter !== 'all' && (
+                        <button
+                          type="button"
+                          className="leads-drawer-reset-date-btn"
+                          onClick={() => setReassignedOwnerFilter('all')}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <div className="leads-drawer-dropdown">
+                      <button
+                        type="button"
+                        className={`leads-drawer-dropdown-trigger ${openDrawerDropdown === 'reassigned_owner' ? 'open' : ''}`}
+                        onClick={() => setOpenDrawerDropdown((prev) => (prev === 'reassigned_owner' ? null : 'reassigned_owner'))}
+                        aria-expanded={openDrawerDropdown === 'reassigned_owner'}
+                      >
+                        <span>
+                          {reassignedOwnerFilter === 'unassigned'
+                            ? 'Unassigned'
+                            : reassignedOwnerFilter && typeof reassignedOwnerFilter === 'object'
+                              ? reassignedOwnerFilter.name
+                              : 'All Owners'}
+                        </span>
+                        <ChevronDown size={15} strokeWidth={2} className="leads-drawer-dropdown-chevron" />
+                      </button>
+                      {openDrawerDropdown === 'reassigned_owner' && (
+                        <div className="leads-drawer-dropdown-menu">
+                          <button
+                            type="button"
+                            className={`leads-drawer-dropdown-option ${reassignedOwnerFilter === 'all' ? 'active' : ''}`}
+                            onClick={() => {
+                              setReassignedOwnerFilter('all');
+                              setOpenDrawerDropdown(null);
+                              closeMobileDrawer();
+                            }}
+                          >
+                            <span>All Owners</span>
+                            {reassignedOwnerFilter === 'all' && <Check size={14} strokeWidth={2.5} />}
+                          </button>
+                          <button
+                            type="button"
+                            className={`leads-drawer-dropdown-option ${reassignedOwnerFilter === 'unassigned' ? 'active' : ''}`}
+                            onClick={() => {
+                              setReassignedOwnerFilter('unassigned');
+                              setOpenDrawerDropdown(null);
+                              closeMobileDrawer();
+                            }}
+                          >
+                            <span>Unassigned</span>
+                            {reassignedOwnerFilter === 'unassigned' && <Check size={14} strokeWidth={2.5} />}
+                          </button>
+                          {teamMembers.map((member) => {
+                            const isSelected =
+                              reassignedOwnerFilter &&
+                              typeof reassignedOwnerFilter === 'object' &&
+                              (reassignedOwnerFilter.id === member.id ||
+                                reassignedOwnerFilter.name === member.name);
+                            return (
+                              <button
+                                key={member.id || member.name}
+                                type="button"
+                                className={`leads-drawer-dropdown-option ${isSelected ? 'active' : ''}`}
+                                onClick={() => {
+                                  setReassignedOwnerFilter(member);
+                                  setOpenDrawerDropdown(null);
+                                  closeMobileDrawer();
+                                }}
+                              >
+                                <span>{member.name}</span>
+                                {isSelected && <Check size={14} strokeWidth={2.5} />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {/* Filter By User (Admins / All-Scope Users) */}
                 {(isFollowUpsView ? followUpScope === 'all' : canViewAllLeads) && teamMembers.length > 0 && (
