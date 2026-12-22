@@ -1,5 +1,10 @@
 import { corsHeaders, createServiceClients, jsonResponse } from "../_shared/authBridge.ts";
 import { isCompanySubscriptionActive } from "../_shared/billing.ts";
+import {
+  findExistingLeadByContact,
+  notifyExistingOwnerOnResubmission,
+  resolveActiveCompanyOwner,
+} from "../_shared/leadDeduplication.ts";
 import { resolveCompanyLeadAssignee } from "../_shared/leadDistribution.ts";
 import { resolveWebhookPayloadFields } from "../_shared/leadFieldParser.ts";
 import { dispatchEntryStageAutomations } from "../_shared/stageAutomations.ts";
@@ -348,15 +353,6 @@ Deno.serve(async (req) => {
 
       const entryStage = connectedForm.entry_stage_id || "new";
 
-      // Resolve Assignee scoped to companyId (pipeline distribution -> company routing -> 'unassigned')
-      const assignedTo = await resolveCompanyLeadAssignee({
-        adminClient,
-        companyId,
-        connectedForm,
-        pipelineId: targetPipelineId,
-        logPrefix: "[Website Webhook]",
-      });
-
       const ignoredKeys = new Set([
         "notes",
         "form_id", "formid", "form_key", "form_name", "tracking_id", "pixel_id",
@@ -388,58 +384,18 @@ Deno.serve(async (req) => {
       const dateStr = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`;
       const timeStr = now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
 
-      // Duplicate Guard (No time limit): match existing lead within this company by email or phone digits
-      const cleanEmail = finalEmail.toLowerCase();
-      const cleanPhoneDigits = finalPhone.replace(/\D/g, "");
-      const last10Phone =
-        cleanPhoneDigits.length >= 10
-          ? cleanPhoneDigits.slice(-10)
-          : cleanPhoneDigits.length >= 7
-            ? cleanPhoneDigits
-            : "";
+      // Company-scoped contact deduplication & cross-pipeline sticky owner (fail-open).
+      // Runs BEFORE resolveCompanyLeadAssignee so duplicates never consume round-robin slots.
+      const contactLookup = await findExistingLeadByContact({
+        adminClient,
+        companyId,
+        email: finalEmail,
+        phone: finalPhone,
+        targetPipelineId,
+      });
 
-      let existingLead: Record<string, any> | null = null;
-
-      if (cleanEmail) {
-        let emailQuery = adminClient
-          .from("leads")
-          .select("*")
-          .eq("company_id", companyId)
-          .ilike("email", cleanEmail);
-        if (targetPipelineId) {
-          emailQuery = emailQuery.eq("pipeline_id", targetPipelineId);
-        }
-        const { data: leadByEmail } = await emailQuery
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        if (leadByEmail) {
-          existingLead = leadByEmail;
-        }
-      }
-
-      if (!existingLead && last10Phone) {
-        let phoneQuery = adminClient
-          .from("leads")
-          .select("*")
-          .eq("company_id", companyId)
-          .ilike("phone", `%${last10Phone}`);
-        if (targetPipelineId) {
-          phoneQuery = phoneQuery.eq("pipeline_id", targetPipelineId);
-        }
-        const { data: leadByPhone } = await phoneQuery
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        if (leadByPhone) {
-          existingLead = leadByPhone;
-        }
-      }
-
-      if (existingLead) {
-        // APPEND / UPDATE EXISTING LEAD INSTEAD OF CREATING DUPLICATE
+      if (contactLookup.samePipelineMatch) {
+        const existingLead = contactLookup.samePipelineMatch;
         const prevCustom =
           existingLead.custom_fields && typeof existingLead.custom_fields === "object"
             ? existingLead.custom_fields
@@ -451,6 +407,7 @@ Deno.serve(async (req) => {
 
         const newSubmissionRecord = {
           timestamp: nowIso,
+          source: "website",
           form_id: connectedForm.form_id || String(formId),
           form_name: connectedForm.form_name || "Website Form",
           site_domain: siteDomain || null,
@@ -462,31 +419,30 @@ Deno.serve(async (req) => {
           utm_term: customFields.utm_term || null,
         };
 
-        const mergedCustomFields = {
-          ...prevCustom,
-          ...customFields,
-          submission_count: submissionCount,
-          last_submitted_at: nowIso,
-          submissions_history: [...prevHistory, newSubmissionRecord].slice(-25),
-        };
-
-        const resolvedName =
-          finalName && finalName !== "Website Lead" && finalName !== "Unknown"
-            ? finalName
-            : existingLead.name || finalName;
+        // Preserve existing rep-edited fields; only fill blank keys + update submission metadata
+        const mergedCustomFields: Record<string, any> = { ...prevCustom };
+        for (const [k, v] of Object.entries(customFields)) {
+          if (
+            mergedCustomFields[k] === undefined ||
+            mergedCustomFields[k] === null ||
+            String(mergedCustomFields[k]).trim() === ""
+          ) {
+            mergedCustomFields[k] = v;
+          }
+        }
+        mergedCustomFields.submission_count = submissionCount;
+        mergedCustomFields.last_submitted_at = nowIso;
+        mergedCustomFields.submissions_history = [...prevHistory, newSubmissionRecord].slice(-25);
 
         const updatePayload: Record<string, any> = {
-          name: resolvedName,
           custom_fields: mergedCustomFields,
-          form_id: connectedForm.form_id || String(formId),
-          form_name: connectedForm.form_name || "Website Form",
-          created_at: nowIso,
-          date: dateStr,
         };
 
-        if (finalEmail) updatePayload.email = finalEmail;
-        if (finalPhone) updatePayload.phone = finalPhone;
-        if (finalCity) updatePayload.city = finalCity;
+        // Fill only missing core fields — preserve original created_at, date, stage, assigned_to, and rep-edited data
+        if (!String(existingLead.name || "").trim() && finalName) updatePayload.name = finalName;
+        if (!String(existingLead.email || "").trim() && finalEmail) updatePayload.email = finalEmail;
+        if (!String(existingLead.phone || "").trim() && finalPhone) updatePayload.phone = finalPhone;
+        if (!String(existingLead.city || "").trim() && finalCity) updatePayload.city = finalCity;
 
         if (finalNotes) {
           updatePayload.notes = existingLead.notes
@@ -494,12 +450,11 @@ Deno.serve(async (req) => {
             : finalNotes;
         }
 
-        const { data: updatedLead, error: updateError } = await adminClient
+        const { error: updateError } = await adminClient
           .from("leads")
           .update(updatePayload)
           .eq("id", existingLead.id)
-          .select()
-          .single();
+          .eq("company_id", companyId);
 
         if (updateError) {
           console.error("[Website Webhook] Failed to update duplicate lead:", updateError);
@@ -511,7 +466,7 @@ Deno.serve(async (req) => {
           await adminClient.from("lead_activities").insert({
             company_id: companyId,
             lead_id: existingLead.id,
-            lead_name: resolvedName || "Website Lead",
+            lead_name: existingLead.name || finalName || "Website Lead",
             type: "form_resubmitted",
             details: `Re-submitted website form "${connectedForm.form_name || "Website Form"}" (#${submissionCount})${siteDomain ? " on " + siteDomain : ""}${finalNotes ? ": " + finalNotes : ""}`,
             user_name: "Website Form Interceptor",
@@ -520,8 +475,19 @@ Deno.serve(async (req) => {
           console.warn("[Website Webhook] Non-critical activity log error:", actErr);
         }
 
+        await notifyExistingOwnerOnResubmission({
+          adminClient,
+          companyId,
+          existingLead,
+          activeUsers: contactLookup.activeUsers,
+          formName: connectedForm.form_name || "Website Form",
+          sourceLabel: "Website Form",
+          dedupKeySuffix: `web:${existingLead.id}:${submissionCount}`,
+          logPrefix: "[Website Webhook]",
+        });
+
         console.log(
-          `[Website Webhook] Consolidated duplicate submission into lead ${existingLead.id} for company=${companyId} ("${resolvedName}", submissions=${submissionCount})`
+          `[Website Webhook] Consolidated duplicate submission into lead ${existingLead.id} for company=${companyId} ("${existingLead.name || finalName}", submissions=${submissionCount})`
         );
 
         return jsonResponse({
@@ -529,6 +495,30 @@ Deno.serve(async (req) => {
           message: "Existing lead updated with new form submission.",
           lead_id: existingLead.id,
           is_duplicate: true,
+        });
+      }
+
+      // Resolve Assignee scoped to companyId:
+      // Option A (Sticky Owner across pipelines) -> skip round-robin when an active owner exists on another pipeline
+      const stickyOwner = contactLookup.crossPipelineMatch
+        ? resolveActiveCompanyOwner(contactLookup.crossPipelineMatch.assigned_to, contactLookup.activeUsers)
+        : null;
+      const stickyOwnerName = stickyOwner ? String(stickyOwner.name || stickyOwner.email || "").trim() : "";
+
+      let assignedTo: string;
+      if (stickyOwnerName && contactLookup.crossPipelineMatch) {
+        assignedTo = stickyOwnerName;
+        customFields.sticky_owner_from_lead_id = String(contactLookup.crossPipelineMatch.id);
+        console.log(
+          `[Website Webhook] Sticky owner matched across pipelines: assigning new lead in pipeline=${targetPipelineId} to "${assignedTo}" (existing lead=${contactLookup.crossPipelineMatch.id})`
+        );
+      } else {
+        assignedTo = await resolveCompanyLeadAssignee({
+          adminClient,
+          companyId,
+          connectedForm,
+          pipelineId: targetPipelineId,
+          logPrefix: "[Website Webhook]",
         });
       }
 
@@ -580,8 +570,24 @@ Deno.serve(async (req) => {
       }
 
       console.log(
-        `[Website Webhook] Created lead ${insertedLead.id} for company=${companyId} ("${leadName}") -> Pipeline ${targetPipelineId}`
+        `[Website Webhook] Created lead ${insertedLead.id} for company=${companyId} ("${finalName}") -> Pipeline ${targetPipelineId}`
       );
+
+      if (stickyOwnerName && contactLookup.crossPipelineMatch && insertedLead?.id) {
+        try {
+          await adminClient.from("lead_activities").insert({
+            company_id: companyId,
+            lead_id: insertedLead.id,
+            lead_name: finalName,
+            type: "assignment",
+            assigned_to: assignedTo,
+            details: `Assigned to ${assignedTo} automatically because this contact already has a lead in another pipeline`,
+            user_name: "Sticky Owner Rule",
+          });
+        } catch (actErr: any) {
+          console.warn("[Website Webhook] Sticky owner activity log warning:", actErr?.message || actErr);
+        }
+      }
 
       // Dispatch entry-stage automations once server-side (with atomic dedup lock)
       await dispatchEntryStageAutomations({

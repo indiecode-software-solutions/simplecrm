@@ -8,6 +8,11 @@ import {
   jsonResponse,
 } from "../_shared/authBridge.ts";
 import { isCompanySubscriptionActive } from "../_shared/billing.ts";
+import {
+  findExistingLeadByContact,
+  notifyExistingOwnerOnResubmission,
+  resolveActiveCompanyOwner,
+} from "../_shared/leadDeduplication.ts";
 import { resolveCompanyLeadAssignee } from "../_shared/leadDistribution.ts";
 import { parseMetaFieldData } from "../_shared/leadFieldParser.ts";
 import { dispatchEntryStageAutomations } from "../_shared/stageAutomations.ts";
@@ -714,21 +719,139 @@ async function ingestMetaLead({
     } catch {}
   };
 
-  const assignedTo = await resolveCompanyLeadAssignee({
+  // Contact-level deduplication & cross-pipeline sticky owner (strictly scoped to companyId, fail-open).
+  // Runs AFTER leadgen_id lock claim and BEFORE round-robin so duplicates never waste a slot or
+  // double-fire entry-stage WhatsApp/Email welcome automations.
+  const contactLookup = await findExistingLeadByContact({
     adminClient,
     companyId,
-    connectedForm,
-    pipelineId: targetPipelineId,
-    logPrefix,
+    email: leadEmail,
+    phone: leadPhone,
+    targetPipelineId,
   });
 
-  if (
-    connectedForm &&
-    (connectedForm.allocation_mode === "round_robin" || connectedForm.allocation_mode === "weighted") &&
-    Array.isArray(connectedForm.user_rules) &&
-    connectedForm.user_rules.length > 0
-  ) {
-    connectedForm.round_robin_index = (Number(connectedForm.round_robin_index) || 0) + 1;
+  if (contactLookup.samePipelineMatch) {
+    const existingLead = contactLookup.samePipelineMatch;
+    const prevCustom =
+      existingLead.custom_fields && typeof existingLead.custom_fields === "object"
+        ? existingLead.custom_fields
+        : {};
+    const prevHistory = Array.isArray(prevCustom.submissions_history)
+      ? prevCustom.submissions_history
+      : [];
+    const nowIso = new Date().toISOString();
+    const submissionCount = (Number(prevCustom.submission_count) || 1) + 1;
+
+    // Preserve existing rep-edited custom fields; only add keys that were blank/missing
+    const mergedCustomFields: Record<string, any> = { ...prevCustom };
+    for (const [k, v] of Object.entries(customFields)) {
+      if (mergedCustomFields[k] === undefined || mergedCustomFields[k] === null || String(mergedCustomFields[k]).trim() === "") {
+        mergedCustomFields[k] = v;
+      }
+    }
+    mergedCustomFields.submission_count = submissionCount;
+    mergedCustomFields.last_submitted_at = nowIso;
+    mergedCustomFields.submissions_history = [
+      ...prevHistory,
+      {
+        timestamp: nowIso,
+        source: "meta",
+        leadgen_id: cleanLeadgenId || null,
+        form_id: formId || null,
+        form_name: formName,
+        campaign_name: campaignName || null,
+        notes: leadNotes || null,
+      },
+    ].slice(-25);
+
+    const updatePayload: Record<string, any> = {
+      custom_fields: mergedCustomFields,
+    };
+    // Fill only missing core fields — never overwrite rep-edited data, created_at, stage, assigned_to, or original leadgen_id
+    if (!String(existingLead.email || "").trim() && leadEmail) updatePayload.email = leadEmail;
+    if (!String(existingLead.phone || "").trim() && leadPhone) updatePayload.phone = leadPhone;
+    if (!String(existingLead.city || "").trim() && leadCity) updatePayload.city = leadCity;
+    if (leadNotes) {
+      const stamp = new Date(nowIso).toLocaleDateString("en-IN");
+      updatePayload.notes = existingLead.notes
+        ? `${existingLead.notes}\n[${stamp} Meta Re-submission - ${formName}]: ${leadNotes}`
+        : leadNotes;
+    }
+
+    const { error: updateErr } = await adminClient
+      .from("leads")
+      .update(updatePayload)
+      .eq("id", existingLead.id)
+      .eq("company_id", companyId);
+
+    if (updateErr) {
+      console.warn(`${logPrefix} Failed consolidating duplicate contact into lead ${existingLead.id}:`, updateErr.message);
+      await releaseIngestClaim();
+      return { inserted: false, skippedReason: "consolidate_error" };
+    }
+
+    // Log resubmission in activity timeline (non-critical)
+    try {
+      await adminClient.from("lead_activities").insert({
+        company_id: companyId,
+        lead_id: existingLead.id,
+        lead_name: existingLead.name || leadName,
+        type: "form_resubmitted",
+        details: `Submitted Meta form "${formName}" again (#${submissionCount})${campaignName ? ` · Campaign: ${campaignName}` : ""}`,
+        user_name: "Meta Lead Form",
+      });
+    } catch (actErr: any) {
+      console.warn(`${logPrefix} Resubmission activity log warning:`, actErr?.message || actErr);
+    }
+
+    await notifyExistingOwnerOnResubmission({
+      adminClient,
+      companyId,
+      existingLead,
+      activeUsers: contactLookup.activeUsers,
+      formName,
+      sourceLabel: "Meta Form",
+      dedupKeySuffix: cleanLeadgenId || `${existingLead.id}:${submissionCount}`,
+      logPrefix,
+    });
+
+    console.log(
+      `${logPrefix} Consolidated repeat Meta submission (leadgen_id=${cleanLeadgenId || "none"}) into existing lead ${existingLead.id} (owner=${existingLead.assigned_to || "unassigned"}, submissions=${submissionCount})`
+    );
+    return { inserted: false, skippedReason: "duplicate_contact_consolidated", leadId: existingLead.id };
+  }
+
+  // Option A (Sticky Owner across pipelines): if contact already has an active owner in another pipeline,
+  // pin the new lead card to that exact rep and skip round-robin so two reps never call the same person.
+  const stickyOwner = contactLookup.crossPipelineMatch
+    ? resolveActiveCompanyOwner(contactLookup.crossPipelineMatch.assigned_to, contactLookup.activeUsers)
+    : null;
+  const stickyOwnerName = stickyOwner ? String(stickyOwner.name || stickyOwner.email || "").trim() : "";
+
+  let assignedTo: string;
+  if (stickyOwnerName && contactLookup.crossPipelineMatch) {
+    assignedTo = stickyOwnerName;
+    customFields["Sticky Owner From Lead"] = String(contactLookup.crossPipelineMatch.id);
+    console.log(
+      `${logPrefix} Sticky owner matched across pipelines: assigning new lead in pipeline=${targetPipelineId} to "${assignedTo}" (existing lead=${contactLookup.crossPipelineMatch.id})`
+    );
+  } else {
+    assignedTo = await resolveCompanyLeadAssignee({
+      adminClient,
+      companyId,
+      connectedForm,
+      pipelineId: targetPipelineId,
+      logPrefix,
+    });
+
+    if (
+      connectedForm &&
+      (connectedForm.allocation_mode === "round_robin" || connectedForm.allocation_mode === "weighted") &&
+      Array.isArray(connectedForm.user_rules) &&
+      connectedForm.user_rules.length > 0
+    ) {
+      connectedForm.round_robin_index = (Number(connectedForm.round_robin_index) || 0) + 1;
+    }
   }
 
   const createdDt = parseMetaCreatedTime(leadData?.created_time) || new Date();
@@ -776,6 +899,22 @@ async function ingestMetaLead({
   console.log(
     `${logPrefix} Saved lead ${insertedLead?.id} for company=${companyId} -> Pipeline ${targetPipelineId} (Stage: ${entryStage}, Assigned: ${assignedTo})`
   );
+
+  if (stickyOwnerName && contactLookup.crossPipelineMatch && insertedLead?.id) {
+    try {
+      await adminClient.from("lead_activities").insert({
+        company_id: companyId,
+        lead_id: insertedLead.id,
+        lead_name: leadName,
+        type: "assignment",
+        assigned_to: assignedTo,
+        details: `Assigned to ${assignedTo} automatically because this contact already has a lead in another pipeline`,
+        user_name: "Sticky Owner Rule",
+      });
+    } catch (actErr: any) {
+      console.warn(`${logPrefix} Sticky owner activity log warning:`, actErr?.message || actErr);
+    }
+  }
 
   // Stage Automations (scoped strictly to companyId with atomic deduplication lock)
   if (allowAutomations && insertedLead?.id && Array.isArray(targetPipe.stage_automations)) {
@@ -1119,9 +1258,17 @@ Deno.serve(async (req) => {
               .eq("company_id", companyId)
               .in("leadgen_id", candidateIds);
 
-            const existingSet = new Set(
-              (existingRows || []).map((r: any) => String(r.leadgen_id || "").trim())
-            );
+            const { data: lockedRows } = await adminClient
+              .from("automation_dispatch_locks")
+              .select("recipient")
+              .eq("company_id", companyId)
+              .eq("channel", "meta_ingest")
+              .in("recipient", candidateIds);
+
+            const existingSet = new Set([
+              ...(existingRows || []).map((r: any) => String(r.leadgen_id || "").trim()),
+              ...(lockedRows || []).map((r: any) => String(r.recipient || "").trim()),
+            ]);
 
             const brandNewLeads = recentRawLeads
               .filter((l: any) => !existingSet.has(String(l.id).trim()))
