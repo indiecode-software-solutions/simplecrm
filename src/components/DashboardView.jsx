@@ -57,12 +57,7 @@ import OperationsRootView, { OPERATIONS_SUBTABS } from './operations/OperationsR
 import { checkAndRunDiscoveryAutopilot } from '../lib/coldDiscoveryScraper';
 import { supabase } from '../lib/supabase';
 import { getActiveCompany, getActiveCompanyId, tenantStorageKey, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
-import {
-  DEFAULT_BRANDING,
-  getCachedCompanyBranding,
-  getCachedDomainBranding,
-  hasCustomBranding
-} from '../lib/branding';
+import { DEFAULT_BRANDING } from '../lib/branding';
 import { getTrialDaysRemaining, isWithinRenewalGrace, getRenewalGraceDaysLeft } from '../lib/billing';
 import BillingSeatsView from './billing/BillingSeatsView';
 import '../styles/billing.css';
@@ -1810,19 +1805,8 @@ export default function DashboardView({
     isWithinRenewalGrace(renewalGraceCompany);
   const renewalGraceDaysLeft = showRenewalGraceBanner ? getRenewalGraceDaysLeft(renewalGraceCompany) : 0;
 
-  const cachedDomainBrand = getCachedDomainBranding();
-  const brandingCompany = activeCompanyProp || getActiveCompany();
-  const activeCompanyBranding = brandingCompany?.branding;
-  const cachedCompanyBranding = brandingCompany?.id
-    ? getCachedCompanyBranding(brandingCompany.id)
-    : null;
-  const resolvedCompanyBranding = hasCustomBranding(activeCompanyBranding)
-    ? activeCompanyBranding
-    : cachedCompanyBranding;
-  const customBrandName = (resolvedCompanyBranding?.brand_name || cachedDomainBrand?.brand_name || '').trim();
-  const customBrandLogo = (resolvedCompanyBranding?.logo_url || cachedDomainBrand?.logo_url || '').trim();
-  const headerBrandName = customBrandName || DEFAULT_BRANDING.brand_name;
-  const headerBrandLogo = customBrandLogo;
+  const headerBrandName = DEFAULT_BRANDING.brand_name;
+  const headerBrandLogo = '';
 
   const mobileBottomNavItems = [
     { key: 'Dashboard', active: !isMobileMoreOpen && (activeTab === 'Dashboard' || activeTab === 'Analytics') },
@@ -1945,7 +1929,7 @@ export default function DashboardView({
             {headerBrandLogo && (
               <img src={headerBrandLogo} alt={`${headerBrandName} Logo`} className="header-brand-logo" />
             )}
-            {!customBrandLogo && (
+            {!headerBrandLogo && (
               <span className="header-brand">{headerBrandName}</span>
             )}
           </div>

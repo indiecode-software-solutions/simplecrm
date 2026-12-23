@@ -832,7 +832,7 @@ Deno.serve(async (req) => {
       return masterJsonResponse({ success: true, company: updated });
     }
 
-    if (action === "update_company_branding") {
+    if (action === "update_company_domain") {
       const companyId = String(body.companyId || "").trim();
       if (!companyId) {
         return masterJsonResponse({ success: false, error: "companyId is required." }, 400);
@@ -845,18 +845,10 @@ Deno.serve(async (req) => {
         .split(":")[0]
         .replace(/\/.*$/, "");
 
-      const brandingPayload = {
-        brand_name: String(body.brandName || "").trim(),
-        logo_url: String(body.logoUrl || "").trim(),
-        login_hero_url: String(body.loginHeroUrl || "").trim(),
-        favicon_url: String(body.faviconUrl || "").trim(),
-      };
-
       const { data: updated, error: updateErr } = await adminClient
         .from("companies")
         .update({
           custom_domain: rawDomain || null,
-          branding: brandingPayload,
           updated_at: new Date().toISOString(),
         })
         .eq("id", companyId)
@@ -865,7 +857,7 @@ Deno.serve(async (req) => {
 
       if (updateErr) {
         return masterJsonResponse(
-          { success: false, error: updateErr.message || "Unable to update workspace branding." },
+          { success: false, error: updateErr.message || "Unable to update custom domain." },
           500
         );
       }
@@ -874,8 +866,8 @@ Deno.serve(async (req) => {
         admin_id: caller.id,
         admin_email: caller.email,
         company_id: companyId,
-        action: "company.update_branding",
-        details: { custom_domain: rawDomain || null, branding: brandingPayload },
+        action: "company.update_domain",
+        details: { custom_domain: rawDomain || null },
       });
 
       return masterJsonResponse({ success: true, company: updated });

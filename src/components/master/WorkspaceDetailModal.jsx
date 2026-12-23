@@ -7,7 +7,7 @@ import {
   resetCrmUserPassword,
   storeSupportHandoff,
   updateMasterCompanyBilling,
-  updateMasterCompanyBranding,
+  updateMasterCompanyDomain,
 } from '../../lib/masterAdmin';
 
 function formatDate(iso) {
@@ -71,12 +71,8 @@ export default function WorkspaceDetailModal({
   const [priceInput, setPriceInput] = useState(
     String(companySummary?.price_per_seat_inr || 999)
   );
-  const [brandDomainInput, setBrandDomainInput] = useState(companySummary?.custom_domain || '');
-  const [brandNameInput, setBrandNameInput] = useState(companySummary?.branding?.brand_name || '');
-  const [brandLogoInput, setBrandLogoInput] = useState(companySummary?.branding?.logo_url || '');
-  const [brandHeroInput, setBrandHeroInput] = useState(companySummary?.branding?.login_hero_url || '');
-  const [brandFaviconInput, setBrandFaviconInput] = useState(companySummary?.branding?.favicon_url || '');
-  const [savingBranding, setSavingBranding] = useState(false);
+  const [domainInput, setDomainInput] = useState(companySummary?.custom_domain || '');
+  const [savingDomain, setSavingDomain] = useState(false);
   const [offlineAmount, setOfflineAmount] = useState('');
   const [offlineMethod, setOfflineMethod] = useState('UPI');
   const [offlineRef, setOfflineRef] = useState('');
@@ -96,11 +92,7 @@ export default function WorkspaceDetailModal({
       const userCount = Math.max(1, (res.users || []).length || 1);
       setPriceInput(String(unitPrice));
       setOfflineAmount(String(unitPrice * userCount));
-      setBrandDomainInput(res.company.custom_domain || '');
-      setBrandNameInput(res.company.branding?.brand_name || '');
-      setBrandLogoInput(res.company.branding?.logo_url || '');
-      setBrandHeroInput(res.company.branding?.login_hero_url || '');
-      setBrandFaviconInput(res.company.branding?.favicon_url || '');
+      setDomainInput(res.company.custom_domain || '');
     } else {
       setFeedback({ type: 'error', text: res?.error || 'Could not load workspace.' });
     }
@@ -167,24 +159,20 @@ export default function WorkspaceDetailModal({
     if (onUpdated) onUpdated(res.company);
   };
 
-  const handleSaveBranding = async (e) => {
+  const handleSaveDomain = async (e) => {
     e.preventDefault();
-    if (!company?.id || savingBranding) return;
-    setSavingBranding(true);
+    if (!company?.id || savingDomain) return;
+    setSavingDomain(true);
     setFeedback({ type: '', text: '' });
-    const res = await updateMasterCompanyBranding(token, company.id, {
-      customDomain: brandDomainInput,
-      brandName: brandNameInput,
-      logoUrl: brandLogoInput,
-      loginHeroUrl: brandHeroInput,
-      faviconUrl: brandFaviconInput,
+    const res = await updateMasterCompanyDomain(token, company.id, {
+      customDomain: domainInput,
     });
-    setSavingBranding(false);
+    setSavingDomain(false);
     if (!res?.success) {
-      setFeedback({ type: 'error', text: res?.error || 'Could not save white-label branding.' });
+      setFeedback({ type: 'error', text: res?.error || 'Could not save custom domain.' });
       return;
     }
-    setFeedback({ type: 'success', text: 'White-label branding saved.' });
+    setFeedback({ type: 'success', text: 'Custom domain saved.' });
     await loadDetail();
     if (onUpdated) onUpdated(res.company);
   };
@@ -367,63 +355,21 @@ export default function WorkspaceDetailModal({
                 </div>
               )}
 
-              <form onSubmit={handleSaveBranding} className="master-section-block" style={{ marginTop: 14 }}>
-                <span className="master-section-label">White-Label Branding</span>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginTop: 10 }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label style={{ fontSize: 12, fontWeight: 500, color: '#475569' }}>Custom Domain</label>
-                    <input
-                      type="text"
-                      className="master-inline-input"
-                      placeholder="crm.client.com"
-                      value={brandDomainInput}
-                      onChange={(e) => setBrandDomainInput(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label style={{ fontSize: 12, fontWeight: 500, color: '#475569' }}>Brand Heading</label>
-                    <input
-                      type="text"
-                      className="master-inline-input"
-                      placeholder="Acme CRM"
-                      value={brandNameInput}
-                      onChange={(e) => setBrandNameInput(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label style={{ fontSize: 12, fontWeight: 500, color: '#475569' }}>Header Logo URL</label>
-                    <input
-                      type="url"
-                      className="master-inline-input"
-                      placeholder="https://.../logo.png"
-                      value={brandLogoInput}
-                      onChange={(e) => setBrandLogoInput(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label style={{ fontSize: 12, fontWeight: 500, color: '#475569' }}>Login Hero Image URL</label>
-                    <input
-                      type="url"
-                      className="master-inline-input"
-                      placeholder="https://.../hero.jpg"
-                      value={brandHeroInput}
-                      onChange={(e) => setBrandHeroInput(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label style={{ fontSize: 12, fontWeight: 500, color: '#475569' }}>Favicon URL (optional)</label>
-                    <input
-                      type="url"
-                      className="master-inline-input"
-                      placeholder="https://.../favicon.png"
-                      value={brandFaviconInput}
-                      onChange={(e) => setBrandFaviconInput(e.target.value)}
-                    />
-                  </div>
+              <form onSubmit={handleSaveDomain} className="master-section-block" style={{ marginTop: 14 }}>
+                <span className="master-section-label">Custom Domain</span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 10 }}>
+                  <label style={{ fontSize: 12, fontWeight: 500, color: '#475569' }}>Portal Domain</label>
+                  <input
+                    type="text"
+                    className="master-inline-input"
+                    placeholder="crm.client.com"
+                    value={domainInput}
+                    onChange={(e) => setDomainInput(e.target.value)}
+                  />
                 </div>
                 <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
-                  <button type="submit" className="billing-header-cta-btn" disabled={savingBranding}>
-                    {savingBranding ? 'Saving…' : 'Save Branding'}
+                  <button type="submit" className="billing-header-cta-btn" disabled={savingDomain}>
+                    {savingDomain ? 'Saving…' : 'Save Domain'}
                   </button>
                 </div>
               </form>

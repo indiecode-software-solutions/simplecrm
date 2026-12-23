@@ -144,10 +144,10 @@ export async function updateMasterCompanyBilling(token, companyId, preset, extra
   );
 }
 
-export async function updateMasterCompanyBranding(token, companyId, payload = {}) {
+export async function updateMasterCompanyDomain(token, companyId, payload = {}) {
   return callMasterFunction(
     {
-      action: 'update_company_branding',
+      action: 'update_company_domain',
       companyId,
       ...payload,
     },

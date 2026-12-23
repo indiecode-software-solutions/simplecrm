@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { verifyUserCredentials } from '../lib/auth.js';
 import ForgotPasswordModal from './common/ForgotPasswordModal';
-import { DEFAULT_BRANDING, getCachedDomainBranding } from '../lib/branding';
+import { DEFAULT_BRANDING } from '../lib/branding';
 import '../styles/login.css';
 
 export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
@@ -66,18 +66,8 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
     }
   };
 
-  const [brandConfig, setBrandConfig] = useState(() => getCachedDomainBranding());
-
-  useEffect(() => {
-    const onBrandingUpdated = (e) => {
-      setBrandConfig(e?.detail || getCachedDomainBranding());
-    };
-    window.addEventListener('crm-branding-updated', onBrandingUpdated);
-    return () => window.removeEventListener('crm-branding-updated', onBrandingUpdated);
-  }, []);
-
-  const displayBrandName = (brandConfig?.brand_name || '').trim() || DEFAULT_BRANDING.brand_name;
-  const displayHeroUrl = (brandConfig?.login_hero_url || '').trim() || DEFAULT_BRANDING.login_hero_url;
+  const displayBrandName = DEFAULT_BRANDING.brand_name;
+  const displayHeroUrl = DEFAULT_BRANDING.login_hero_url;
 
   return (
     <main className="login-page">
