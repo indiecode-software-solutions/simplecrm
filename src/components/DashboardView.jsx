@@ -66,7 +66,7 @@ import {
 import { getTrialDaysRemaining, isWithinRenewalGrace, getRenewalGraceDaysLeft } from '../lib/billing';
 import BillingSeatsView from './billing/BillingSeatsView';
 import '../styles/billing.css';
-import { hasPermission, getDashboardScope, getAnalyticsScope, canUserManageBilling, getFollowUpScope, isLeadAssignedToUser } from '../lib/permissions';
+import { hasPermission, getDashboardScope, getAnalyticsScope, canUserManageBilling, getFollowUpScope, isLeadAssignedToUser, isUserInSalesLeaderboard } from '../lib/permissions';
 import { getStoredActivities } from '../lib/activities';
 import { fetchFollowUps, getStoredFollowUps, getFollowUpUrgency } from '../lib/followups';
 import { isRewindLiveWindow, shouldAutoOpenRewind, getRewindSeenStorageKey } from '../lib/wrappedStats';
@@ -1017,28 +1017,86 @@ export default function DashboardView({
     };
   }, [canViewFollowUps, activeCompanyId]);
 
+  const [followUpBadgeFilter, setFollowUpBadgeFilter] = useState(() => {
+    const userKey = String(user?.id || user?.email || 'anon').toLowerCase().trim();
+    const isRep = isUserInSalesLeaderboard(user);
+    const defaultOwner = (followUpScope === 'all' && !isRep) ? 'all' : 'my';
+    if (followUpScope !== 'all') return { followUpOwnerFilter: 'my', selectedFilterUser: null };
+    const saved = readTenantCache(`crm_leads_filters_v1_${userKey}_followups`, null, activeCompanyId);
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      const owner = saved.followUpOwnerFilter;
+      if (owner === 'all' || owner === 'my' || (owner === 'by_user' && saved.selectedFilterUser)) {
+        return {
+          followUpOwnerFilter: owner,
+          selectedFilterUser: owner === 'by_user' ? saved.selectedFilterUser : null
+        };
+      }
+    }
+    return { followUpOwnerFilter: defaultOwner, selectedFilterUser: null };
+  });
+
+  useEffect(() => {
+    const userKey = String(user?.id || user?.email || 'anon').toLowerCase().trim();
+    const isRep = isUserInSalesLeaderboard(user);
+    const defaultOwner = (followUpScope === 'all' && !isRep) ? 'all' : 'my';
+    const syncFromCache = (payload) => {
+      if (followUpScope !== 'all') {
+        setFollowUpBadgeFilter({ followUpOwnerFilter: 'my', selectedFilterUser: null });
+        return;
+      }
+      const saved =
+        payload && typeof payload === 'object'
+          ? payload
+          : readTenantCache(`crm_leads_filters_v1_${userKey}_followups`, null, activeCompanyId);
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        const owner = saved.followUpOwnerFilter;
+        if (owner === 'all' || owner === 'my' || (owner === 'by_user' && saved.selectedFilterUser)) {
+          setFollowUpBadgeFilter({
+            followUpOwnerFilter: owner,
+            selectedFilterUser: owner === 'by_user' ? saved.selectedFilterUser : null
+          });
+          return;
+        }
+      }
+      setFollowUpBadgeFilter({ followUpOwnerFilter: defaultOwner, selectedFilterUser: null });
+    };
+
+    syncFromCache();
+    const handleFilterUpdated = (e) => syncFromCache(e?.detail);
+    window.addEventListener('crm-followup-filter-updated', handleFilterUpdated);
+    return () => window.removeEventListener('crm-followup-filter-updated', handleFilterUpdated);
+  }, [user?.id, user?.email, followUpScope, activeCompanyId]);
+
   const { dueFollowUpsCount, overdueFollowUpsCount } = useMemo(() => {
     if (!canViewFollowUps || !Array.isArray(sidebarFollowUps)) {
       return { dueFollowUpsCount: 0, overdueFollowUpsCount: 0 };
     }
-    const currentUserName = (user?.name || '').trim().toLowerCase();
+    const targetOwner =
+      followUpScope === 'self'
+        ? user
+        : followUpBadgeFilter.followUpOwnerFilter === 'my'
+          ? user
+          : followUpBadgeFilter.followUpOwnerFilter === 'by_user' && followUpBadgeFilter.selectedFilterUser
+            ? followUpBadgeFilter.selectedFilterUser
+            : null;
+    const targetName = (targetOwner?.name || '').trim().toLowerCase();
     let overdue = 0;
     let today = 0;
 
     sidebarFollowUps.forEach((item) => {
       if (!item || item.status === 'completed') return;
-      if (followUpScope === 'self') {
-        const isCreatedBySelf =
+      if (targetOwner) {
+        const isCreatedByTarget =
           item.created_by &&
-          currentUserName &&
-          item.created_by.trim().toLowerCase() === currentUserName;
+          targetName &&
+          item.created_by.trim().toLowerCase() === targetName;
         const matchedLead = item.lead_id
           ? leads.find((l) => String(l.id) === String(item.lead_id))
           : item.lead_name
             ? leads.find((l) => l.name?.toLowerCase() === item.lead_name?.toLowerCase())
             : null;
-        const isAssignedLead = matchedLead ? isLeadAssignedToUser(matchedLead, user) : false;
-        if (!isCreatedBySelf && !isAssignedLead) return;
+        const isAssignedLead = matchedLead ? isLeadAssignedToUser(matchedLead, targetOwner) : false;
+        if (!isCreatedByTarget && !isAssignedLead) return;
       }
       const urgency = getFollowUpUrgency(item.due_date);
       if (urgency === 'overdue') overdue += 1;
@@ -1046,7 +1104,7 @@ export default function DashboardView({
     });
 
     return { dueFollowUpsCount: overdue + today, overdueFollowUpsCount: overdue };
-  }, [sidebarFollowUps, leads, followUpScope, canViewFollowUps, user, followUpNowTick]);
+  }, [sidebarFollowUps, leads, followUpScope, followUpBadgeFilter, canViewFollowUps, user, followUpNowTick]);
 
   useEffect(() => {
     if (!shouldAutoOpenRewind() || !user) return;

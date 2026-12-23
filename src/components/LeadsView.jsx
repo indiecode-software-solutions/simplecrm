@@ -774,6 +774,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
           customEndDate
         };
     writeTenantCache(savedFiltersCacheKey, payload, activeCompanyId);
+    if (isFollowUpsView && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('crm-followup-filter-updated', { detail: payload }));
+    }
   }, [
     activeCompanyId,
     savedFiltersCacheKey,
