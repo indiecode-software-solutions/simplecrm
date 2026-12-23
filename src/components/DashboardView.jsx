@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   LayoutDashboard,
   BarChart3,
@@ -396,6 +396,13 @@ export default function DashboardView({
   const [isPipelineConfiguring, setIsPipelineConfiguring] = useState(false);
   const [laterOnPrefill, setLaterOnPrefill] = useState(null);
   const [hasVisitedLaterOn, setHasVisitedLaterOn] = useState(validInitialTab === 'LaterOn');
+  const [hasVisitedLeads, setHasVisitedLeads] = useState(validInitialTab === 'Leads');
+  const [hasVisitedFollowUps, setHasVisitedFollowUps] = useState(validInitialTab === 'FollowUps');
+
+  useEffect(() => {
+    if (activeTab === 'Leads' && canViewLeads) setHasVisitedLeads(true);
+    if (activeTab === 'FollowUps' && canViewFollowUps) setHasVisitedFollowUps(true);
+  }, [activeTab, canViewLeads, canViewFollowUps]);
   const [toastMessage, setToastMessage] = useState(null);
 
   const showToast = (msg) => {
@@ -523,6 +530,17 @@ export default function DashboardView({
     }
     writeTenantCache('simplecrm_last_active_tab', { tab: targetTab, adminSub: effectiveSub, operationsSub: effectiveSub });
   };
+
+  // Stable callback references so memoized keep-alive Leads/Follow-ups boards never re-render on unrelated Dashboard state changes
+  const navigateToRef = useRef(navigateTo);
+  navigateToRef.current = navigateTo;
+  const stableNavigateTo = useCallback((...args) => navigateToRef.current(...args), []);
+
+  const scheduleLaterOnRef = useRef(handleScheduleWithLaterOn);
+  scheduleLaterOnRef.current = handleScheduleWithLaterOn;
+  const stableScheduleLaterOn = useCallback((...args) => scheduleLaterOnRef.current(...args), []);
+
+  const stableToggleLeadsMaximize = useCallback(() => setIsLeadsMaximized((prev) => !prev), []);
 
   useEffect(() => {
     const initialEffectiveSub = validInitialTab === 'Operations' ? (initialLoc.operationsSub || 'overview') : adminSubTab;
@@ -1933,55 +1951,6 @@ export default function DashboardView({
               <span className="header-brand">{headerBrandName}</span>
             )}
           </div>
-          <nav className="header-breadcrumb" aria-label="Breadcrumb">
-            <span style={{ cursor: 'pointer' }} onClick={() => navigateTo('Dashboard')}>CRM</span>
-            <span className="breadcrumb-separator">/</span>
-            {activeTab === 'Admin' ? (
-              <>
-                <span
-                  className="breadcrumb-parent"
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => navigateTo('Admin', 'users')}
-                >
-                  Admin
-                </span>
-                <span className="breadcrumb-separator">/</span>
-                <span className="breadcrumb-current">
-                  {adminSubTab === 'integrations'
-                    ? 'Integrations'
-                    : adminSubTab === 'users'
-                      ? 'Users'
-                      : adminSubTab === 'discovery' || adminSubTab === 'cold_engine'
-                        ? 'Discovery'
-                        : adminSubTab.charAt(0).toUpperCase() + adminSubTab.slice(1)}
-                </span>
-              </>
-            ) : activeTab === 'Operations' ? (
-              <>
-                <span
-                  className="breadcrumb-parent"
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => navigateTo('Operations', 'overview')}
-                >
-                  Operations
-                </span>
-                <span className="breadcrumb-separator">/</span>
-                <span className="breadcrumb-current">
-                  {OPERATIONS_SUBTABS.find((s) => s.id === operationsSubTab)?.label || 'Overview'}
-                </span>
-              </>
-            ) : (
-              <span className="breadcrumb-current">
-                {activeTab === 'Todos'
-                  ? "To-Do's"
-                  : activeTab === 'FollowUps'
-                    ? 'Follow-ups'
-                    : activeTab === 'LaterOn'
-                      ? 'LaterOn'
-                      : activeTab}
-              </span>
-            )}
-          </nav>
         </div>
 
         <div className="header-right-cluster">
@@ -2312,7 +2281,7 @@ export default function DashboardView({
 
         {/* Center Main Section */}
         <main
-          className={`dashboard-main-section ${activeTab === 'Dashboard' || activeTab === 'Analytics' ? 'is-dashboard' : 'is-other-section'} ${activeTab !== 'Dashboard' && activeTab !== 'Analytics' ? 'full-width' : ''}`}
+          className={`dashboard-main-section ${activeTab === 'Dashboard' || activeTab === 'Analytics' ? 'is-dashboard' : 'is-other-section'} ${activeTab !== 'Dashboard' && activeTab !== 'Analytics' ? 'full-width' : ''} ${activeTab === 'Dashboard' && canViewDashboardActivity ? 'has-activity-sidebar' : ''}`}
           aria-label="Dashboard Content Area"
         >
           {/* Mobile Section Tabs (Dashboard, Analytics, Activity) */}
@@ -2377,9 +2346,11 @@ export default function DashboardView({
             </div>
           )}
 
-          {activeTab !== 'LaterOn' && (
+          {activeTab !== 'LaterOn' && activeTab !== 'Leads' && activeTab !== 'FollowUps' && (
             <div key={activeTab} className="tab-pane-animated">
               {activeTab === 'Dashboard' && (
+                <div className="dashboard-with-activity">
+                  <div className="dashboard-main-scroll">
                 <div className="dashboard-columns-container">
                   {/* Left Column (Pipeline Overview, Recent Deals, Tasks Overview) */}
                   <div className="dashboard-column">
@@ -2754,6 +2725,49 @@ export default function DashboardView({
                     </section>
                   </div>
                 </div>
+                  </div>
+                  {canViewDashboardActivity && (
+                    <aside className="dashboard-sidebar-right" aria-label="Recent CRM Activity Feed">
+                      <div className="right-sidebar-title-row">
+                        <Activity size={18} strokeWidth={1.5} />
+                        <h2 className="right-sidebar-title">Recent Activity</h2>
+                      </div>
+
+                      <div className="activity-feed-list">
+                        {isLoadingData ? (
+                          [1, 2, 3].map((i) => (
+                            <div key={i} className="activity-item-skeleton">
+                              <Skeleton width="28px" height="28px" circle />
+                              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                <Skeleton width="85%" height="13px" />
+                                <Skeleton width="45%" height="10px" />
+                              </div>
+                            </div>
+                          ))
+                        ) : dynamicActivities.length > 0 ? (
+                          dynamicActivities.map((act) => {
+                            const Icon = act.icon;
+                            return (
+                              <div key={act.id} className="activity-item fade-in-item">
+                                <div className="activity-icon-wrap">
+                                  <Icon size={14} strokeWidth={1.5} />
+                                </div>
+                                <div className="activity-content">
+                                  <p className="activity-text">{act.text}</p>
+                                  <span className="activity-timestamp">{act.time}</span>
+                                </div>
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <div className="activity-empty-state">
+                            No recent activity recorded
+                          </div>
+                        )}
+                      </div>
+                    </aside>
+                  )}
+                </div>
               )}
 
               {activeTab === 'Analytics' && (
@@ -2770,29 +2784,6 @@ export default function DashboardView({
                   adBudget={adBudget}
                   isLoadingAdBudget={isLoadingAdBudget}
                   onNavigate={navigateTo}
-                />
-              )}
-
-              {activeTab === 'Leads' && (
-                <LeadsView
-                  key="leads-view"
-                  currentUser={user}
-                  onNavigate={navigateTo}
-                  onScheduleLaterOn={handleScheduleWithLaterOn}
-                  viewMode="leads"
-                  isMaximized={isLeadsMaximized}
-                  onToggleMaximize={() => setIsLeadsMaximized((prev) => !prev)}
-                />
-              )}
-              {activeTab === 'FollowUps' && canViewFollowUps && (
-                <LeadsView
-                  key="followups-view"
-                  currentUser={user}
-                  onNavigate={navigateTo}
-                  onScheduleLaterOn={handleScheduleWithLaterOn}
-                  viewMode="followups"
-                  isMaximized={isLeadsMaximized}
-                  onToggleMaximize={() => setIsLeadsMaximized((prev) => !prev)}
                 />
               )}
               {activeTab === 'Messages' && (
@@ -3032,6 +3023,60 @@ export default function DashboardView({
             </div>
           )}
 
+          {/* Persistent Leads Tab: keeps board mounted once visited for instant 0ms switching + live Realtime */}
+          {canViewLeads && (hasVisitedLeads || activeTab === 'Leads') && (
+            <div
+              className="leads-keepalive-pane"
+              aria-hidden={activeTab !== 'Leads'}
+              style={{
+                display: activeTab === 'Leads' ? 'flex' : 'none',
+                width: '100%',
+                height: '100%',
+                flex: 1,
+                minHeight: 0,
+                flexDirection: 'column'
+              }}
+            >
+              <LeadsView
+                key={`leads-view-${activeCompanyId || 'default'}`}
+                isActive={activeTab === 'Leads'}
+                currentUser={user}
+                onNavigate={stableNavigateTo}
+                onScheduleLaterOn={stableScheduleLaterOn}
+                viewMode="leads"
+                isMaximized={isLeadsMaximized}
+                onToggleMaximize={stableToggleLeadsMaximize}
+              />
+            </div>
+          )}
+
+          {/* Persistent Follow-ups Tab: keeps board mounted once visited for instant 0ms switching + live Realtime */}
+          {canViewFollowUps && (hasVisitedFollowUps || activeTab === 'FollowUps') && (
+            <div
+              className="leads-keepalive-pane"
+              aria-hidden={activeTab !== 'FollowUps'}
+              style={{
+                display: activeTab === 'FollowUps' ? 'flex' : 'none',
+                width: '100%',
+                height: '100%',
+                flex: 1,
+                minHeight: 0,
+                flexDirection: 'column'
+              }}
+            >
+              <LeadsView
+                key={`followups-view-${activeCompanyId || 'default'}`}
+                isActive={activeTab === 'FollowUps'}
+                currentUser={user}
+                onNavigate={stableNavigateTo}
+                onScheduleLaterOn={stableScheduleLaterOn}
+                viewMode="followups"
+                isMaximized={isLeadsMaximized}
+                onToggleMaximize={stableToggleLeadsMaximize}
+              />
+            </div>
+          )}
+
           {/* Persistent LaterOn Tab: Keeps iframe alive in DOM, never reloads on tab switches */}
           {hasVisitedLaterOn && (
             <div
@@ -3047,49 +3092,6 @@ export default function DashboardView({
             </div>
           )}
         </main>
-
-        {/* Right Sidebar - Activity Feed (Dynamic) */}
-        {activeTab === 'Dashboard' && canViewDashboardActivity && (
-          <aside className="dashboard-sidebar-right" aria-label="Recent CRM Activity Feed">
-            <div className="right-sidebar-title-row">
-              <Activity size={18} strokeWidth={1.5} />
-              <h2 className="right-sidebar-title">Recent Activity</h2>
-            </div>
-
-            <div className="activity-feed-list">
-              {isLoadingData ? (
-                [1, 2, 3].map((i) => (
-                  <div key={i} className="activity-item-skeleton">
-                    <Skeleton width="28px" height="28px" circle />
-                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                      <Skeleton width="85%" height="13px" />
-                      <Skeleton width="45%" height="10px" />
-                    </div>
-                  </div>
-                ))
-              ) : dynamicActivities.length > 0 ? (
-                dynamicActivities.map((act) => {
-                  const Icon = act.icon;
-                  return (
-                    <div key={act.id} className="activity-item fade-in-item">
-                      <div className="activity-icon-wrap">
-                        <Icon size={14} strokeWidth={1.5} />
-                      </div>
-                      <div className="activity-content">
-                        <p className="activity-text">{act.text}</p>
-                        <span className="activity-timestamp">{act.time}</span>
-                      </div>
-                    </div>
-                  );
-                })
-              ) : (
-                <div className="activity-empty-state">
-                  No recent activity recorded
-                </div>
-              )}
-            </div>
-          </aside>
-        )}
       </div>
 
       {/* Quick Add Deal Modal */}

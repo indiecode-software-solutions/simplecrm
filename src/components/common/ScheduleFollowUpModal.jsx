@@ -169,7 +169,7 @@ export default function ScheduleFollowUpModal({
         aria-modal="true"
       >
         <div className="schedule-followup-header">
-          <div>
+          <div className="schedule-followup-header-text">
             <h3 className="schedule-followup-title">Schedule Follow-up</h3>
             {lead ? (
               <p className="schedule-followup-lead-badge">
@@ -183,11 +183,11 @@ export default function ScheduleFollowUpModal({
           </div>
           <button
             type="button"
-            className="lead-properties-seamless-close-btn"
+            className="schedule-followup-close-btn"
             onClick={onClose}
             aria-label="Close"
           >
-            <X size={18} strokeWidth={2} />
+            <X size={16} strokeWidth={1.8} />
           </button>
         </div>
 
@@ -203,7 +203,7 @@ export default function ScheduleFollowUpModal({
           {!lead && (
             <div className="schedule-followup-field" ref={leadPickerRef}>
               <label className="schedule-followup-label">
-                Associated Lead <span style={{ fontWeight: 400, color: '#64748b' }}>(Optional)</span>
+                Associated Lead <span className="schedule-followup-optional">(Optional)</span>
               </label>
 
               {selectedLead ? (
@@ -300,11 +300,10 @@ export default function ScheduleFollowUpModal({
               {!selectedLead && leadSearchQuery.trim() && (
                 <input
                   type="text"
-                  className="schedule-followup-input"
+                  className="schedule-followup-input schedule-followup-phone-input"
                   placeholder="Phone number (optional)"
                   value={customLeadPhone}
                   onChange={(e) => setCustomLeadPhone(e.target.value)}
-                  style={{ marginTop: 6 }}
                 />
               )}
             </div>

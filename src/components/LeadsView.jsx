@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
+import { memo, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, Plus, X, Phone, Mail, Trash2, AlertCircle, MessageSquare, MapPin, Calendar, ChevronDown, ChevronRight, Check, User, Copy, Clock, UploadCloud, Ghost, Activity, ArrowRight, ArrowDownLeft, ArrowUpRight, UserCheck, CalendarClock, RotateCcw, Download, GitFork, FolderInput, Menu, Compass, Loader2, Share2, Send, Video, Maximize2, Minimize2, Flame } from 'lucide-react';
 import { getHotLeadSettings } from '../lib/hotLeadSettings';
@@ -340,8 +340,10 @@ const buildColumnLeadsQuery = ({
   return query.order('created_at', { ascending: false });
 };
 
-export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, pipelineType = 'sales', viewMode = 'leads', isMaximized = false, onToggleMaximize = null }) {
+const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, pipelineType = 'sales', viewMode = 'leads', isMaximized = false, onToggleMaximize = null, isActive = true }) {
   const isFollowUpsView = viewMode === 'followups';
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const [generalSettings, setGeneralSettings] = useState(() => getGeneralSettings());
 
   useEffect(() => {
@@ -1002,6 +1004,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       setMorphHasOrigin(false);
     }
 
+    if (lead?.id) {
+      suppressEntranceRef.current.add(lead.id);
+    }
     setSelectedLead(lead);
     setLeadDetailTab('details');
     setIsDetailOpen(true);
@@ -1090,6 +1095,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     }
 
     morphCloseTimerRef.current = setTimeout(() => {
+      if (targetLeadId) {
+        suppressEntranceRef.current.add(targetLeadId);
+      }
       morphCloseTimerRef.current = null;
       isDetailClosingRef.current = false;
       morphOriginRectRef.current = null;
@@ -1159,7 +1167,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   }, [isDetailOpen, isMobileScreen]);
 
   useEffect(() => {
-    if (!isDetailOpen) return;
+    if (!isDetailOpen || !isActive) return;
     const onKeyDown = (e) => {
       if (e.key === 'Escape' && !leadToDelete && !followUpToDelete) {
         closeDetailModal();
@@ -1167,7 +1175,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDetailOpen, leadToDelete, followUpToDelete, closeDetailModal]);
+  }, [isDetailOpen, isActive, leadToDelete, followUpToDelete, closeDetailModal]);
 
   const switchDetailFollowUpMode = (nextOpen) => {
     const modalEl = detailModalRef.current;
@@ -1388,6 +1396,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   // Listen for open lead detail event from notification drawer or elsewhere
   useEffect(() => {
     const handleOpenDetail = async (e) => {
+      if (!isActiveRef.current) return;
       const { leadId, lead } = e.detail || {};
       let target = lead || leads.find((l) => l.id === leadId);
       if (!target && leadId && activeCompanyId) {
@@ -1432,42 +1441,42 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     return () => window.removeEventListener('crm-lead-updated', handleAiLeadUpdated);
   }, []);
 
-  // Native back button integration: close sheets/modals when Android back is pressed
+  // Native back button integration: close sheets/modals when Android back is pressed (only when tab is active)
   useEffect(() => {
-    if (isDetailOpen) {
+    if (isActive && isDetailOpen) {
       return registerBackHandler(() => {
         closeDetailModal();
         return true;
       });
     }
-  }, [isDetailOpen, closeDetailModal]);
+  }, [isActive, isDetailOpen, closeDetailModal]);
 
   useEffect(() => {
-    if (selectedLead && !isDetailOpen) {
+    if (isActive && selectedLead && !isDetailOpen) {
       return registerBackHandler(() => {
         setSelectedLead(null);
         return true;
       });
     }
-  }, [selectedLead, isDetailOpen]);
+  }, [isActive, selectedLead, isDetailOpen]);
 
   useEffect(() => {
-    if (isMobileDrawerOpen && !isMobileDrawerClosing) {
+    if (isActive && isMobileDrawerOpen && !isMobileDrawerClosing) {
       return registerBackHandler(() => {
         closeMobileDrawer();
         return true;
       });
     }
-  }, [isMobileDrawerOpen, isMobileDrawerClosing, closeMobileDrawer]);
+  }, [isActive, isMobileDrawerOpen, isMobileDrawerClosing, closeMobileDrawer]);
 
   useEffect(() => {
-    if (isModalOpen) {
+    if (isActive && isModalOpen) {
       return registerBackHandler(() => {
         setIsModalOpen(false);
         return true;
       });
     }
-  }, [isModalOpen]);
+  }, [isActive, isModalOpen]);
 
   useEffect(() => {
     let isMounted = true;
@@ -1491,6 +1500,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
     window.addEventListener('crm-followups-updated', handleFollowUpsUpdated);
     const handlePullRefresh = () => {
+      if (!isActiveRef.current) return;
       setPullRefreshTick((t) => t + 1);
       setFollowUpNowTick((t) => t + 1);
       fetchFollowUps().then((data) => {
@@ -1705,6 +1715,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
   // Animated Column Shifting State
   const [animatingLeads, setAnimatingLeads] = useState({});
+  const suppressAllEntranceRef = useRef(false);
   const suppressEntranceRef = useRef(new Set());
 
   // Custom Stage Dropdown Open State (by Lead ID)
@@ -1844,11 +1855,12 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
       }
     };
 
+    if (!isActive) return;
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isModalOpen, isDetailOpen]);
+  }, [isActive, isModalOpen, isDetailOpen]);
 
   const handleDragStart = (e, lead) => {
     if (isMobileScreen) {
@@ -2084,6 +2096,20 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     return activePipelineFields.filter((f) => f.show_on_card && f.key !== 'name');
   }, [activePipelineFields]);
 
+  const cardFieldsByPipelineId = useMemo(() => {
+    const map = new Map();
+    for (const pipe of pipelinesList || []) {
+      if (!pipe?.id) continue;
+      map.set(
+        pipe.id,
+        getPipelineFields(pipe, pipe.pipeline_type === 'cold' ? 'cold' : 'sales').filter(
+          (f) => f.show_on_card && f.key !== 'name'
+        )
+      );
+    }
+    return map;
+  }, [pipelinesList]);
+
 
   // Fetch dynamic pipelines from Supabase & subscribe to realtime
   useEffect(() => {
@@ -2181,7 +2207,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     fetchPipelines();
 
     const pipeChannel = supabase
-      .channel(`pipeline-stages-realtime-${pipelineType}`)
+      .channel(`pipeline-stages-realtime-${pipelineType}-${viewMode}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'pipelines', filter: `company_id=eq.${companyId}` },
@@ -2200,6 +2226,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
   const handleSelectPipeline = (pipeId) => {
     suppressEntranceRef.current.clear();
+    suppressAllEntranceRef.current = false;
     setActivePipelineId(pipeId);
     setIsPipelineDropdownOpen(false);
     writeTenantString(activePipelineIdKey, pipeId, activeCompanyId);
@@ -2691,8 +2718,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     return () => document.removeEventListener('mousedown', handleOutsideBulkClick);
   }, [isBulkStageMenuOpen, isBulkAssigneeMenuOpen]);
 
-  // Escape key listener to clear bulk selection
+  // Escape key listener to clear bulk selection (only when tab is active)
   useEffect(() => {
+    if (!isActive) return;
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && selectedLeadIds.size > 0) {
         setSelectedLeadIds(new Set());
@@ -2703,7 +2731,25 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedLeadIds.size]);
+  }, [isActive, selectedLeadIds.size]);
+
+  // Close transient overlays & stop CSS entrance replay whenever this keep-alive tab goes inactive
+  useEffect(() => {
+    if (isActive) return;
+    suppressAllEntranceRef.current = true;
+    setIsFilterDropdownOpen(false);
+    setIsByUserMenuOpen(false);
+    setIsReassignedMenuOpen(false);
+    setIsReassignedOwnerOpen(false);
+    setIsDateDropdownOpen(false);
+    setIsPipelineDropdownOpen(false);
+    setOpenDropdownLeadId(null);
+    setOpenAssigneeLeadId(null);
+    setContextMenu(null);
+    setIsMobileDrawerOpen(false);
+    setIsBulkStageMenuOpen(false);
+    setIsBulkAssigneeMenuOpen(false);
+  }, [isActive]);
 
 
 
@@ -3179,7 +3225,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     if (!companyId) return;
 
     const channel = supabase
-      .channel(`leads-realtime-${pipelineType}`)
+      .channel(`leads-realtime-${pipelineType}-${viewMode}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'leads', filter: `company_id=eq.${companyId}` },
@@ -4280,6 +4326,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     const anim = animatingLeads[lead.id];
     // Only animate above-the-fold cards (first 7 per column) so large boards render at 120fps without compositor flicker
     const shouldEnter =
+      !suppressAllEntranceRef.current &&
       !anim &&
       !isReducedMotionActive() &&
       colIndex < 8 &&
@@ -4295,7 +4342,8 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
     }
 
     const enterDelayMs = colIndex * 50 + cardIndex * 42;
-    const isStageOpen = openDropdownLeadId === lead.id;
+    const stageDropdownKey = isFollowUpCol ? (lead._followUp?.id || lead.id) : lead.id;
+    const isStageOpen = openDropdownLeadId === stageDropdownKey;
     const isAssigneeOpen = openAssigneeLeadId === lead.id;
     const isOpen = isStageOpen || isAssigneeOpen;
     const assignedUser = resolveAssignee(lead.assigned_to || lead.assignedTo);
@@ -4468,8 +4516,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
 
         <div className="lead-card-contact-info">
           {(() => {
-            const phoneFieldDef = cardFields.find((f) => f.key === 'phone');
-            const emailFieldDef = cardFields.find((f) => f.key === 'email');
+            const effectiveCardFields =
+              (isFollowUpCol && lead.pipeline_id && cardFieldsByPipelineId.get(lead.pipeline_id)) ||
+              cardFields;
+            const phoneFieldDef = effectiveCardFields.find((f) => f.key === 'phone');
+            const emailFieldDef = effectiveCardFields.find((f) => f.key === 'email');
             const cardPhone = resolveLeadPhone(lead, phoneFieldDef?.mapped_question);
             const cardEmail = resolveLeadEmail(lead, emailFieldDef?.mapped_question);
             const cardCity = lead.city || getLeadFieldValue(lead, { key: 'city', mapped_question: 'city' });
@@ -4513,7 +4564,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                     </div>
                   ) : null
                 )}
-                {cardFields.some((f) => f.key === 'city') && cardCity && (
+                {effectiveCardFields.some((f) => f.key === 'city') && cardCity && (
                   <div className="lead-card-contact-row">
                     <span className="lead-card-field-label">City :</span>
                     <span>{cardCity}</span>
@@ -4521,7 +4572,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 )}
 
                 {/* Any other fields marked "Show on Card" */}
-                {cardFields
+                {effectiveCardFields
                   .filter((f) => !['name', 'phone', 'email', 'city'].includes(f.key))
                   .map((f) => {
                     const val = getLeadFieldValue(lead, f);
@@ -4558,6 +4609,24 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               (() => {
                 const fu = lead._followUp || getLeadFollowUp(lead.id, lead.name, includeCompletedFollowUp);
                 const isDone = fu?.status === 'completed' || Boolean(includeCompletedFollowUp);
+                const fuLeadId = fu?.lead_id || lead.id;
+                const hasLinkedLead = Boolean(
+                  isDone &&
+                  (leads.some((l) => String(l.id) === String(fuLeadId)) ||
+                    (fu?.lead_id && String(lead.id) === String(fu.lead_id)))
+                );
+                const leadPipeline = hasLinkedLead
+                  ? pipelinesList.find((p) => p.id === lead.pipeline_id)
+                  : null;
+                const stageOptions = hasLinkedLead
+                  ? Array.isArray(leadPipeline?.stages) && leadPipeline.stages.length > 0
+                    ? [...leadPipeline.stages].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+                    : columns
+                  : [];
+                const currentStageObj = stageOptions.find((c) => c.id === lead.stage);
+                const currentStageLabel = currentStageObj?.label || currentStageObj?.name || 'Stage';
+                const stageDropdownKey = fu?.id || lead.id;
+
                 return (
                   <div className="lead-card-followup-btn-group">
                     <button
@@ -4596,6 +4665,71 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                         <CalendarClock size={12} strokeWidth={2.2} />
                         <span>Reschedule</span>
                       </button>
+                    )}
+                    {isDone && hasLinkedLead && (
+                      <div
+                        className="lead-card-stage-dropdown-wrap lead-card-followup-stage-inline"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {canEditLead ? (
+                          <button
+                            type="button"
+                            className={`lead-card-followup-stage-btn ${openDropdownLeadId === stageDropdownKey ? 'active' : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const spaceBelow = window.innerHeight - rect.bottom;
+                              const isUp = spaceBelow < 300;
+                              setDropdownDirection(isUp ? 'up' : 'down');
+                              setOpenDropdownLeadId((prev) => (prev === stageDropdownKey ? null : stageDropdownKey));
+                              if (isUp) {
+                                e.currentTarget.closest('.lead-card-item')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                              }
+                            }}
+                            title={`Change lead stage${leadPipeline?.name ? ` (${leadPipeline.name})` : ''}`}
+                            aria-label="Change lead stage"
+                          >
+                            <span className="lead-card-stage-label">{currentStageLabel}</span>
+                            <ChevronDown size={12} strokeWidth={2} className="lead-card-stage-chevron" />
+                          </button>
+                        ) : (
+                          <span
+                            className="lead-card-followup-stage-btn"
+                            style={{ cursor: 'default', opacity: 0.85 }}
+                          >
+                            <span className="lead-card-stage-label">{currentStageLabel}</span>
+                          </span>
+                        )}
+
+                        {canEditLead && openDropdownLeadId === stageDropdownKey && (
+                          <div
+                            className={`lead-card-stage-menu ${dropdownDirection === 'up' ? 'drop-up' : ''}`}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {stageOptions.map((col) => {
+                              const isCurrent = lead.stage === col.id;
+                              const optionLabel = col.label || col.name || col.id;
+                              return (
+                                <button
+                                  key={col.id}
+                                  type="button"
+                                  className={`lead-card-stage-menu-item ${isCurrent ? 'selected' : ''}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setOpenDropdownLeadId(null);
+                                    handleMoveLeadStage(lead, col.id);
+                                  }}
+                                >
+                                  <div className="lead-card-stage-item-left">
+                                    <span>{optionLabel}</span>
+                                  </div>
+                                  {isCurrent && <Check size={12} strokeWidth={2.5} className="lead-card-stage-check" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 );
@@ -5609,7 +5743,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 </div>
 
                 {/* Mobile Reassigned From / Owner Controls */}
-                {!isFollowUpsView && (reassignedSources.length > 0 || filterType === 'reassigned') && (
+                {!isFollowUpsView && filterType === 'reassigned' && (
                   <div className="leads-drawer-section">
                     <div className="leads-drawer-section-title">
                       <span>Reassigned From</span>
@@ -5650,7 +5784,6 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                               setSelectedFilterUser(null);
                               setReassignedFromFilter('all');
                               setOpenDrawerDropdown(null);
-                              closeMobileDrawer();
                             }}
                           >
                             <span>All Reassigned</span>
@@ -5673,7 +5806,6 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                                   setSelectedFilterUser(null);
                                   setReassignedFromFilter(src.name);
                                   setOpenDrawerDropdown(null);
-                                  closeMobileDrawer();
                                 }}
                               >
                                 <span>{src.name}</span>
@@ -5725,7 +5857,6 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                             onClick={() => {
                               setReassignedOwnerFilter('all');
                               setOpenDrawerDropdown(null);
-                              closeMobileDrawer();
                             }}
                           >
                             <span>All Owners</span>
@@ -5737,7 +5868,6 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                             onClick={() => {
                               setReassignedOwnerFilter('unassigned');
                               setOpenDrawerDropdown(null);
-                              closeMobileDrawer();
                             }}
                           >
                             <span>Unassigned</span>
@@ -5757,7 +5887,6 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                                 onClick={() => {
                                   setReassignedOwnerFilter(member);
                                   setOpenDrawerDropdown(null);
-                                  closeMobileDrawer();
                                 }}
                               >
                                 <span>{member.name}</span>
@@ -5826,7 +5955,6 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                                     setFilterType('by_user');
                                   }
                                   setOpenDrawerDropdown(null);
-                                  closeMobileDrawer();
                                 }}
                               >
                                 <span>{member.name}</span>
@@ -6699,7 +6827,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
             setIsScheduleFollowUpOpen(false);
             setFollowUpTargetLead(null);
           }}
-          lead={followUpTargetLead || selectedLead}
+          lead={followUpTargetLead}
           availableLeads={leads}
           currentUser={currentUser}
           onSuccess={() => {
@@ -6722,7 +6850,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               aria-label="Confirm Closed Deal Value"
             >
               <div className="schedule-followup-header">
-                <div>
+                <div className="schedule-followup-header-text">
                   <h3 className="schedule-followup-title">Mark Deal Won</h3>
                   <p className="schedule-followup-lead-badge">
                     <strong>{winDealModal.lead.name}</strong>
@@ -6731,11 +6859,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 </div>
                 <button
                   type="button"
-                  className="lead-properties-seamless-close-btn"
+                  className="schedule-followup-close-btn"
                   onClick={() => setWinDealModal(null)}
                   aria-label="Close"
                 >
-                  <X size={18} strokeWidth={2} />
+                  <X size={16} strokeWidth={1.8} />
                 </button>
               </div>
               <form onSubmit={handleConfirmWinDeal} className="schedule-followup-form">
@@ -6813,7 +6941,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               aria-label="Reopen Won Deal"
             >
               <div className="schedule-followup-header">
-                <div>
+                <div className="schedule-followup-header-text">
                   <h3 className="schedule-followup-title">Reopen Won Deal?</h3>
                   <p className="schedule-followup-lead-badge">
                     <strong>{reopenDealModal.lead.name}</strong>
@@ -6821,11 +6949,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 </div>
                 <button
                   type="button"
-                  className="lead-properties-seamless-close-btn"
+                  className="schedule-followup-close-btn"
                   onClick={() => setReopenDealModal(null)}
                   aria-label="Close"
                 >
-                  <X size={18} strokeWidth={2} />
+                  <X size={16} strokeWidth={1.8} />
                 </button>
               </div>
               <div className="schedule-followup-form">
@@ -6868,7 +6996,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
               aria-label="Reschedule Follow-up"
             >
               <div className="schedule-followup-header">
-                <div>
+                <div className="schedule-followup-header-text">
                   <h3 className="schedule-followup-title">Reschedule Follow-up</h3>
                   <p className="schedule-followup-lead-badge">
                     <strong>{rescheduleTarget.followUp.title}</strong>
@@ -6879,11 +7007,11 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                 </div>
                 <button
                   type="button"
-                  className="lead-properties-seamless-close-btn"
+                  className="schedule-followup-close-btn"
                   onClick={() => !isSubmittingReschedule && setRescheduleTarget(null)}
                   aria-label="Close"
                 >
-                  <X size={18} strokeWidth={2} />
+                  <X size={16} strokeWidth={1.8} />
                 </button>
               </div>
 
@@ -7126,4 +7254,6 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
         />
       </div>
       );
-}
+});
+
+export default LeadsView;

@@ -54,11 +54,10 @@
 
 .header-brand {
   font-size: 24px;
-  font-weight: var(--font-weight-regular);
+  font-weight: var(--font-weight-medium);
   color: var(--color-black);
   text-transform: lowercase;
   width: auto;
-  letter-spacing: .8px;
 }
 
 .header-breadcrumb {
@@ -1027,7 +1026,15 @@
   color: var(--text-secondary);
 }
 
-/* Right Sidebar - Activity Feed, No border, #f3f4f4 background, fixed height */
+/* Right Sidebar - Activity Feed inside Main Section, crisp left divider, fixed height */
+.dashboard-with-activity {
+  display: contents;
+}
+
+.dashboard-main-scroll {
+  display: contents;
+}
+
 .dashboard-sidebar-right {
   width: 300px;
   min-width: 300px;
@@ -1035,11 +1042,54 @@
   height: 100%;
   max-height: 100%;
   flex-shrink: 0;
-  background-color: var(--bg-chrome);
-  padding: var(--spacing-md);
+  background-color: var(--bg-main);
+  border-left: var(--border-main-section);
+  padding: var(--spacing-lg) var(--spacing-md);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+@media (min-width: 1201px) {
+  .dashboard-main-section.has-activity-sidebar {
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .dashboard-main-section.has-activity-sidebar > .tab-pane-animated {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .dashboard-main-section.has-activity-sidebar .dashboard-with-activity {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  .dashboard-main-section.has-activity-sidebar .dashboard-main-scroll {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: var(--spacing-lg);
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .dashboard-main-section.has-activity-sidebar .dashboard-main-scroll::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
 }
 
 .right-sidebar-title-row {
@@ -3290,6 +3340,97 @@
   .operations-subnav-btn {
     padding: 8px 12px;
     font-size: 13px;
+  }
+}
+
+/* Preview: Desktop Header Right Actions styled like Leads Toolbar (Full-Height Flush Controls) */
+@media (min-width: 769px) {
+  .dashboard-header {
+    height: 48px;
+    padding-right: 0;
+  }
+
+  .dashboard-workspace > .dashboard-main-section {
+    border-radius: 10px 0 0 0;
+    border-right: none;
+  }
+
+  .header-right-cluster {
+    gap: 0;
+    height: 100%;
+    align-items: stretch;
+  }
+
+  .header-right-cluster > * {
+    border-left: 1px solid #d7dce2;
+    align-self: stretch;
+  }
+
+  .header-right-cluster .header-meta-budget-chip,
+  .header-right-cluster .header-icon-btn,
+  .header-right-cluster .header-trial-chip {
+    height: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-left: 1px solid #d7dce2;
+    border-radius: 0;
+    box-shadow: none;
+    background-color: transparent;
+    color: #334155;
+    padding: 0 16px;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+
+  .header-right-cluster .header-icon-btn:not(.header-billing-btn) {
+    width: 48px;
+    padding: 0;
+  }
+
+  .header-right-cluster .header-billing-btn {
+    width: auto;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .header-right-cluster .header-user-menu-wrapper {
+    display: flex;
+    align-items: stretch;
+  }
+
+  .header-right-cluster .header-user-name-btn {
+    height: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 18px 0 16px;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    background-color: transparent;
+    color: #334155;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+
+  .header-right-cluster .header-meta-budget-chip:hover,
+  .header-right-cluster .header-icon-btn:hover,
+  .header-right-cluster .header-user-name-btn:hover,
+  .header-right-cluster .header-trial-chip:hover {
+    background-color: #e8ecf1;
+    color: #0f172a;
+  }
+
+  .header-right-cluster .header-icon-btn.header-billing-btn.active {
+    background-color: #dfe5ec;
+    color: #0f172a;
+    border-left-color: #d7dce2;
+  }
+
+  .header-right-cluster .header-icon-badge {
+    top: 8px;
+    right: 8px;
   }
 }
 

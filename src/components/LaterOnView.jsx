@@ -91,7 +91,7 @@ export default function LaterOnView({ prefillData }) {
         position: 'relative',
         width: '100%',
         height: '100%',
-        minHeight: 'calc(100vh - 64px)',
+        minHeight: 'calc(100vh - 48px)',
         overflow: 'hidden',
         background: '#ffffff'
       }}

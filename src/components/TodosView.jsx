@@ -910,7 +910,7 @@ export default function TodosView({ currentUser }) {
                             className="todo-quick-footer-btn todo-quick-footer-submit"
                             disabled={!quickTitle.trim()}
                           >
-                            Add
+                            Add Task
                           </button>
                         </div>
                       </div>

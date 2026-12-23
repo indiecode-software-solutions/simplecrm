@@ -583,12 +583,18 @@
 .todo-quick-footer-close {
   width: 34px;
   padding: 0;
-  color: #64748b;
+  background-color: #fef2f2;
+  color: #dc2626;
 }
 
 .todo-quick-footer-close:hover {
-  background-color: #f1f5f9;
-  color: #0f172a;
+  background-color: #fee2e2;
+  color: #b91c1c;
+}
+
+.todo-quick-footer-close:active {
+  background-color: #fecaca;
+  color: #991b1b;
 }
 
 .todo-quick-footer-submit {
@@ -597,9 +603,20 @@
   font-weight: 600;
 }
 
-.todo-quick-footer-submit:hover:not(:disabled) {
+.todo-quick-footer-submit:not(:disabled) {
   background-color: #111827;
   color: #ffffff;
+  border-left-color: #111827;
+}
+
+.todo-quick-footer-submit:hover:not(:disabled) {
+  background-color: #1f2937;
+  border-left-color: #1f2937;
+}
+
+.todo-quick-footer-submit:active:not(:disabled) {
+  background-color: #0b1220;
+  border-left-color: #0b1220;
 }
 
 .todo-quick-footer-submit:disabled {
