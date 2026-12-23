@@ -376,6 +376,15 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const isSalesRep = isUserInSalesLeaderboard(currentUser);
   const defaultLeadFilter = (canViewAllLeads && !isSalesRep) ? 'all' : 'my';
   const defaultFollowUpFilter = (followUpScope === 'all' && !isSalesRep) ? 'all' : 'my';
+  const defaultReassignedOwnerFilter =
+    canViewAllLeads && isSalesRep && currentUser && (currentUser.id || currentUser.name || currentUser.email)
+      ? {
+          id: currentUser.id || null,
+          name: currentUser.name || '',
+          email: currentUser.email || '',
+          role: currentUser.role || ''
+        }
+      : 'all';
 
   const filterUserKey = String(currentUser?.id || currentUser?.email || 'anon').toLowerCase().trim();
   const filterViewKey = isFollowUpsView ? 'followups' : pipelineType;
@@ -425,9 +434,13 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
   const [reassignedOwnerFilter, setReassignedOwnerFilter] = useState(() => {
     if (isFollowUpsView || !canViewAllLeads) return 'all';
     const saved = readInitialSavedFilters();
-    if (saved.reassignedOwnerFilter === 'unassigned') return 'unassigned';
-    const norm = normalizeSavedUser(saved.reassignedOwnerFilter);
-    return norm || 'all';
+    if (saved.filterType === 'reassigned') {
+      if (saved.reassignedOwnerFilter === 'unassigned') return 'unassigned';
+      if (saved.reassignedOwnerFilter === 'all') return 'all';
+      const norm = normalizeSavedUser(saved.reassignedOwnerFilter);
+      if (norm) return norm;
+    }
+    return defaultReassignedOwnerFilter;
   });
   const [reassignedSources, setReassignedSources] = useState([]);
   const [isReassignedMenuOpen, setIsReassignedMenuOpen] = useState(false);
@@ -5052,7 +5065,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                           setFilterType(opt.value);
                           setSelectedFilterUser(null);
                           setReassignedFromFilter('all');
-                          setReassignedOwnerFilter('all');
+                          setReassignedOwnerFilter(defaultReassignedOwnerFilter);
                           setIsByUserMenuOpen(false);
                           setIsReassignedMenuOpen(false);
                           setIsFilterDropdownOpen(false);
@@ -5097,6 +5110,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                               aria-selected={filterType === 'reassigned' && reassignedFromFilter === 'all'}
                               className={`lead-filter-dropdown-item ${filterType === 'reassigned' && reassignedFromFilter === 'all' ? 'selected' : ''}`}
                               onClick={() => {
+                                if (filterType !== 'reassigned') {
+                                  setReassignedOwnerFilter(defaultReassignedOwnerFilter);
+                                }
                                 setFilterType('reassigned');
                                 setSelectedFilterUser(null);
                                 setReassignedFromFilter('all');
@@ -5122,6 +5138,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                                   aria-selected={isSelectedSrc}
                                   className={`lead-filter-dropdown-item ${isSelectedSrc ? 'selected' : ''}`}
                                   onClick={() => {
+                                    if (filterType !== 'reassigned') {
+                                      setReassignedOwnerFilter(defaultReassignedOwnerFilter);
+                                    }
                                     setFilterType('reassigned');
                                     setSelectedFilterUser(null);
                                     setReassignedFromFilter(src.name);
@@ -5188,7 +5207,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                                     setFilterType('by_user');
                                     setSelectedFilterUser(member);
                                     setReassignedFromFilter('all');
-                                    setReassignedOwnerFilter('all');
+                                    setReassignedOwnerFilter(defaultReassignedOwnerFilter);
                                     setIsByUserMenuOpen(false);
                                     setIsFilterDropdownOpen(false);
                                   }}
@@ -5553,7 +5572,7 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                                   setFilterType(opt.value);
                                   setSelectedFilterUser(null);
                                   setReassignedFromFilter('all');
-                                  setReassignedOwnerFilter('all');
+                                  setReassignedOwnerFilter(defaultReassignedOwnerFilter);
                                 }
                                 setOpenDrawerDropdown(null);
                                 closeMobileDrawer();
@@ -5569,6 +5588,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                             type="button"
                             className={`leads-drawer-dropdown-option ${filterType === 'reassigned' ? 'active' : ''}`}
                             onClick={() => {
+                              if (filterType !== 'reassigned') {
+                                setReassignedOwnerFilter(defaultReassignedOwnerFilter);
+                              }
                               setFilterType('reassigned');
                               setSelectedFilterUser(null);
                               setOpenDrawerDropdown(null);
@@ -5618,6 +5640,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                             type="button"
                             className={`leads-drawer-dropdown-option ${filterType === 'reassigned' && reassignedFromFilter === 'all' ? 'active' : ''}`}
                             onClick={() => {
+                              if (filterType !== 'reassigned') {
+                                setReassignedOwnerFilter(defaultReassignedOwnerFilter);
+                              }
                               setFilterType('reassigned');
                               setSelectedFilterUser(null);
                               setReassignedFromFilter('all');
@@ -5638,6 +5663,9 @@ export default function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, 
                                 type="button"
                                 className={`leads-drawer-dropdown-option ${isSelected ? 'active' : ''}`}
                                 onClick={() => {
+                                  if (filterType !== 'reassigned') {
+                                    setReassignedOwnerFilter(defaultReassignedOwnerFilter);
+                                  }
                                   setFilterType('reassigned');
                                   setSelectedFilterUser(null);
                                   setReassignedFromFilter(src.name);
