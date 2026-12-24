@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   LayoutDashboard,
   BarChart3,
@@ -51,7 +52,8 @@ import {
   Store,
   QrCode,
   GraduationCap,
-  Megaphone
+  Megaphone,
+  Trash2
 } from 'lucide-react';
 import OperationsRootView, { OPERATIONS_SUBTABS } from './operations/OperationsRootView';
 import { checkAndRunDiscoveryAutopilot } from '../lib/coldDiscoveryScraper';
@@ -83,6 +85,7 @@ import SettingsProfileView from './SettingsProfileView';
 import SettingsGeneralView from './SettingsGeneralView';
 import SettingsSecurityView from './SettingsSecurityView';
 import SettingsDailyReportView from './SettingsDailyReportView';
+import SettingsRecycleBinView from './SettingsRecycleBinView';
 import CsvImportView from './CsvImportView';
 import BackupsView from './BackupsView';
 import AnalyticsView from './AnalyticsView';
@@ -2807,6 +2810,7 @@ export default function DashboardView({
                 <div className="settings-workspace-layout">
                   <div className="settings-subnav-pane">
                     {(() => {
+                      const isNativeMobile = Capacitor.isNativePlatform();
                       const settingsItems = [
                         { id: 'general', label: 'General', icon: Settings },
                         { id: 'profile', label: 'Profile', icon: User },
@@ -2814,7 +2818,10 @@ export default function DashboardView({
                         ...(hasPermission(user, 'work_reports', 'view')
                           ? [{ id: 'daily-report', label: 'Work Reports', icon: FileChartPie }]
                           : []),
-                        { id: 'security', label: 'Security', icon: ShieldCheck }
+                        { id: 'security', label: 'Security', icon: ShieldCheck },
+                        ...(!isNativeMobile
+                          ? [{ id: 'recycle-bin', label: 'Recycle Bin', icon: Trash2, desktopOnly: true }]
+                          : [])
                       ];
                       const activeSettingsIdx = settingsItems.findIndex((s) => s.id === settingsSubTab);
                       return (
@@ -2844,7 +2851,7 @@ export default function DashboardView({
                           {settingsItems.map((sub, idx) => {
                             const SubIcon = sub.icon;
                             return (
-                              <li key={sub.id} className="settings-subnav-item">
+                              <li key={sub.id} className={`settings-subnav-item ${sub.desktopOnly ? 'is-desktop-only' : ''}`}>
                                 <button
                                   type="button"
                                   className={`settings-subnav-btn ${settingsSubTab === sub.id ? 'active' : ''}`}
@@ -2879,6 +2886,10 @@ export default function DashboardView({
                       <SettingsTemplatesView currentUser={user} />
                     ) : settingsSubTab === 'security' ? (
                       <SettingsSecurityView currentUser={user} company={activeCompanyProp} />
+                    ) : settingsSubTab === 'recycle-bin' ? (
+                      Capacitor.isNativePlatform()
+                        ? <SettingsProfileView currentUser={user} companyName={activeCompanyProp?.name} />
+                        : <SettingsRecycleBinView currentUser={user} />
                     ) : (
                       <SettingsDailyReportView currentUser={user} />
                     )}

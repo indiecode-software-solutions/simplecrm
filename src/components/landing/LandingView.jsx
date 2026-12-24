@@ -138,82 +138,157 @@ export default function LandingView({ onGoToLogin, onGoToDownload, currentUser, 
       </div>
 
       {/* ------------------------------------------------------------------
-          3. THE 3-SECOND CONVERSION JOURNEY (INTERACTIVE WORKFLOW SIMULATION)
+          2. WORKFLOW, CAPABILITIES, TRANSPARENCY MATRIX & FAQ
           ------------------------------------------------------------------ */}
-      <ConversionJourney />
+      <ConversionJourney onGoToPricing={onGoToPricing} />
 
       {/* ------------------------------------------------------------------
-          5. CALL TO ACTION BANNER
+          3. CALL TO ACTION BANNER
           ------------------------------------------------------------------ */}
       <section className="landing-cta-section" aria-label="Get Started Banner">
-        <div ref={ctaRef} className="cta-box spotlight-surface" data-scroll-reveal="dark-cta">
-          <div className="spotlight-grid-overlay" aria-hidden="true" />
-          <h2 className="cta-box-title">Start your 14-day free trial today.</h2>
-          <p className="cta-box-subtitle">
-            Equip your sales team with simplecrm for 14 days at zero upfront cost.
-            Available on web and native Android app.
-          </p>
-          <div className="cta-box-actions">
-            <button
-              type="button"
-              className="cta-btn-white"
-              onClick={() => {
-                if (currentUser) {
-                  if (onGoToDashboard) onGoToDashboard();
-                  return;
-                }
-                trackStartTrialClick({ source: 'landing_bottom_cta' });
-                const go = onGoToTrial || onGoToPricing || onGoToLogin;
-                if (go) go();
-              }}
-            >
-              {currentUser ? 'Open simplecrm Dashboard' : 'Start 14-day free trial'} &rarr;
-            </button>
-            <a
-              href="/download"
-              className="cta-btn-outline"
-              onClick={(e) => {
-                e.preventDefault();
-                if (onGoToDownload) onGoToDownload();
-              }}
-            >
-              <Smartphone size={14} style={{ display: 'inline', marginRight: 6, verticalAlign: 'middle' }} />
-              Download Android App
-            </a>
+        <div className="lp-container">
+          <div ref={ctaRef} className="cta-box spotlight-surface" data-scroll-reveal="dark-cta">
+            <div className="spotlight-grid-overlay" aria-hidden="true" />
+            <h2 className="cta-box-title">Start your 14-day free trial.</h2>
+            <p className="cta-box-subtitle">
+              Give your sales team one fast, uncluttered workspace for 14 days at zero upfront cost.
+              Available on web and native Android app.
+            </p>
+            <div className="cta-box-actions">
+              <button
+                type="button"
+                className="cta-btn-white"
+                onClick={() => {
+                  if (currentUser) {
+                    if (onGoToDashboard) onGoToDashboard();
+                    return;
+                  }
+                  trackStartTrialClick({ source: 'landing_bottom_cta' });
+                  const go = onGoToTrial || onGoToPricing || onGoToLogin;
+                  if (go) go();
+                }}
+              >
+                {currentUser ? 'Open simplecrm Dashboard' : 'Start 14-day free trial'} &rarr;
+              </button>
+              <a
+                href="/download"
+                className="cta-btn-outline"
+                onClick={(e) => {
+                  e.preventDefault();
+                  if (onGoToDownload) onGoToDownload();
+                }}
+              >
+                <Smartphone size={14} style={{ display: 'inline', marginRight: 6, verticalAlign: 'middle' }} />
+                Download Android App
+              </a>
+            </div>
           </div>
         </div>
       </section>
 
       {/* ------------------------------------------------------------------
-          6. FOOTER
+          4. ARCHITECTURAL MULTI-COLUMN FOOTER
           ------------------------------------------------------------------ */}
-      <footer className="landing-footer">
-        <div className="footer-container">
-          <div className="footer-copy">
-            &copy; {CURRENT_YEAR} simplecrm. High-Velocity Sales & Lead Conversion Engine.
+      <footer className="lp-footer" aria-label="Footer">
+        <div className="lp-container">
+          <div className="lp-footer-top">
+            <div className="lp-footer-brand">
+              <span className="lp-footer-wordmark">simplecrm</span>
+              <h2 className="lp-footer-headline">
+                Sales workspace built for speed —
+                <span className="lp-footer-headline-sub"> zero bloat, full pipeline clarity, and real-time mobile execution.</span>
+              </h2>
+            </div>
+
+            <div className="lp-footer-col">
+              <h3 className="lp-footer-col-title">Product</h3>
+              <ul className="lp-footer-list">
+                <li>
+                  <button type="button" className="lp-footer-link" onClick={() => scrollToSection('workflow')}>
+                    How it works
+                  </button>
+                </li>
+                <li>
+                  <button type="button" className="lp-footer-link" onClick={() => scrollToSection('capabilities')}>
+                    Capabilities
+                  </button>
+                </li>
+                <li>
+                  <button type="button" className="lp-footer-link" onClick={() => scrollToSection('included')}>
+                    What&apos;s included
+                  </button>
+                </li>
+                <li>
+                  <button type="button" className="lp-footer-link" onClick={() => scrollToSection('faq')}>
+                    FAQ
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    className="lp-footer-link"
+                    onClick={() => {
+                      trackPricingClick({ source: 'landing_footer' });
+                      if (onGoToPricing) onGoToPricing();
+                    }}
+                  >
+                    Pricing
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div className="lp-footer-col">
+              <h3 className="lp-footer-col-title">Access</h3>
+              <ul className="lp-footer-list">
+                <li>
+                  <button
+                    type="button"
+                    className="lp-footer-link"
+                    onClick={() => {
+                      if (currentUser) {
+                        if (onGoToDashboard) onGoToDashboard();
+                        return;
+                      }
+                      trackStartTrialClick({ source: 'landing_footer' });
+                      const go = onGoToTrial || onGoToPricing || onGoToLogin;
+                      if (go) go();
+                    }}
+                  >
+                    {currentUser ? 'Open Dashboard' : 'Start 14-day free trial'}
+                  </button>
+                </li>
+                <li>
+                  <button type="button" className="lp-footer-link" onClick={onGoToLogin}>
+                    Work Account Sign In
+                  </button>
+                </li>
+                <li>
+                  <a
+                    href="/download"
+                    className="lp-footer-link"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      if (onGoToDownload) onGoToDownload();
+                    }}
+                  >
+                    Download Android App
+                  </a>
+                </li>
+                <li>
+                  <a href="/privacy.html" className="lp-footer-link">
+                    Privacy Policy
+                  </a>
+                </li>
+              </ul>
+            </div>
           </div>
-          <div className="footer-links">
-            <a
-              href="/download"
-              className="footer-link"
-              onClick={(e) => {
-                e.preventDefault();
-                if (onGoToDownload) onGoToDownload();
-              }}
-            >
-              Android APK
-            </a>
-            <a href="/privacy.html" className="footer-link">
-              Privacy Policy
-            </a>
-            <button
-              type="button"
-              className="footer-link"
-              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
-              onClick={onGoToLogin}
-            >
-              Work Account Sign In
-            </button>
+
+          <div className="lp-footer-bottom">
+            <span className="lp-footer-copy">
+              &copy; {CURRENT_YEAR} simplecrm by IndieCode. All rights reserved.
+            </span>
+            <span className="lp-footer-note">Web &amp; Native Android</span>
           </div>
         </div>
       </footer>

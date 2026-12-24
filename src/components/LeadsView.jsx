@@ -26,6 +26,7 @@ import { sendWhatsAppMessage } from '../lib/whatsapp';
 import { sendEmailViaResend, fetchEmailTemplates } from '../lib/email';
 import { sendMetaCapiEvent } from '../lib/metaCapi';
 import { getLeadReassignmentChain } from '../lib/leadReassignment';
+import { archiveLeadsToRecycleBin } from '../lib/recycleBin';
 import ScheduleFollowUpModal from './common/ScheduleFollowUpModal';
 import CustomSelect from './common/CustomSelect';
 import CustomDateTimePicker from './common/CustomDateTimePicker';
@@ -153,6 +154,113 @@ const LEADS_PAGE_SIZE = 25;
 const escapePostgrestQuoted = (val) => String(val ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 const escapeIlikeExact = (val) => String(val ?? '').replace(/[%_]/g, '\\$&');
 const sanitizeSearchTerm = (val) => String(val ?? '').trim().replace(/[(),\"*]/g, ' ').replace(/[%_]/g, '\\$&').trim();
+
+const buildLeadSearchOrClause = (rawSearch) => {
+  const clean = sanitizeSearchTerm(rawSearch);
+  if (!clean) return '';
+
+  const clauses = new Set([
+    `name.ilike.%${clean}%`,
+    `email.ilike.%${clean}%`,
+    `phone.ilike.%${clean}%`,
+    `city.ilike.%${clean}%`
+  ]);
+
+  const digits = String(rawSearch || '').replace(/\D/g, '');
+  if (digits.length >= 4) {
+    clauses.add(`phone.ilike.%${digits}%`);
+    if (digits.length >= 10) {
+      const last10 = digits.slice(-10);
+      clauses.add(`phone.ilike.%${last10}%`);
+      clauses.add(`phone.ilike.%${last10.slice(0, 5)}%${last10.slice(5)}%`);
+    } else if (digits.length >= 6) {
+      clauses.add(`phone.ilike.%${digits.slice(0, 3)}%${digits.slice(3)}%`);
+    }
+  }
+
+  return Array.from(clauses).join(',');
+};
+
+const leadMatchesSearchQuery = (lead, rawSearch) => {
+  const trimmed = String(rawSearch || '').trim();
+  if (!trimmed) return true;
+  const q = trimmed.toLowerCase();
+  if ((lead?.name || '').toLowerCase().includes(q)) return true;
+  if ((lead?.email || '').toLowerCase().includes(q)) return true;
+  if ((lead?.city || '').toLowerCase().includes(q)) return true;
+  if ((lead?.phone || '').toLowerCase().includes(q)) return true;
+
+  const qDigits = trimmed.replace(/\D/g, '');
+  if (qDigits.length >= 3) {
+    const pDigits = String(lead?.phone || '').replace(/\D/g, '');
+    if (pDigits.includes(qDigits)) return true;
+    if (qDigits.length >= 10 && pDigits.endsWith(qDigits.slice(-10))) return true;
+  }
+  return false;
+};
+
+const escapeRegex = (val) => String(val).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const renderHighlightedText = (text, query) => {
+  if (text === null || text === undefined || text === '') return text;
+  const str = String(text);
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return str;
+  const parts = str.split(new RegExp(`(${escapeRegex(trimmed)})`, 'gi'));
+  if (parts.length <= 1) return str;
+  const lowerQ = trimmed.toLowerCase();
+  return parts.map((part, idx) =>
+    part.toLowerCase() === lowerQ ? (
+      <mark key={idx} className="lead-search-mark">{part}</mark>
+    ) : (
+      part
+    )
+  );
+};
+
+const renderHighlightedPhone = (formattedPhone, query) => {
+  if (!formattedPhone) return formattedPhone;
+  const str = String(formattedPhone);
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return str;
+  if (str.toLowerCase().includes(trimmed.toLowerCase())) {
+    return renderHighlightedText(str, trimmed);
+  }
+  const qDigits = trimmed.replace(/\D/g, '');
+  if (qDigits.length < 4) return str;
+  const targetDigits = qDigits.length >= 10 ? qDigits.slice(-10) : qDigits;
+  const digitIndices = [];
+  let phoneDigits = '';
+  for (let i = 0; i < str.length; i++) {
+    if (/\d/.test(str[i])) {
+      digitIndices.push(i);
+      phoneDigits += str[i];
+    }
+  }
+  const matchPos = phoneDigits.indexOf(targetDigits);
+  if (matchPos === -1) return str;
+  const startChar = digitIndices[matchPos];
+  const endChar = digitIndices[matchPos + targetDigits.length - 1] + 1;
+  return (
+    <>
+      {str.slice(0, startChar)}
+      <mark className="lead-search-mark">{str.slice(startChar, endChar)}</mark>
+      {str.slice(endChar)}
+    </>
+  );
+};
+
+const getDateFilterLabel = (dateFilter) => {
+  switch (dateFilter) {
+    case 'today': return 'Today';
+    case 'yesterday': return 'Yesterday';
+    case '7days': return 'Last 7 Days';
+    case '30days': return 'Last 30 Days';
+    case 'this_month': return 'This Month';
+    case 'custom': return 'Custom Range';
+    default: return '';
+  }
+};
 
 const getAssigneeFilterTerms = (user) => {
   if (!user) return [];
@@ -331,10 +439,10 @@ const buildColumnLeadsQuery = ({
       : query.lte('created_at', endIso);
   }
 
-  // Search filter across name, email, phone
-  const cleanSearch = sanitizeSearchTerm(searchQuery);
-  if (cleanSearch) {
-    query = query.or(`name.ilike.%${cleanSearch}%,email.ilike.%${cleanSearch}%,phone.ilike.%${cleanSearch}%`);
+  // Search filter across name, email, phone (digit-normalized), city
+  const searchOrClause = buildLeadSearchOrClause(searchQuery);
+  if (searchOrClause) {
+    query = query.or(searchOrClause);
   }
 
   return query.order('created_at', { ascending: false });
@@ -462,6 +570,17 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   });
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [crossSearchResults, setCrossSearchResults] = useState([]);
+  const [isCrossSearching, setIsCrossSearching] = useState(false);
+  const [isSearchRefreshing, setIsSearchRefreshing] = useState(false);
+  const [focusedLeadId, setFocusedLeadId] = useState(null);
+  const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false);
+  const [highlightedSearchIdx, setHighlightedSearchIdx] = useState(-1);
+  const searchWrapperRef = useRef(null);
+  const crossSearchSeqRef = useRef(0);
+  const lastBoardContextKeyRef = useRef('');
+  const pendingFocusLeadIdRef = useRef(null);
+  const focusClearTimerRef = useRef(null);
   const [columnPagination, setColumnPagination] = useState({});
   const [followUpLimits, setFollowUpLimits] = useState({});
   const [memberPipelineHintLeads, setMemberPipelineHintLeads] = useState([]);
@@ -1509,6 +1628,14 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     };
     window.addEventListener('crm-pull-refresh', handlePullRefresh);
 
+    const handleLeadsRestored = () => {
+      setPullRefreshTick((t) => t + 1);
+      fetchFollowUps().then((data) => {
+        if (isMounted) setFollowUps(data);
+      });
+    };
+    window.addEventListener('crm-leads-restored', handleLeadsRestored);
+
     // Supabase Realtime channel for multi-window / multi-device sync
     const companyId = activeCompanyId;
     const fuChannel = companyId
@@ -1533,6 +1660,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
       isMounted = false;
       window.removeEventListener('crm-followups-updated', handleFollowUpsUpdated);
       window.removeEventListener('crm-pull-refresh', handlePullRefresh);
+      window.removeEventListener('crm-leads-restored', handleLeadsRestored);
       if (fuChannel) supabase.removeChannel(fuChannel);
     };
   }, [activeCompanyId]);
@@ -1595,14 +1723,27 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     }
 
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      items = items.filter(
-        (f) =>
+      const q = searchQuery.trim().toLowerCase();
+      const qDigits = searchQuery.replace(/\D/g, '');
+      items = items.filter((f) => {
+        if (
           (f.lead_name || '').toLowerCase().includes(q) ||
           (f.title || '').toLowerCase().includes(q) ||
           (f.description || '').toLowerCase().includes(q) ||
-          (f.lead_phone || '').includes(q)
-      );
+          (f.lead_city || '').toLowerCase().includes(q) ||
+          (f.lead_phone || '').toLowerCase().includes(q)
+        ) {
+          return true;
+        }
+        if (qDigits.length >= 3) {
+          const pDigits = String(f.lead_phone || '').replace(/\D/g, '');
+          if (pDigits.includes(qDigits)) return true;
+          if (qDigits.length >= 10 && pDigits.endsWith(qDigits.slice(-10))) return true;
+        }
+        const linkedLead = f.lead_id ? leads.find((l) => l.id === f.lead_id) : null;
+        if (linkedLead && leadMatchesSearchQuery(linkedLead, searchQuery)) return true;
+        return false;
+      });
     }
 
     const missedItems = [];
@@ -1863,7 +2004,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   }, [isActive, isModalOpen, isDetailOpen]);
 
   const handleDragStart = (e, lead) => {
-    if (isMobileScreen) {
+    if (isMobileScreen || searchQuery.trim()) {
       e.preventDefault();
       return;
     }
@@ -2749,6 +2890,10 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     setIsMobileDrawerOpen(false);
     setIsBulkStageMenuOpen(false);
     setIsBulkAssigneeMenuOpen(false);
+    setIsSearchDropdownOpen(false);
+    setHighlightedSearchIdx(-1);
+    pendingFocusLeadIdRef.current = null;
+    setFocusedLeadId(null);
   }, [isActive]);
 
 
@@ -2933,9 +3078,31 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     const seq = ++fetchSeqRef.current;
     loadingMoreColsRef.current.clear();
 
+    const boardContextKey = [
+      activeCompanyId,
+      effectivePipelineType,
+      activePipelineId,
+      columnIdsKey,
+      filterType,
+      selectedFilterUser?.id || '',
+      reassignedFromFilter || '',
+      reassignedOwnerFilter === 'unassigned' ? 'unassigned' : (reassignedOwnerFilter?.id || 'all'),
+      dateFilter,
+      customStartDate || '',
+      customEndDate || '',
+      pullRefreshTick
+    ].join('|');
+    const isSearchOnlyRefresh = lastBoardContextKeyRef.current === boardContextKey;
+    lastBoardContextKeyRef.current = boardContextKey;
+
     const fetchBoardColumns = async () => {
       try {
-        setIsLoading(true);
+        if (isSearchOnlyRefresh) {
+          setIsSearchRefreshing(true);
+        } else {
+          setIsLoading(true);
+          setIsSearchRefreshing(false);
+        }
         const results = await Promise.all(
           columns.map(async (col) => {
             const { data, count, error } = await buildColumnLeadsQuery({
@@ -3003,6 +3170,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
       } finally {
         if (isMounted && seq === fetchSeqRef.current) {
           setIsLoading(false);
+          setIsSearchRefreshing(false);
         }
       }
     };
@@ -3399,13 +3567,9 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
         }
       }
 
-      // Search query across name, email, phone
+      // Search query across name, email, phone (digit-normalized), city
       if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
-        const matchesName = (lead.name || '').toLowerCase().includes(query);
-        const matchesEmail = (lead.email || '').toLowerCase().includes(query);
-        const matchesPhone = (lead.phone || '').includes(query);
-        return matchesName || matchesEmail || matchesPhone;
+        return leadMatchesSearchQuery(lead, searchQuery);
       }
 
       return true;
@@ -3427,6 +3591,293 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     );
     if (matched) return matched;
     return { name: assignedTo, email: '' };
+  };
+
+  // Close cross-pipeline search dropdown on outside click
+  useEffect(() => {
+    if (!isSearchDropdownOpen) return;
+    const handleOutsideSearch = (e) => {
+      if (searchWrapperRef.current && !searchWrapperRef.current.contains(e.target)) {
+        setIsSearchDropdownOpen(false);
+        setHighlightedSearchIdx(-1);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideSearch);
+    return () => document.removeEventListener('mousedown', handleOutsideSearch);
+  }, [isSearchDropdownOpen]);
+
+  // Snap board horizontally back to the left whenever a search query becomes active
+  useEffect(() => {
+    if (debouncedSearchQuery.trim() && boardRef.current) {
+      boardRef.current.scrollLeft = 0;
+    }
+  }, [debouncedSearchQuery]);
+
+  // Exclude Cold pipelines from cross-pipeline lead search
+  const searchablePipelines = useMemo(
+    () => (visiblePipelines || []).filter((p) => p.pipeline_type !== 'cold'),
+    [visiblePipelines]
+  );
+
+  // Resolve pipeline & stage metadata for any lead across searchable (non-cold) pipelines
+  const resolveLeadPipelineMeta = useCallback((leadRow) => {
+    if (!leadRow || searchablePipelines.length === 0) return null;
+
+    let pipe = null;
+    if (leadRow.pipeline_id) {
+      pipe = searchablePipelines.find((p) => p.id === leadRow.pipeline_id) || null;
+      if (!pipe) return null; // Restrict results strictly to non-cold pipelines this user can view
+    } else {
+      if (leadRow.form_id && Array.isArray(pipelineForms) && pipelineForms.length > 0) {
+        const mappedForm = pipelineForms.find((f) => f.form_id === leadRow.form_id && f.pipeline_id);
+        if (mappedForm?.pipeline_id) {
+          pipe = searchablePipelines.find((p) => p.id === mappedForm.pipeline_id) || null;
+        }
+      }
+      if (!pipe) {
+        pipe =
+          searchablePipelines.find((p) => p.is_default) ||
+          searchablePipelines[0] ||
+          null;
+      }
+    }
+    if (!pipe) return null;
+
+    const stages = Array.isArray(pipe.stages) ? pipe.stages : [];
+    const matchedStage =
+      stages.find((s) => s.id === leadRow.stage) ||
+      stages.find((s) => s.is_entry) ||
+      stages.find((s) => s.id === 'new') ||
+      stages[0] ||
+      null;
+
+    const reassignedFrom = String(leadRow?.custom_fields?.reassigned_meta?.from_name || '').trim();
+    return {
+      ...leadRow,
+      pipeline: pipe,
+      stageId: matchedStage?.id || leadRow.stage || 'new',
+      stageLabel: matchedStage?.label || leadRow.stage || 'New',
+      reassignedFrom,
+      isReassigned: Boolean(reassignedFrom),
+      isOtherPipeline: pipe.id !== activePipelineId
+    };
+  }, [searchablePipelines, pipelineForms, activePipelineId]);
+
+  // Cross-pipeline search across accessible non-cold pipelines & Reassigned leads
+  useEffect(() => {
+    if (isFollowUpsView || !activeCompanyId || searchablePipelines.length === 0) {
+      setCrossSearchResults([]);
+      setIsCrossSearching(false);
+      return;
+    }
+
+    const clean = sanitizeSearchTerm(debouncedSearchQuery);
+    if (!clean || clean.length < 2) {
+      setCrossSearchResults([]);
+      setIsCrossSearching(false);
+      setHighlightedSearchIdx(-1);
+      return;
+    }
+
+    let isMounted = true;
+    const seq = ++crossSearchSeqRef.current;
+    setIsCrossSearching(true);
+
+    const runCrossSearch = async () => {
+      try {
+        let query = supabase
+          .from('leads')
+          .select('id, name, phone, email, stage, pipeline_id, form_id, assigned_to, custom_fields, created_at')
+          .eq('company_id', activeCompanyId);
+
+        // Exclude Cold pipelines at query level so cold rows never consume result slots
+        const allowedIds = searchablePipelines.map((p) => p.id).filter(Boolean);
+        const includeNullPipeline =
+          searchablePipelines.some((p) => p.is_default) ||
+          (pipelineForms || []).some((f) => allowedIds.includes(f.pipeline_id));
+        if (includeNullPipeline) {
+          const quotedIds = allowedIds.map((id) => `"${escapePostgrestQuoted(id)}"`).join(',');
+          query = query.or(`pipeline_id.in.(${quotedIds}),pipeline_id.is.null`);
+        } else {
+          query = query.in('pipeline_id', allowedIds);
+        }
+
+        // Enforce rep-level visibility strictly (includes both active and reassigned leads owned by this rep)
+        if (!canViewAllLeads) {
+          const terms = getAssigneeFilterTerms(currentUser);
+          if (terms.length > 0) {
+            const orClauses = terms
+              .map((term) => `assigned_to.ilike."${escapePostgrestQuoted(escapeIlikeExact(term))}"`)
+              .join(',');
+            query = query.or(orClauses);
+          }
+        }
+
+        const searchOrClause = buildLeadSearchOrClause(debouncedSearchQuery);
+        query = query
+          .or(searchOrClause)
+          .order('created_at', { ascending: false })
+          .limit(25);
+
+        const { data, error } = await query;
+        if (!isMounted || seq !== crossSearchSeqRef.current) return;
+
+        if (error) {
+          console.warn('Cross-pipeline search failed:', error);
+          setCrossSearchResults([]);
+          return;
+        }
+
+        const resolved = (data || [])
+          .map((row) => resolveLeadPipelineMeta(row))
+          .filter(Boolean);
+
+        // Prioritize other-pipeline matches clearly while keeping current pipeline matches visible
+        const currentPipeMatches = resolved.filter((r) => !r.isOtherPipeline);
+        const otherPipeMatches = resolved.filter((r) => r.isOtherPipeline);
+        setCrossSearchResults([...currentPipeMatches, ...otherPipeMatches].slice(0, 18));
+        setHighlightedSearchIdx(-1);
+      } catch (err) {
+        if (isMounted && seq === crossSearchSeqRef.current) {
+          console.warn('Cross-pipeline search error:', err);
+          setCrossSearchResults([]);
+        }
+      } finally {
+        if (isMounted && seq === crossSearchSeqRef.current) {
+          setIsCrossSearching(false);
+        }
+      }
+    };
+
+    runCrossSearch();
+    return () => {
+      isMounted = false;
+    };
+  }, [isFollowUpsView, activeCompanyId, debouncedSearchQuery, canViewAllLeads, currentUser, searchablePipelines, pipelineForms, resolveLeadPipelineMeta]);
+
+  // Clear focus pulse timer on unmount and when search is cleared
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      pendingFocusLeadIdRef.current = null;
+      setFocusedLeadId(null);
+      if (focusClearTimerRef.current) {
+        clearTimeout(focusClearTimerRef.current);
+        focusClearTimerRef.current = null;
+      }
+    }
+  }, [searchQuery]);
+
+  useEffect(() => {
+    return () => {
+      if (focusClearTimerRef.current) {
+        clearTimeout(focusClearTimerRef.current);
+      }
+    };
+  }, []);
+
+  const tryFocusPendingCard = useCallback(() => {
+    const targetId = pendingFocusLeadIdRef.current;
+    if (!targetId || !boardRef.current) return false;
+    const cardEl = boardRef.current.querySelector(
+      `[data-lead-id="${CSS.escape(String(targetId))}"]`
+    );
+    if (!cardEl) return false;
+    pendingFocusLeadIdRef.current = null;
+    cardEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    setFocusedLeadId(targetId);
+    if (focusClearTimerRef.current) {
+      clearTimeout(focusClearTimerRef.current);
+    }
+    focusClearTimerRef.current = setTimeout(() => {
+      setFocusedLeadId(null);
+      focusClearTimerRef.current = null;
+    }, 1600);
+    return true;
+  }, []);
+
+  useEffect(() => {
+    if (!pendingFocusLeadIdRef.current || isLoading || isSearchRefreshing) return;
+    requestAnimationFrame(() => {
+      tryFocusPendingCard();
+    });
+  }, [leads, isLoading, isSearchRefreshing, activePipelineId, filterType, dateFilter, tryFocusPendingCard]);
+
+  const handleSelectCrossSearchResult = (item) => {
+    if (!item) return;
+    setIsSearchDropdownOpen(false);
+    setHighlightedSearchIdx(-1);
+    if (isMobileDrawerOpen) closeMobileDrawer();
+    pendingFocusLeadIdRef.current = item.id;
+
+    let triggeredReload = false;
+
+    // 1. Switch to the lead's pipeline first if it belongs to another pipeline
+    if (item.pipeline?.id && item.pipeline.id !== activePipelineId) {
+      handleSelectPipeline(item.pipeline.id);
+      triggeredReload = true;
+    }
+
+    // 2. Ensure the active filter scope includes this lead (e.g. Reassigned vs regular board)
+    if (item.isReassigned) {
+      if (filterType !== 'reassigned') {
+        setFilterType('reassigned');
+        triggeredReload = true;
+      }
+      const nextFrom = item.reassignedFrom || 'all';
+      if (reassignedFromFilter !== nextFrom) {
+        setReassignedFromFilter(nextFrom);
+        triggeredReload = true;
+      }
+      if (canViewAllLeads) {
+        const assignee = resolveAssignee(item.assigned_to);
+        const matchesCurrentOwnerFilter =
+          reassignedOwnerFilter === 'all' ||
+          (reassignedOwnerFilter === 'unassigned' && !assignee) ||
+          (reassignedOwnerFilter &&
+            typeof reassignedOwnerFilter === 'object' &&
+            isLeadAssignedToUser(item, reassignedOwnerFilter));
+        if (!matchesCurrentOwnerFilter) {
+          setReassignedOwnerFilter('all');
+          triggeredReload = true;
+        }
+      }
+    } else if (filterType === 'reassigned') {
+      setFilterType(canViewAllLeads ? 'all' : 'my');
+      triggeredReload = true;
+    } else if (canViewAllLeads) {
+      const assignee = resolveAssignee(item.assigned_to);
+      if (filterType === 'my' && !isLeadAssignedToUser(item, currentUser)) {
+        setFilterType('all');
+        triggeredReload = true;
+      } else if (filterType === 'by_user' && (!selectedFilterUser || !isLeadAssignedToUser(item, selectedFilterUser))) {
+        setFilterType('all');
+        triggeredReload = true;
+      } else if (filterType === 'unassigned' && assignee) {
+        setFilterType('all');
+        triggeredReload = true;
+      }
+    }
+
+    // 3. Reset date filter if the selected lead falls outside the currently active date window
+    if (dateFilter !== 'all' && item.created_at) {
+      const { startIso, endIso } = getDateRangeBounds(dateFilter, customStartDate, customEndDate);
+      const leadMs = new Date(item.created_at).getTime();
+      if (Number.isFinite(leadMs)) {
+        const beforeStart = startIso && leadMs < new Date(startIso).getTime();
+        const afterEnd = endIso && (dateFilter === 'yesterday' ? leadMs >= new Date(endIso).getTime() : leadMs > new Date(endIso).getTime());
+        if (beforeStart || afterEnd) {
+          setDateFilter('all');
+          triggeredReload = true;
+        }
+      }
+    }
+
+    // 4. For same-pipeline clicks with no filter reload, scroll & pulse immediately
+    if (!triggeredReload) {
+      requestAnimationFrame(() => {
+        tryFocusPendingCard();
+      });
+    }
   };
 
   const handleAssignLead = async (leadId, assigneeName) => {
@@ -3644,6 +4095,12 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
 
     try {
       if (!activeCompanyId) return;
+      await archiveLeadsToRecycleBin({
+        leads: targetLead ? [targetLead] : [{ id: leadId }],
+        companyId: activeCompanyId,
+        currentUser,
+        pipelinesList
+      });
       const { error } = await supabase.from('leads').delete().eq('id', leadId).eq('company_id', activeCompanyId);
       if (error) {
         console.warn('Error deleting lead from Supabase:', error.message);
@@ -3669,7 +4126,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
           return true;
         })
       );
-      await deleteFollowUp(followUpId, currentUser?.name);
+      await deleteFollowUp(followUpId, currentUser?.name, currentUser);
       if (isDetailOpen && selectedLead?.id === followUpTarget.lead_id) {
         closeDetailModal();
       }
@@ -4201,6 +4658,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     const count = idsToDelete.length;
 
     // Optimistic UI update
+    const leadsToArchive = leads.filter((l) => selectedLeadIds.has(l.id));
     const deleteDeltas = {};
     leads.forEach((l) => {
       if (selectedLeadIds.has(l.id)) {
@@ -4217,11 +4675,17 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     addNotification({
       type: 'bulk_delete',
       title: 'Bulk Leads Deleted',
-      message: `Permanently deleted ${count} leads.`,
+      message: `Moved ${count} ${count === 1 ? 'lead' : 'leads'} to Recycle Bin (30 days).`,
       timestamp: new Date().toISOString()
     });
 
     try {
+      await archiveLeadsToRecycleBin({
+        leads: leadsToArchive.length > 0 ? leadsToArchive : idsToDelete.map((id) => ({ id })),
+        companyId: activeCompanyId,
+        currentUser,
+        pipelinesList
+      });
       const { error } = await supabase
         .from('leads')
         .delete()
@@ -4372,14 +4836,17 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     const cardReactKey =
       isFollowUpCol && lead._followUp?.id ? `${lead.id}::${lead._followUp.id}` : lead.id;
 
+    const isDragDisabled = isFollowUpCol || isMobileScreen || Boolean(searchQuery.trim());
+    const isSearchFocused = focusedLeadId === lead.id;
+
     return (
       <div
         key={cardReactKey}
         data-lead-id={lead.id}
-        className={`lead-card-item ${generalSettings.compactCards ? 'is-compact' : ''} ${animClass} ${isOpen ? 'has-open-dropdown' : ''} ${draggedLeadId === lead.id ? 'is-dragging' : ''} ${isFollowUpCol || isMobileScreen ? 'no-drag' : ''} ${isCardSelected ? 'is-selected' : ''} ${isMorphHidden ? 'is-morph-hidden' : ''}`}
-        draggable={!isFollowUpCol && !isMobileScreen}
-        onDragStart={isFollowUpCol || isMobileScreen ? undefined : (e) => handleDragStart(e, lead)}
-        onDragEnd={isFollowUpCol || isMobileScreen ? undefined : handleDragEnd}
+        className={`lead-card-item ${generalSettings.compactCards ? 'is-compact' : ''} ${animClass} ${isOpen ? 'has-open-dropdown' : ''} ${draggedLeadId === lead.id ? 'is-dragging' : ''} ${isDragDisabled ? 'no-drag' : ''} ${isCardSelected ? 'is-selected' : ''} ${isMorphHidden ? 'is-morph-hidden' : ''} ${isSearchFocused ? 'is-search-focused' : ''}`}
+        draggable={!isDragDisabled}
+        onDragStart={isDragDisabled ? undefined : (e) => handleDragStart(e, lead)}
+        onDragEnd={isDragDisabled ? undefined : handleDragEnd}
         onClick={(e) => handleLeadClick(lead, e)}
         style={{
           ...(shouldEnter ? { '--lead-enter-delay': `${enterDelayMs}ms` } : {}),
@@ -4388,10 +4855,12 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
       >
         <div
           className="lead-card-header-handle"
-          title={isFollowUpCol || isMobileScreen ? undefined : "Drag to move card to another column"}
+          title={isDragDisabled ? undefined : "Drag to move card to another column"}
         >
           <div className="lead-card-title-group">
-            <span className="lead-card-name">{lead.name}</span>
+            <span className="lead-card-name">
+              {searchQuery.trim() ? renderHighlightedText(lead.name, searchQuery) : lead.name}
+            </span>
             {(() => {
               const cardPipe = pipelinesList.find((p) => p.id === lead.pipeline_id) || activePipeline;
               const val = getLeadDisplayValue(lead, cardPipe);
@@ -4530,7 +4999,11 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                   cardPhone ? (
                     <div className="lead-card-contact-row">
                       <span className="lead-card-field-label">Phone :</span>
-                      <span>{formatPhoneNumber(cardPhone)}</span>
+                      <span>
+                        {searchQuery.trim()
+                          ? renderHighlightedPhone(formatPhoneNumber(cardPhone), searchQuery)
+                          : formatPhoneNumber(cardPhone)}
+                      </span>
                       {lead.custom_fields?.phone_type && lead.custom_fields.phone_type !== 'standard' && (
                         <span
                           className="lead-card-verify-badge is-phone"
@@ -4551,7 +5024,9 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                   cardEmail ? (
                     <div className="lead-card-contact-row">
                       <span className="lead-card-field-label">Email :</span>
-                      <span className="lead-card-email-text">{cardEmail}</span>
+                      <span className="lead-card-email-text">
+                        {searchQuery.trim() ? renderHighlightedText(cardEmail, searchQuery) : cardEmail}
+                      </span>
                       {lead.custom_fields?.mail_provider && lead.custom_fields.mail_provider !== 'None' && (
                         <span
                           className="lead-card-verify-badge is-email"
@@ -4567,7 +5042,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                 {effectiveCardFields.some((f) => f.key === 'city') && cardCity && (
                   <div className="lead-card-contact-row">
                     <span className="lead-card-field-label">City :</span>
-                    <span>{cardCity}</span>
+                    <span>{searchQuery.trim() ? renderHighlightedText(cardCity, searchQuery) : cardCity}</span>
                   </div>
                 )}
 
@@ -4915,7 +5390,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                   <span className="lead-card-followup-late-pill">{lateLabel}</span>
                 )}
                 <span className="lead-card-followup-time">
-                  {formatFollowUpTime(leadFollowUp.due_date)}
+                  {formatFollowUpTime(leadFollowUp.due_date, { omitToday: isFollowUpCol && urgency === 'today' })}
                 </span>
               </div>
             </div>
@@ -4928,6 +5403,73 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   const selectedLeadFollowUp = selectedLead
     ? selectedLead._followUp || getLeadFollowUp(selectedLead.id, selectedLead.name, true)
     : null;
+
+  const isBoardSearchActive = Boolean(searchQuery.trim());
+  const isAnySearchPending =
+    isBoardSearchActive &&
+    (isSearchRefreshing ||
+      (!isFollowUpsView && isCrossSearching) ||
+      searchQuery.trim() !== debouncedSearchQuery.trim());
+
+  const boardColumnEntries = columns.map((column, colIdx) => {
+    const isEntryCol = Boolean(column.is_entry);
+    const columnLeads = filteredLeads.filter((l) => {
+      if (l.stage === column.id) return true;
+      if (isEntryCol && !columns.some((c) => c.id === l.stage)) {
+        return true;
+      }
+      return false;
+    });
+    const colMeta = columnPagination[column.id];
+    const colRenderLimit = colMeta?.renderLimit ?? LEADS_PAGE_SIZE;
+    const visibleColumnLeads = columnLeads.slice(0, colRenderLimit);
+    const displayColCount =
+      typeof colMeta?.totalCount === 'number'
+        ? Math.max(colMeta.totalCount, columnLeads.length)
+        : columnLeads.length;
+    const hasMoreInCol = Boolean(colMeta?.hasMore) || columnLeads.length > visibleColumnLeads.length;
+
+    return {
+      column,
+      colIdx,
+      isEntryCol,
+      columnLeads,
+      colMeta,
+      colRenderLimit,
+      visibleColumnLeads,
+      displayColCount,
+      hasMoreInCol
+    };
+  });
+
+  const nonEmptyBoardEntries = boardColumnEntries.filter(
+    (entry) => entry.columnLeads.length > 0 || entry.displayColCount > 0
+  );
+  const totalActiveSearchMatches = nonEmptyBoardEntries.reduce(
+    (sum, entry) => sum + entry.displayColCount,
+    0
+  );
+
+  const otherPipelineGroups = (() => {
+    if (isFollowUpsView || !isBoardSearchActive) return [];
+    const map = new Map();
+    crossSearchResults.forEach((r) => {
+      if (!r.isOtherPipeline || !r.pipeline?.id) return;
+      if (!map.has(r.pipeline.id)) {
+        map.set(r.pipeline.id, { pipeline: r.pipeline, count: 0, sampleItem: r });
+      }
+      map.get(r.pipeline.id).count += 1;
+    });
+    return Array.from(map.values());
+  })();
+
+  const hiddenReassignedMatches =
+    !isFollowUpsView && isBoardSearchActive && filterType !== 'reassigned'
+      ? crossSearchResults.filter((r) => !r.isOtherPipeline && r.isReassigned)
+      : [];
+
+  const nonEmptyFollowUpCols = followUpColumns.filter((c) => c.items.length > 0);
+  const totalFuSearchMatches = nonEmptyFollowUpCols.reduce((sum, c) => sum + c.items.length, 0);
 
   return (
     <div className="leads-view-container">
@@ -5441,15 +5983,117 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
         </div>
 
         <div className="leads-actions-group">
-          <div className="leads-search-wrapper">
+          <div
+            className={`leads-search-wrapper ${!isFollowUpsView && isSearchDropdownOpen && searchQuery.trim().length >= 2 ? 'is-dropdown-open' : ''}`}
+            ref={searchWrapperRef}
+          >
             <Search size={15} strokeWidth={1.75} className="leads-search-icon" />
             <input
               type="text"
-              className="leads-search-input"
-              placeholder={filterType === 'followups' ? 'Search follow-ups...' : `Search ${entityPlural.toLowerCase()}...`}
+              className={`leads-search-input ${searchQuery ? 'has-value' : ''}`}
+              placeholder={filterType === 'followups' ? 'Search follow-ups...' : `Search ${entityPlural.toLowerCase()} across pipelines...`}
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onFocus={() => {
+                if (!isFollowUpsView && searchQuery.trim().length >= 2) {
+                  setIsSearchDropdownOpen(true);
+                }
+              }}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSearchQuery(val);
+                if (!isFollowUpsView) {
+                  setIsSearchDropdownOpen(val.trim().length >= 2);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (isFollowUpsView || !isSearchDropdownOpen) return;
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setIsSearchDropdownOpen(false);
+                  setHighlightedSearchIdx(-1);
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  if (crossSearchResults.length > 0) {
+                    setHighlightedSearchIdx((prev) => (prev + 1) % crossSearchResults.length);
+                  }
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  if (crossSearchResults.length > 0) {
+                    setHighlightedSearchIdx((prev) => (prev <= 0 ? crossSearchResults.length - 1 : prev - 1));
+                  }
+                } else if (e.key === 'Enter' && highlightedSearchIdx >= 0 && crossSearchResults[highlightedSearchIdx]) {
+                  e.preventDefault();
+                  handleSelectCrossSearchResult(crossSearchResults[highlightedSearchIdx]);
+                }
+              }}
             />
+            {isAnySearchPending && (
+              <Loader2 size={14} strokeWidth={2} className="leads-search-spinner" aria-hidden="true" />
+            )}
+            {searchQuery && (
+              <button
+                type="button"
+                className="leads-search-clear-btn"
+                onClick={() => {
+                  setSearchQuery('');
+                  setIsSearchDropdownOpen(false);
+                  setHighlightedSearchIdx(-1);
+                }}
+                aria-label="Clear search"
+                title="Clear search"
+              >
+                <X size={14} strokeWidth={2} />
+              </button>
+            )}
+
+            {!isFollowUpsView && isSearchDropdownOpen && searchQuery.trim().length >= 2 && (
+              <div className="leads-cross-search-dropdown" role="listbox" aria-label="Search results across pipelines">
+                <div className="leads-cross-search-header">
+                  <span>
+                    {isCrossSearching || searchQuery.trim() !== debouncedSearchQuery.trim()
+                      ? 'Searching...'
+                      : crossSearchResults.length > 0
+                        ? `${crossSearchResults.length} match${crossSearchResults.length === 1 ? '' : 'es'}`
+                        : 'No matches'}
+                  </span>
+                </div>
+
+                {!(isCrossSearching && crossSearchResults.length === 0) && crossSearchResults.length > 0 && (
+                  <div className="leads-cross-search-list">
+                    {crossSearchResults.map((item, idx) => {
+                      const ownerUser = resolveAssignee(item.assigned_to);
+                      const subText = item.phone ? formatPhoneNumber(item.phone) : item.email || '';
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="option"
+                          aria-selected={highlightedSearchIdx === idx}
+                          className={`leads-cross-search-item ${highlightedSearchIdx === idx ? 'is-highlighted' : ''}`}
+                          onClick={() => handleSelectCrossSearchResult(item)}
+                          onMouseEnter={() => setHighlightedSearchIdx(idx)}
+                        >
+                          <div className="leads-cross-search-main">
+                            <span className="leads-cross-search-name">{item.name || 'Unnamed Lead'}</span>
+                            {subText && (
+                              <span className="leads-cross-search-sub">{subText}</span>
+                            )}
+                          </div>
+                          <div className="leads-cross-search-meta">
+                            <span className="leads-cross-pipe">{item.pipeline?.name}</span>
+                            {ownerUser && (
+                              <span className="leads-cross-owner" title={ownerUser.name}>
+                                {getInitials(ownerUser.name)}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Date Range Filter */}
@@ -5636,6 +6280,95 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
         </div>
       </div>
 
+      {/* Slim Search Summary Strip (when searching) */}
+      {isBoardSearchActive && (
+        <div className="leads-search-summary-bar" role="status" aria-live="polite">
+          <div className="leads-search-summary-left">
+            <span className="leads-search-summary-text">
+              {filterType === 'followups' ? (
+                totalFuSearchMatches > 0 ? (
+                  <>
+                    <strong>{totalFuSearchMatches}</strong> follow-up{totalFuSearchMatches === 1 ? '' : 's'} across <strong>{nonEmptyFollowUpCols.length}</strong> column{nonEmptyFollowUpCols.length === 1 ? '' : 's'}
+                  </>
+                ) : (
+                  <>No follow-ups matching &ldquo;{searchQuery.trim()}&rdquo;</>
+                )
+              ) : isAnySearchPending && nonEmptyBoardEntries.length === 0 ? (
+                <>Searching &ldquo;{searchQuery.trim()}&rdquo;&hellip;</>
+              ) : totalActiveSearchMatches > 0 ? (
+                <>
+                  <strong>{totalActiveSearchMatches}</strong> match{totalActiveSearchMatches === 1 ? '' : 'es'} across <strong>{nonEmptyBoardEntries.length}</strong> stage{nonEmptyBoardEntries.length === 1 ? '' : 's'} in {activePipeline?.name || 'this pipeline'}
+                </>
+              ) : (
+                <>No matches in {activePipeline?.name || 'this pipeline'}</>
+              )}
+            </span>
+
+            {!isFollowUpsView && (otherPipelineGroups.length > 0 || hiddenReassignedMatches.length > 0 || dateFilter !== 'all') && (
+              <div className="leads-search-summary-chips">
+                {otherPipelineGroups.map(({ pipeline, count, sampleItem }) => (
+                  <button
+                    key={pipeline.id}
+                    type="button"
+                    className="leads-search-summary-chip"
+                    onClick={() => {
+                      setIsSearchDropdownOpen(false);
+                      setHighlightedSearchIdx(-1);
+                      if (isMobileDrawerOpen) closeMobileDrawer();
+                      handleSelectPipeline(pipeline.id);
+                      if (sampleItem?.isReassigned) {
+                        setFilterType('reassigned');
+                        setReassignedFromFilter('all');
+                        if (canViewAllLeads) setReassignedOwnerFilter('all');
+                      } else if (filterType === 'reassigned') {
+                        setFilterType(canViewAllLeads ? 'all' : 'my');
+                      }
+                    }}
+                  >
+                    Also in {pipeline.name} ({count})
+                  </button>
+                ))}
+                {hiddenReassignedMatches.length > 0 && (
+                  <button
+                    type="button"
+                    className="leads-search-summary-chip"
+                    onClick={() => {
+                      setFilterType('reassigned');
+                      setReassignedFromFilter('all');
+                      if (canViewAllLeads) setReassignedOwnerFilter('all');
+                    }}
+                  >
+                    Reassigned ({hiddenReassignedMatches.length})
+                  </button>
+                )}
+                {dateFilter !== 'all' && (
+                  <button
+                    type="button"
+                    className="leads-search-summary-chip is-filter-warn"
+                    onClick={() => setDateFilter('all')}
+                  >
+                    Filtered by {getDateFilterLabel(dateFilter)} · Show all dates
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="leads-search-summary-clear"
+            onClick={() => {
+              setSearchQuery('');
+              setIsSearchDropdownOpen(false);
+              setFocusedLeadId(null);
+              pendingFocusLeadIdRef.current = null;
+            }}
+          >
+            Clear
+          </button>
+        </div>
+      )}
+
       {/* Main Content Area: Board + Slide-Out Drawer bounded together */}
       <div className="leads-content-area">
         {/* Mobile Slide-Out Actions & Filters Drawer (Slides from Right) */}
@@ -5664,17 +6397,67 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                     />
+                    {isAnySearchPending && (
+                      <Loader2 size={14} strokeWidth={2} className="leads-drawer-search-spinner" aria-hidden="true" />
+                    )}
                     {searchQuery && (
                       <button
                         type="button"
                         className="leads-drawer-search-clear"
-                        onClick={() => setSearchQuery('')}
+                        onClick={() => {
+                          setSearchQuery('');
+                          setIsSearchDropdownOpen(false);
+                        }}
                         aria-label="Clear search"
                       >
                         <X size={14} />
                       </button>
                     )}
                   </div>
+                  {!isFollowUpsView && searchQuery.trim().length >= 2 && (
+                    <div className="leads-drawer-cross-results">
+                      <div className="leads-cross-search-header">
+                        <span>
+                          {isCrossSearching || searchQuery.trim() !== debouncedSearchQuery.trim()
+                            ? 'Searching...'
+                            : crossSearchResults.length > 0
+                              ? `${crossSearchResults.length} match${crossSearchResults.length === 1 ? '' : 'es'}`
+                              : 'No matches'}
+                        </span>
+                      </div>
+                      {crossSearchResults.length > 0 && (
+                        <div className="leads-cross-search-list">
+                          {crossSearchResults.map((item) => {
+                            const ownerUser = resolveAssignee(item.assigned_to);
+                            const subText = item.phone ? formatPhoneNumber(item.phone) : item.email || '';
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                className="leads-cross-search-item"
+                                onClick={() => handleSelectCrossSearchResult(item)}
+                              >
+                                <div className="leads-cross-search-main">
+                                  <span className="leads-cross-search-name">{item.name || 'Unnamed Lead'}</span>
+                                  {subText && (
+                                    <span className="leads-cross-search-sub">{subText}</span>
+                                  )}
+                                </div>
+                                <div className="leads-cross-search-meta">
+                                  <span className="leads-cross-pipe">{item.pipeline?.name}</span>
+                                  {ownerUser && (
+                                    <span className="leads-cross-owner" title={ownerUser.name}>
+                                      {getInitials(ownerUser.name)}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* View / Filter Scope */}
@@ -6131,65 +6914,91 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
         <div
           ref={boardRef}
           tabIndex={0}
-          className={`leads-board ${filterType === 'followups' ? 'followups-mode' : ''} ${draggedLeadId ? 'is-dragging-active' : ''}`}
+          className={`leads-board ${filterType === 'followups' ? 'followups-mode' : ''} ${draggedLeadId ? 'is-dragging-active' : ''} ${searchQuery.trim() ? 'is-search-filtered' : ''}`}
           onDragOver={handleBoardDragOver}
           onDragLeave={stopAutoScroll}
           onDrop={stopAutoScroll}
         >
           {filterType === 'followups' ? (
-            followUpColumns.map((col, colIdx) => {
-              const fuLimit = followUpLimits[col.id] || LEADS_PAGE_SIZE;
-              const visibleFollowUpItems = col.items.slice(0, fuLimit);
-              const hasMoreFollowUps = col.items.length > visibleFollowUpItems.length;
-              return (
-                <div
-                  key={col.id}
-                  className="leads-column followups-column"
-                >
-                  {/* Column Header */}
-                  <div className="leads-column-header">
-                    <div className="leads-col-title-group">
-                      <span className="leads-col-title">{col.label}</span>
-                    </div>
-                    <span className="leads-col-count">
-                      <span className="fade-in-value">{col.items.length}</span>
-                    </span>
-                  </div>
+            (() => {
+              const isFuSearching = Boolean(searchQuery.trim());
+              const colsToShow = isFuSearching
+                ? followUpColumns.filter((c) => c.items.length > 0)
+                : followUpColumns;
 
-                  {/* Column Cards */}
-                  <div
-                    className="leads-column-cards"
-                    onScroll={(e) => handleColumnScroll(e, col.id)}
-                  >
-                    {visibleFollowUpItems.length > 0 ? (
-                      <>
-                        {visibleFollowUpItems.map((lead, cardIdx) =>
-                          renderLeadCard(lead, Boolean(col.isDone), true, colIdx, cardIdx)
-                        )}
-                        {hasMoreFollowUps && (
-                          <button
-                            type="button"
-                            className="leads-column-load-more-btn"
-                            onClick={() =>
-                              setFollowUpLimits((prev) => ({
-                                ...prev,
-                                [col.id]: (prev[col.id] || LEADS_PAGE_SIZE) + LEADS_PAGE_SIZE
-                              }))
-                            }
-                          >
-                            Load more ({col.items.length - visibleFollowUpItems.length} more)
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      <div className="leads-column-empty">
-                        <Ghost size={46} strokeWidth={1.2} className="leads-empty-ghost" />
-                      </div>
-                    )}
+              if (isFuSearching && colsToShow.length === 0) {
+                return (
+                  <div className="leads-search-empty-board">
+                    <div className="leads-search-empty-card">
+                      <Search size={20} strokeWidth={1.6} className="leads-search-empty-icon" />
+                      <h3 className="leads-search-empty-title">No follow-ups matching &ldquo;{searchQuery.trim()}&rdquo;</h3>
+                      <p className="leads-search-empty-desc">Try searching by lead name, phone, or follow-up title.</p>
+                      <button
+                        type="button"
+                        className="leads-search-empty-reset-btn"
+                        onClick={() => setSearchQuery('')}
+                      >
+                        Clear search
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })
+                );
+              }
+
+              return colsToShow.map((col, colIdx) => {
+                const fuLimit = followUpLimits[col.id] || LEADS_PAGE_SIZE;
+                const visibleFollowUpItems = col.items.slice(0, fuLimit);
+                const hasMoreFollowUps = col.items.length > visibleFollowUpItems.length;
+                return (
+                  <div
+                    key={col.id}
+                    className="leads-column followups-column"
+                  >
+                    {/* Column Header */}
+                    <div className="leads-column-header">
+                      <div className="leads-col-title-group">
+                        <span className="leads-col-title">{col.label}</span>
+                      </div>
+                      <span className="leads-col-count">
+                        <span className="fade-in-value">{col.items.length}</span>
+                      </span>
+                    </div>
+
+                    {/* Column Cards */}
+                    <div
+                      className="leads-column-cards"
+                      onScroll={(e) => handleColumnScroll(e, col.id)}
+                    >
+                      {visibleFollowUpItems.length > 0 ? (
+                        <>
+                          {visibleFollowUpItems.map((lead, cardIdx) =>
+                            renderLeadCard(lead, Boolean(col.isDone), true, colIdx, cardIdx)
+                          )}
+                          {hasMoreFollowUps && (
+                            <button
+                              type="button"
+                              className="leads-column-load-more-btn"
+                              onClick={() =>
+                                setFollowUpLimits((prev) => ({
+                                  ...prev,
+                                  [col.id]: (prev[col.id] || LEADS_PAGE_SIZE) + LEADS_PAGE_SIZE
+                                }))
+                              }
+                            >
+                              Load more ({col.items.length - visibleFollowUpItems.length} more)
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <div className="leads-column-empty">
+                          <Ghost size={46} strokeWidth={1.2} className="leads-empty-ghost" />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              });
+            })()
           ) : (!isLoading && visiblePipelines.length === 0) ? (
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '60px 20px', textAlign: 'center' }}>
               <div style={{ width: 48, height: 48, borderRadius: '50%', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', marginBottom: 16 }}>
@@ -6237,41 +7046,106 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
               </div>
             ))
           ) : (
-            columns.map((column, colIdx) => {
-              const isEntryCol = Boolean(column.is_entry);
-              const columnLeads = filteredLeads.filter((l) => {
-                if (l.stage === column.id) return true;
-                // Fallback: if lead's stage does not match any current column, show it in the designated Entry Stage
-                if (isEntryCol && !columns.some((c) => c.id === l.stage)) {
-                  return true;
-                }
-                return false;
-              });
+            (() => {
+              const isBoardSearchSettled =
+                isBoardSearchActive &&
+                !isLoading &&
+                !isSearchRefreshing &&
+                searchQuery.trim() === debouncedSearchQuery.trim();
 
-              const colMeta = columnPagination[column.id];
-              const colRenderLimit = colMeta?.renderLimit ?? LEADS_PAGE_SIZE;
-              const visibleColumnLeads = columnLeads.slice(0, colRenderLimit);
-              const displayColCount =
-                typeof colMeta?.totalCount === 'number'
-                  ? Math.max(colMeta.totalCount, columnLeads.length)
-                  : columnLeads.length;
-              const hasMoreInCol = Boolean(colMeta?.hasMore) || columnLeads.length > visibleColumnLeads.length;
+              if (isBoardSearchSettled && nonEmptyBoardEntries.length === 0) {
+                return (
+                  <div className="leads-search-empty-board">
+                    <div className="leads-search-empty-card">
+                      <Search size={20} strokeWidth={1.6} className="leads-search-empty-icon" />
+                      <h3 className="leads-search-empty-title">
+                        No {entityPlural.toLowerCase()} matching &ldquo;{searchQuery.trim()}&rdquo; in {activePipeline?.name || 'this pipeline'}
+                      </h3>
+                      <p className="leads-search-empty-desc">
+                        {crossSearchResults.length > 0
+                          ? `Found ${crossSearchResults.length} match${crossSearchResults.length === 1 ? '' : 'es'} in another pipeline or filter — click one to switch:`
+                          : 'Try a different name, phone number, email, or city, or clear active filters.'}
+                      </p>
 
-              const isCurrentStage = Boolean(
-                draggedLead && (
-                  draggedLead.stage === column.id ||
-                  (isEntryCol && (!draggedLead.stage || draggedLead.stage === 'new' || draggedLead.stage === 'New Leads'))
-                )
-              );
-              const isTargetColumn = dragOverColumnId === column.id && draggedLead && !isCurrentStage;
+                      {crossSearchResults.length > 0 && (
+                        <div className="leads-search-empty-matches">
+                          {crossSearchResults.slice(0, 8).map((item) => {
+                            const ownerUser = resolveAssignee(item.assigned_to);
+                            const subText = item.phone ? formatPhoneNumber(item.phone) : item.email || '';
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                className="leads-cross-search-item"
+                                onClick={() => handleSelectCrossSearchResult(item)}
+                              >
+                                <div className="leads-cross-search-main">
+                                  <span className="leads-cross-search-name">{item.name || 'Unnamed Lead'}</span>
+                                  {subText && (
+                                    <span className="leads-cross-search-sub">{subText}</span>
+                                  )}
+                                </div>
+                                <div className="leads-cross-search-meta">
+                                  <span className="leads-cross-pipe">{item.pipeline?.name}</span>
+                                  {ownerUser && (
+                                    <span className="leads-cross-owner" title={ownerUser.name}>
+                                      {getInitials(ownerUser.name)}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
 
-              return (
-                <div
-                  key={column.id}
-                  className={`leads-column ${isTargetColumn ? 'drag-over-column' : ''}`}
-                  onDragOver={(e) => handleColumnDragOver(e, column.id)}
-                  onDrop={(e) => handleColumnDrop(e, column.id)}
-                >
+                      <button
+                        type="button"
+                        className="leads-search-empty-reset-btn"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setIsSearchDropdownOpen(false);
+                        }}
+                      >
+                        Clear search
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              const entriesToRender =
+                isBoardSearchActive && !isLoading && nonEmptyBoardEntries.length > 0
+                  ? nonEmptyBoardEntries
+                  : boardColumnEntries;
+
+              return entriesToRender.map(({
+                column,
+                colIdx,
+                isEntryCol,
+                columnLeads,
+                colMeta,
+                colRenderLimit,
+                visibleColumnLeads,
+                displayColCount,
+                hasMoreInCol
+              }) => {
+                const isCurrentStage = Boolean(
+                  draggedLead && (
+                    draggedLead.stage === column.id ||
+                    (isEntryCol && (!draggedLead.stage || draggedLead.stage === 'new' || draggedLead.stage === 'New Leads'))
+                  )
+                );
+                const isTargetColumn = dragOverColumnId === column.id && draggedLead && !isCurrentStage;
+
+                return (
+                  <div
+                    key={column.id}
+                    data-column-id={column.id}
+                    className={`leads-column ${isTargetColumn ? 'drag-over-column' : ''}`}
+                    onDragOver={(e) => handleColumnDragOver(e, column.id)}
+                    onDrop={(e) => handleColumnDrop(e, column.id)}
+                  >
                   {/* Column Header */}
                   <div className="leads-column-header">
                     <div className="leads-col-title-group">
@@ -6441,7 +7315,8 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                       </div>
                   </div>
                   );
-          })
+          });
+            })()
         )}
                 </div>
       </div>
@@ -6745,7 +7620,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                   <span>Delete Lead</span>
                 </div>
                 <p className="lead-delete-confirm-desc">
-                  Are you sure you want to delete <strong>{leadToDelete.name || 'this lead'}</strong>? This action cannot be undone.
+                  Move <strong>{leadToDelete.name || 'this lead'}</strong> to the Recycle Bin? You can restore it anytime within 30 days from <strong>Settings → Recycle Bin</strong>.
                 </p>
               </div>
               <div className="lead-delete-confirm-footer">
@@ -7211,7 +8086,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                 </button>
               </div>
               <div className="lead-modal-body" style={{ fontSize: '13.5px', color: '#475569', lineHeight: 1.5, padding: '16px 20px' }}>
-                Are you sure you want to permanently delete <strong>{selectedLeadIds.size}</strong> selected {selectedLeadIds.size === 1 ? 'lead' : 'leads'}? This action cannot be undone and will remove all associated logs and history.
+                Move <strong>{selectedLeadIds.size}</strong> selected {selectedLeadIds.size === 1 ? 'lead' : 'leads'} to the Recycle Bin? You can restore {selectedLeadIds.size === 1 ? 'it' : 'them'} anytime within 30 days from <strong>Settings → Recycle Bin</strong>.
               </div>
               <div className="lead-modal-footer" style={{ padding: '14px 20px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                 <button

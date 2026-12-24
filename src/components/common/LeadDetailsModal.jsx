@@ -24,6 +24,7 @@ import { supabase } from '../../lib/supabase';
 import { getActiveCompanyId } from '../../lib/tenant';
 import { hasPermission, canDeleteFollowUp } from '../../lib/permissions';
 import { getLeadReassignmentChain } from '../../lib/leadReassignment';
+import { archiveLeadsToRecycleBin } from '../../lib/recycleBin';
 import { recordActivity, fetchLeadActivities } from '../../lib/activities';
 import {
   fetchFollowUps,
@@ -861,9 +862,15 @@ export default function LeadDetailsModal({
 
   const handleStandaloneDeleteConfirmed = async () => {
     if (!standaloneLeadToDelete) return;
-    const targetId = standaloneLeadToDelete.id;
+    const targetLead = standaloneLeadToDelete;
+    const targetId = targetLead.id;
     setStandaloneLeadToDelete(null);
     if (activeCompanyId) {
+      await archiveLeadsToRecycleBin({
+        leads: [targetLead],
+        companyId: activeCompanyId,
+        currentUser
+      });
       await supabase.from('leads').delete().eq('id', targetId).eq('company_id', activeCompanyId);
     }
     onLeadDeleted?.(targetId);

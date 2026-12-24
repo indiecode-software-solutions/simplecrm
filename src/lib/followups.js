@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { recordActivity } from './activities';
 import { getActiveCompanyId, readTenantCache, writeTenantCache } from './tenant';
+import { archiveFollowUpToRecycleBin } from './recycleBin';
 
 const FOLLOWUPS_STORAGE_KEY = 'crm_lead_followups';
 
@@ -299,7 +300,7 @@ export const formatFollowUpLateLabel = (dueDateStr) => {
 /**
  * Format follow-up date for display
  */
-export const formatFollowUpTime = (dueDateStr) => {
+export const formatFollowUpTime = (dueDateStr, { omitToday = false } = {}) => {
   if (!dueDateStr) return '';
   const due = new Date(dueDateStr);
   if (isNaN(due.getTime())) return dueDateStr;
@@ -313,7 +314,7 @@ export const formatFollowUpTime = (dueDateStr) => {
     due.getFullYear() === now.getFullYear();
 
   if (isToday) {
-    return `Today, ${timeStr}`;
+    return omitToday ? timeStr : `Today, ${timeStr}`;
   }
 
   const tomorrow = new Date(now);
@@ -345,16 +346,21 @@ export const formatFollowUpTime = (dueDateStr) => {
 /**
  * Delete / Cancel a follow-up
  */
-export const deleteFollowUp = async (id, userName) => {
+export const deleteFollowUp = async (id, userName, currentUser = null) => {
   if (!id) return [];
 
   const current = getStoredFollowUps();
   const target = current.find((f) => f.id === id);
 
-  // 1. Delete from Supabase FIRST so database is updated before any event or fetch
+  // 1. Archive to Recycle Bin and delete from Supabase FIRST
   try {
     const companyId = getActiveCompanyId();
     if (companyId) {
+      await archiveFollowUpToRecycleBin({
+        followUp: target || { id },
+        companyId,
+        currentUser: currentUser || { name: userName }
+      });
       if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
         await supabase.from('follow_ups').delete().eq('id', id).eq('company_id', companyId);
       } else if (target) {

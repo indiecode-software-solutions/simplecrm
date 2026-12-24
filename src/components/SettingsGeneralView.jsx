@@ -508,18 +508,18 @@ export default function SettingsGeneralView({ currentUser }) {
                   <div>
                     <div style={{ fontSize: 13, color: '#64748b' }}>
                       {isNative
-                        ? 'Show push and reminder notifications on this device'
-                        : 'Show desktop notifications while this CRM tab is open'}
+                        ? 'Push and reminder alerts on this device'
+                        : 'Desktop alerts while this tab is open'}
                     </div>
                     {notifPerm === 'denied' && (
-                      <div style={{ fontSize: 12, color: '#dc2626', marginTop: 4 }}>
+                      <div style={{ fontSize: 12, color: '#dc2626', marginTop: 3 }}>
                         {isNative
-                          ? 'Notifications are blocked in Android settings. Tap Open Settings to allow them.'
-                          : 'Permission is blocked in your browser. Allow notifications from the site settings icon in your address bar, then toggle on again.'}
+                          ? 'Blocked in Android settings.'
+                          : 'Blocked by browser — allow in site settings.'}
                       </div>
                     )}
                   </div>
-                  <div style={{ width: 170, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, flexShrink: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, flexShrink: 0 }}>
                     {isNative && notifPerm === 'denied' && (
                       <button
                         type="button"
