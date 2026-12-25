@@ -61,7 +61,7 @@ import { checkAndRunDiscoveryAutopilot } from '../lib/coldDiscoveryScraper';
 import { supabase } from '../lib/supabase';
 import { getActiveCompany, getActiveCompanyId, tenantStorageKey, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
 import { DEFAULT_BRANDING } from '../lib/branding';
-import { getThemeMode, resolveEffectiveTheme, saveThemeMode } from '../lib/themeSettings';
+import { getThemeMode, resolveEffectiveTheme, switchThemeWithBlinds } from '../lib/themeSettings';
 import { getTrialDaysRemaining, isWithinRenewalGrace, getRenewalGraceDaysLeft } from '../lib/billing';
 import BillingSeatsView from './billing/BillingSeatsView';
 import '../styles/billing.css';
@@ -2073,6 +2073,26 @@ export default function DashboardView({
 
           <button
             type="button"
+            className={`header-icon-btn header-theme-toggle-btn ${effectiveTheme === 'dark' ? 'is-dark' : ''}`}
+            aria-label={effectiveTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            title={effectiveTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            onClick={() => {
+              const nextMode = effectiveTheme === 'dark' ? 'light' : 'dark';
+              switchThemeWithBlinds(nextMode, {
+                onApplied: () => {
+                  if (user?.id) pushUserPreferences(user.id);
+                },
+              });
+            }}
+          >
+            <span className="header-theme-icon-stack" aria-hidden="true">
+              <Moon size={18} strokeWidth={1.5} className="header-theme-icon header-theme-icon-moon" />
+              <Sun size={18} strokeWidth={1.5} className="header-theme-icon header-theme-icon-sun" />
+            </span>
+          </button>
+
+          <button
+            type="button"
             className="header-icon-btn"
             aria-label="Notifications"
             onClick={() => {
@@ -2107,25 +2127,6 @@ export default function DashboardView({
               <div className="header-user-dropdown" role="menu">
                 <div className="dropdown-user-email">{user.email}</div>
                 <div className="dropdown-divider" />
-                <button
-                  type="button"
-                  className="dropdown-theme-btn"
-                  onClick={() => {
-                    const nextMode = effectiveTheme === 'dark' ? 'light' : 'dark';
-                    saveThemeMode(nextMode);
-                    setEffectiveTheme(nextMode);
-                    if (user?.id) pushUserPreferences(user.id);
-                    setShowUserMenu(false);
-                  }}
-                  role="menuitem"
-                >
-                  {effectiveTheme === 'dark' ? (
-                    <Sun size={14} strokeWidth={1.75} />
-                  ) : (
-                    <Moon size={14} strokeWidth={1.75} />
-                  )}
-                  <span>{effectiveTheme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
-                </button>
                 <button
                   type="button"
                   className="dropdown-signout-btn"

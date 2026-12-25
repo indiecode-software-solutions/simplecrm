@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { Bell, Check, Flame, Monitor, Moon, Smartphone, Sun, Zap } from 'lucide-react';
 import { getHotLeadSettings, saveHotLeadSettings } from '../lib/hotLeadSettings';
 import { getReducedAnimations, saveReducedAnimations } from '../lib/motionSettings';
-import { getThemeMode, saveThemeMode } from '../lib/themeSettings';
+import { getThemeMode, switchThemeWithBlinds } from '../lib/themeSettings';
 import { getGeneralSettings, saveGeneralSettings } from '../lib/generalSettings';
 import { pushUserPreferences } from '../lib/userPreferences';
 import {
@@ -151,10 +151,13 @@ export default function SettingsGeneralView({ currentUser }) {
   };
 
   const handleSelectTheme = (mode) => {
-    const next = saveThemeMode(mode);
-    setThemeMode(next);
-    flashSaved('appearance');
-    syncToProfile();
+    switchThemeWithBlinds(mode, {
+      onApplied: (next) => {
+        setThemeMode(next);
+        flashSaved('appearance');
+        syncToProfile();
+      },
+    });
   };
 
   const toggleReducedAnimations = () => {
