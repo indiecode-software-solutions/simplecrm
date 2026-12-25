@@ -106,11 +106,11 @@ export default function SecurityUpgradeModal({ isOpen, user, onClose, onSuccess 
 
         {isSuccess ? (
           <div className="security-upgrade-body" style={{ textAlign: 'center', padding: '36px 24px' }}>
-            <CheckCircle2 size={42} color="#10b981" style={{ margin: '0 auto 12px' }} />
-            <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#0f172a', margin: '0 0 6px' }}>
+            <CheckCircle2 size={42} color="var(--status-success-solid)" style={{ margin: '0 auto 12px' }} />
+            <h3 style={{ fontSize: '16px', fontWeight: 600, color: 'var(--ink-primary)', margin: '0 0 6px' }}>
               Password Saved Successfully
             </h3>
-            <p style={{ fontSize: '13px', color: '#64748b', margin: 0 }}>
+            <p style={{ fontSize: '13px', color: 'var(--ink-muted)', margin: 0 }}>
               Your account is now secured with your new permanent password.
             </p>
           </div>

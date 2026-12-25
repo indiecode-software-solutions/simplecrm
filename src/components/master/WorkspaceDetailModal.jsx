@@ -358,7 +358,7 @@ export default function WorkspaceDetailModal({
               <form onSubmit={handleSaveDomain} className="master-section-block" style={{ marginTop: 14 }}>
                 <span className="master-section-label">Custom Domain</span>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 10 }}>
-                  <label style={{ fontSize: 12, fontWeight: 500, color: '#475569' }}>Portal Domain</label>
+                  <label style={{ fontSize: 12, fontWeight: 500, color: 'var(--ink-secondary)' }}>Portal Domain</label>
                   <input
                     type="text"
                     className="master-inline-input"
@@ -689,7 +689,7 @@ export default function WorkspaceDetailModal({
 
                       {Array.isArray(item.favorite_features) && item.favorite_features.length > 0 && (
                         <div className="master-survey-pill-group">
-                          <span style={{ fontSize: 11, color: '#737373' }}>Used:</span>
+                          <span style={{ fontSize: 11, color: 'var(--ink-neutral-500)' }}>Used:</span>
                           {item.favorite_features.map((feat) => (
                             <span key={feat} className="master-survey-pill feature">{feat}</span>
                           ))}
@@ -698,7 +698,7 @@ export default function WorkspaceDetailModal({
 
                       {Array.isArray(item.pain_points) && item.pain_points.length > 0 && (
                         <div className="master-survey-pill-group">
-                          <span style={{ fontSize: 11, color: '#737373' }}>Friction:</span>
+                          <span style={{ fontSize: 11, color: 'var(--ink-neutral-500)' }}>Friction:</span>
                           {item.pain_points.map((pain) => (
                             <span key={pain} className="master-survey-pill pain">{pain}</span>
                           ))}

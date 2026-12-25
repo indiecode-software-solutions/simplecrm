@@ -163,8 +163,8 @@ export default function SettingsTemplatesView({ currentUser }) {
                 gridTemplateColumns: '1fr 1fr',
                 padding: 4,
                 borderRadius: 10,
-                background: '#f1f5f9',
-                border: '1px solid #e2e8f0',
+                background: 'var(--surface-muted)',
+                border: '1px solid var(--border-default)',
                 gap: 4
               }}
             >
@@ -177,8 +177,8 @@ export default function SettingsTemplatesView({ currentUser }) {
                   left: 4,
                   width: 'calc(50% - 6px)',
                   borderRadius: 7,
-                  background: '#ffffff',
-                  boxShadow: '0 1px 3px rgba(15, 23, 42, 0.08)',
+                  background: 'var(--surface-card)',
+                  boxShadow: 'var(--shadow-subtab-active)',
                   transform: channel === 'email' ? 'translateX(calc(100% + 4px))' : 'translateX(0)',
                   transition: 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)'
                 }}
@@ -199,7 +199,7 @@ export default function SettingsTemplatesView({ currentUser }) {
                   borderRadius: 7,
                   border: 'none',
                   background: 'transparent',
-                  color: channel === 'whatsapp' ? '#0f172a' : '#64748b',
+                  color: channel === 'whatsapp' ? 'var(--ink-primary)' : 'var(--ink-muted)',
                   fontSize: 13,
                   fontWeight: 500,
                   cursor: 'pointer',
@@ -213,8 +213,8 @@ export default function SettingsTemplatesView({ currentUser }) {
                   style={{
                     fontSize: 11,
                     fontWeight: 500,
-                    color: channel === 'whatsapp' ? '#475569' : '#94a3b8',
-                    background: channel === 'whatsapp' ? '#f1f5f9' : 'transparent',
+                    color: channel === 'whatsapp' ? 'var(--ink-secondary)' : 'var(--ink-subtle)',
+                    background: channel === 'whatsapp' ? 'var(--surface-muted)' : 'transparent',
                     padding: '1px 6px',
                     borderRadius: 999
                   }}
@@ -238,7 +238,7 @@ export default function SettingsTemplatesView({ currentUser }) {
                   borderRadius: 7,
                   border: 'none',
                   background: 'transparent',
-                  color: channel === 'email' ? '#0f172a' : '#64748b',
+                  color: channel === 'email' ? 'var(--ink-primary)' : 'var(--ink-muted)',
                   fontSize: 13,
                   fontWeight: 500,
                   cursor: 'pointer',
@@ -252,8 +252,8 @@ export default function SettingsTemplatesView({ currentUser }) {
                   style={{
                     fontSize: 11,
                     fontWeight: 500,
-                    color: channel === 'email' ? '#475569' : '#94a3b8',
-                    background: channel === 'email' ? '#f1f5f9' : 'transparent',
+                    color: channel === 'email' ? 'var(--ink-secondary)' : 'var(--ink-subtle)',
+                    background: channel === 'email' ? 'var(--surface-muted)' : 'transparent',
                     padding: '1px 6px',
                     borderRadius: 999
                   }}
@@ -285,10 +285,10 @@ export default function SettingsTemplatesView({ currentUser }) {
                     top: 'calc(100% + 6px)',
                     right: 0,
                     minWidth: 210,
-                    background: '#ffffff',
-                    border: '1px solid #e2e8f0',
+                    background: 'var(--surface-card)',
+                    border: '1px solid var(--border-default)',
                     borderRadius: 10,
-                    boxShadow: '0 10px 25px rgba(15, 23, 42, 0.12)',
+                    boxShadow: 'var(--shadow-popover-menu)',
                     padding: 4,
                     zIndex: 50
                   }}
@@ -307,14 +307,14 @@ export default function SettingsTemplatesView({ currentUser }) {
                       borderRadius: 7,
                       border: 'none',
                       background: 'transparent',
-                      color: '#0f172a',
+                      color: 'var(--ink-primary)',
                       fontSize: 13,
                       fontWeight: 500,
                       cursor: 'pointer',
                       textAlign: 'left'
                     }}
                   >
-                    <MessageSquare size={15} strokeWidth={1.85} style={{ color: '#475569' }} />
+                    <MessageSquare size={15} strokeWidth={1.85} style={{ color: 'var(--ink-secondary)' }} />
                     <span>WhatsApp template</span>
                   </button>
                   <button
@@ -331,14 +331,14 @@ export default function SettingsTemplatesView({ currentUser }) {
                       borderRadius: 7,
                       border: 'none',
                       background: 'transparent',
-                      color: '#0f172a',
+                      color: 'var(--ink-primary)',
                       fontSize: 13,
                       fontWeight: 500,
                       cursor: 'pointer',
                       textAlign: 'left'
                     }}
                   >
-                    <Mail size={15} strokeWidth={1.85} style={{ color: '#475569' }} />
+                    <Mail size={15} strokeWidth={1.85} style={{ color: 'var(--ink-secondary)' }} />
                     <span>Email template</span>
                   </button>
                 </div>
@@ -348,7 +348,7 @@ export default function SettingsTemplatesView({ currentUser }) {
         </div>
 
         {error && (
-          <div style={{ padding: '10px 12px', borderRadius: 8, background: '#fef2f2', color: '#b91c1c', fontSize: 13 }}>
+          <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--status-danger-bg)', color: 'var(--status-danger-text-strong)', fontSize: 13 }}>
             {error}
           </div>
         )}
@@ -387,7 +387,7 @@ export default function SettingsTemplatesView({ currentUser }) {
               <div
                 style={{
                   padding: '52px 20px',
-                  color: '#475569',
+                  color: 'var(--ink-secondary)',
                   fontSize: 15,
                   fontWeight: 500,
                   display: 'flex',
@@ -398,7 +398,7 @@ export default function SettingsTemplatesView({ currentUser }) {
                   textAlign: 'center'
                 }}
               >
-                <Ghost size={34} strokeWidth={1.25} style={{ color: '#94a3b8' }} aria-hidden="true" />
+                <Ghost size={34} strokeWidth={1.25} style={{ color: 'var(--ink-subtle)' }} aria-hidden="true" />
                 <span>No {channel === 'whatsapp' ? 'WhatsApp' : 'Email'} templates yet.</span>
               </div>
             ) : (
@@ -480,8 +480,8 @@ export default function SettingsTemplatesView({ currentUser }) {
                     width: 34,
                     height: 34,
                     borderRadius: 9,
-                    background: '#f1f5f9',
-                    color: '#0f172a',
+                    background: 'var(--surface-muted)',
+                    color: 'var(--ink-primary)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -509,7 +509,7 @@ export default function SettingsTemplatesView({ currentUser }) {
             <form onSubmit={handleSave}>
               <div className="admin-modal-body" style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: 18 }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: 14, fontWeight: 500, color: '#334155', marginBottom: 8 }}>
+                  <label style={{ display: 'block', fontSize: 14, fontWeight: 500, color: 'var(--ink-body)', marginBottom: 8 }}>
                     Template Name
                   </label>
                   <input
@@ -522,9 +522,9 @@ export default function SettingsTemplatesView({ currentUser }) {
                       width: '100%',
                       padding: '11px 14px',
                       borderRadius: 9,
-                      border: '1px solid #e2e8f0',
-                      background: '#f8fafc',
-                      color: '#0f172a',
+                      border: '1px solid var(--border-default)',
+                      background: 'var(--surface-subtle)',
+                      color: 'var(--ink-primary)',
                       fontSize: 14,
                       fontWeight: 400,
                       outline: 'none',
@@ -535,7 +535,7 @@ export default function SettingsTemplatesView({ currentUser }) {
 
                 {modalChannel === 'email' && (
                   <div>
-                    <label style={{ display: 'block', fontSize: 14, fontWeight: 500, color: '#334155', marginBottom: 8 }}>
+                    <label style={{ display: 'block', fontSize: 14, fontWeight: 500, color: 'var(--ink-body)', marginBottom: 8 }}>
                       Subject
                     </label>
                     <input
@@ -548,9 +548,9 @@ export default function SettingsTemplatesView({ currentUser }) {
                         width: '100%',
                         padding: '11px 14px',
                         borderRadius: 9,
-                        border: '1px solid #e2e8f0',
-                        background: '#f8fafc',
-                        color: '#0f172a',
+                        border: '1px solid var(--border-default)',
+                        background: 'var(--surface-subtle)',
+                        color: 'var(--ink-primary)',
                         fontSize: 14,
                         outline: 'none',
                         boxSizing: 'border-box'
@@ -560,14 +560,14 @@ export default function SettingsTemplatesView({ currentUser }) {
                 )}
 
                 <div>
-                  <label style={{ display: 'block', fontSize: 14, fontWeight: 500, color: '#334155', marginBottom: 8 }}>
+                  <label style={{ display: 'block', fontSize: 14, fontWeight: 500, color: 'var(--ink-body)', marginBottom: 8 }}>
                     Message Body
                   </label>
                   <div
                     style={{
                       borderRadius: 10,
-                      border: '1px solid #e2e8f0',
-                      background: '#f8fafc',
+                      border: '1px solid var(--border-default)',
+                      background: 'var(--surface-subtle)',
                       overflow: 'hidden'
                     }}
                   >
@@ -582,7 +582,7 @@ export default function SettingsTemplatesView({ currentUser }) {
                         padding: '12px 14px',
                         border: 'none',
                         background: 'transparent',
-                        color: '#0f172a',
+                        color: 'var(--ink-primary)',
                         fontSize: 14,
                         lineHeight: 1.55,
                         resize: 'none',
@@ -599,13 +599,13 @@ export default function SettingsTemplatesView({ currentUser }) {
                         justifyContent: 'space-between',
                         gap: 10,
                         padding: '8px 12px',
-                        background: '#ffffff',
-                        borderTop: '1px solid #e2e8f0',
+                        background: 'var(--surface-card)',
+                        borderTop: '1px solid var(--border-default)',
                         flexWrap: 'wrap'
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 12, color: '#64748b', marginRight: 2 }}>Variables:</span>
+                        <span style={{ fontSize: 12, color: 'var(--ink-muted)', marginRight: 2 }}>Variables:</span>
                         {[
                           { label: 'Name', token: '{{name}}', Icon: User },
                           { label: 'Phone', token: '{{phone}}', Icon: Phone },
@@ -625,13 +625,13 @@ export default function SettingsTemplatesView({ currentUser }) {
                           );
                         })}
                       </div>
-                      <span style={{ fontSize: 12, color: '#94a3b8' }}>
+                      <span style={{ fontSize: 12, color: 'var(--ink-subtle)' }}>
                         {body.length} chars
                       </span>
                     </div>
                   </div>
-                  <p style={{ margin: '12px 0 0', fontSize: 12, color: '#64748b', lineHeight: 1.45, display: 'flex', alignItems: 'flex-start', gap: 6 }}>
-                    <Info size={13} strokeWidth={1.75} style={{ flexShrink: 0, color: '#94a3b8', marginTop: 2 }} />
+                  <p style={{ margin: '12px 0 0', fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.45, display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+                    <Info size={13} strokeWidth={1.75} style={{ flexShrink: 0, color: 'var(--ink-subtle)', marginTop: 2 }} />
                     <span>
                       Need to attach images or docs?<br />
                       Upload them to Google Drive first and include the link in your message.
@@ -640,16 +640,16 @@ export default function SettingsTemplatesView({ currentUser }) {
                 </div>
               </div>
 
-              <div className="admin-modal-footer" style={{ padding: '14px 24px', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <div className="admin-modal-footer" style={{ padding: '14px 24px', borderTop: '1px solid var(--border-default)', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
                   style={{
                     padding: '8px 14px',
                     borderRadius: 8,
-                    border: '1px solid #e2e8f0',
-                    background: '#ffffff',
-                    color: '#475569',
+                    border: '1px solid var(--border-default)',
+                    background: 'var(--surface-card)',
+                    color: 'var(--ink-secondary)',
                     fontSize: 13,
                     fontWeight: 500,
                     cursor: 'pointer'
@@ -689,7 +689,7 @@ export default function SettingsTemplatesView({ currentUser }) {
           >
             <div className="lead-delete-confirm-body">
               <div className="lead-delete-confirm-title">
-                <Trash2 size={16} strokeWidth={2} style={{ color: '#dc2626' }} />
+                <Trash2 size={16} strokeWidth={2} style={{ color: 'var(--status-danger-text)' }} />
                 <span>Delete Template</span>
               </div>
               <p className="lead-delete-confirm-desc">

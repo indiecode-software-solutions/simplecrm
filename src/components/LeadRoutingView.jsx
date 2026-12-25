@@ -7,7 +7,7 @@ import {
   Check,
   Play,
   RotateCcw,
-  Sparkles,
+  Zap,
   X
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -17,16 +17,16 @@ import '../styles/leadRouting.css';
 
 // Sleek high-contrast shades for distribution visualization
 const SHADES = [
-  '#0f172a', // Deep slate black
-  '#2563eb', // Royal blue
-  '#059669', // Emerald
-  '#7c3aed', // Violet
-  '#d97706', // Amber
-  '#475569'  // Slate
+  'var(--chart-mono-1)', // Deep slate black
+  'var(--status-info-text)', // Royal blue
+  'var(--status-success-text)', // Emerald
+  'var(--status-purple-accent)', // Violet
+  'var(--status-warning-accent)', // Amber
+  'var(--chart-stage-3)'  // Slate
 ];
 
 const getMemberShade = (member, index) => {
-  return member?.shade || SHADES[index % SHADES.length] || '#0f172a';
+  return member?.shade || SHADES[index % SHADES.length] || 'var(--chart-mono-1)';
 };
 
 export default function LeadRoutingView() {
@@ -559,7 +559,7 @@ export default function LeadRoutingView() {
           <div className="minimal-sim-drawer">
             <div className="minimal-sim-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Sparkles size={13} color="#0f172a" />
+                <Zap size={13} color="var(--ink-primary)" />
                 <span>Simulation: Next 10 Leads</span>
               </div>
               <button
@@ -586,7 +586,7 @@ export default function LeadRoutingView() {
       {/* Toast */}
       {toast && (
         <div className="minimal-toast">
-          <Check size={14} color="#10b981" />
+          <Check size={14} color="var(--status-success-solid)" />
           <span>{toast}</span>
         </div>
       )}

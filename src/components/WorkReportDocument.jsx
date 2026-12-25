@@ -365,8 +365,8 @@ function buildReportModel(report, userId) {
           <tr data-row-group={String(row.id)}>
             <td className="is-sr-no">{idx + 1}</td>
             <td>
-              <div style={{ fontWeight: 600, color: '#0f172a' }}>{row.name}</div>
-              <div style={{ fontSize: 11, color: '#64748b' }}>{row.role === 'admin' ? 'Admin' : 'Member'}</div>
+              <div style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{row.name}</div>
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{row.role === 'admin' ? 'Admin' : 'Member'}</div>
             </td>
             <td className="is-num">{row.activeLeads}</td>
             <td className="is-num">{row.newLeads}</td>
@@ -374,10 +374,10 @@ function buildReportModel(report, userId) {
             <td className="is-num">{row.stageChanges}</td>
             <td className="is-num">{row.completedFollowUps}</td>
             <td className="is-num">{row.dueFollowUps}</td>
-            <td className="is-num" style={row.overdueFollowUps > 0 ? { color: '#dc2626' } : undefined}>
+            <td className="is-num" style={row.overdueFollowUps > 0 ? { color: 'var(--status-danger-text)' } : undefined}>
               {row.overdueFollowUps}
             </td>
-            <td className="is-num" style={row.untouchedLeads > 0 ? { color: '#b45309' } : undefined}>
+            <td className="is-num" style={row.untouchedLeads > 0 ? { color: 'var(--status-warning-text-muted)' } : undefined}>
               {row.untouchedLeads}
             </td>
             <td className="is-num">{row.wonLeads}</td>
@@ -450,7 +450,7 @@ function buildReportModel(report, userId) {
         <>
           <tr className="report-followup-main-row" data-row-group={String(f.id)}>
             <td className="is-sr-no">{idx + 1}</td>
-            <td style={{ fontWeight: 500, color: '#0f172a' }}>{f.leadName}</td>
+            <td style={{ fontWeight: 500, color: 'var(--ink-primary)' }}>{f.leadName}</td>
             <td style={{ whiteSpace: 'nowrap' }}>{formatDateTime(f.dueDate, report.timeZone)}</td>
             <td style={{ textAlign: 'right' }}>
               {f.status === 'overdue' ? (
@@ -487,7 +487,7 @@ function buildReportModel(report, userId) {
         nodes: (
           <tr data-row-group={day.date}>
             <td className="is-sr-no">{idx + 1}</td>
-            <td style={{ fontWeight: 500, color: '#0f172a' }}>{day.date}</td>
+            <td style={{ fontWeight: 500, color: 'var(--ink-primary)' }}>{day.date}</td>
             <td className="is-num">{day.newLeads}</td>
             <td className="is-num">{day.activities}</td>
             <td className="is-num">{day.completedFollowUps}</td>
@@ -528,7 +528,7 @@ function buildReportModel(report, userId) {
               node: (
                 <tr data-row-group={rowKey}>
                   <td className="is-sr-no">{idx + 1}</td>
-                  <td style={{ fontWeight: 500, color: '#0f172a' }}>{lead.name}</td>
+                  <td style={{ fontWeight: 500, color: 'var(--ink-primary)' }}>{lead.name}</td>
                   <td>
                     <div className="report-contact-line">{lead.phone || '—'}</div>
                     <div className="report-contact-line">{lead.email || '—'}</div>
@@ -543,7 +543,7 @@ function buildReportModel(report, userId) {
                       return parts.length >= 2 ? (
                         <>
                           <div className="report-contact-line">{parts[0]}</div>
-                          <div className="report-contact-line" style={{ color: '#64748b' }}>{parts.slice(1).join(', ')}</div>
+                          <div className="report-contact-line" style={{ color: 'var(--ink-muted)' }}>{parts.slice(1).join(', ')}</div>
                         </>
                       ) : (
                         parts[0]
@@ -583,7 +583,7 @@ function buildReportModel(report, userId) {
             </td>
             {report.scopeAll && <td>{activity.userName}</td>}
             <td>{formatActivityType(activity.type)}</td>
-            <td style={{ fontWeight: 500, color: '#0f172a' }}>{activity.leadName}</td>
+            <td style={{ fontWeight: 500, color: 'var(--ink-primary)' }}>{activity.leadName}</td>
             <td>{describeActivity(activity)}</td>
           </tr>
         )
@@ -607,7 +607,7 @@ function buildReportModel(report, userId) {
         nodes: (
           <tr data-row-group={String(f.id)}>
             <td className="is-sr-no">{idx + 1}</td>
-            <td style={{ fontWeight: 500, color: '#0f172a' }}>{f.leadName}</td>
+            <td style={{ fontWeight: 500, color: 'var(--ink-primary)' }}>{f.leadName}</td>
             <td>{f.title}</td>
             <td>{formatDateTime(f.completedAt, report.timeZone)}</td>
             {report.scopeAll && <td>{f.createdBy}</td>}
@@ -633,7 +633,7 @@ function buildReportModel(report, userId) {
           <>
             <tr className="report-followup-main-row" data-row-group={String(f.id)}>
               <td className="is-sr-no">{idx + 1}</td>
-              <td style={{ fontWeight: 500, color: '#0f172a' }}>{f.leadName}</td>
+              <td style={{ fontWeight: 500, color: 'var(--ink-primary)' }}>{f.leadName}</td>
               <td style={{ whiteSpace: 'nowrap' }}>{formatDateTime(f.dueDate, report.timeZone)}</td>
               <td style={{ textAlign: 'right' }}>
                 {f.status === 'overdue' ? (

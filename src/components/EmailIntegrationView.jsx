@@ -548,7 +548,7 @@ export default function EmailIntegrationView({ currentUser }) {
           <div className="fb-account-strip is-solo">
             <div className="fb-account-identity">
               <div className={`fb-brand-tile ${isEmailConnected ? '' : 'is-muted'}`}>
-                <Mail size={18} color={isEmailConnected ? '#111827' : '#94a3b8'} />
+                <Mail size={18} color={isEmailConnected ? 'var(--ink-heading)' : 'var(--ink-subtle)'} />
               </div>
               <div className="fb-account-meta">
                 <span className="fb-account-name">
@@ -766,7 +766,7 @@ export default function EmailIntegrationView({ currentUser }) {
 
           {templates.length === 0 ? (
             <div className="fb-empty-state">
-              <Mail size={22} color="#94a3b8" />
+              <Mail size={22} color="var(--ink-subtle)" />
               <p className="fb-empty-text">
                 No email templates yet. Create a template to send automated emails at each pipeline stage.
               </p>
@@ -786,7 +786,7 @@ export default function EmailIntegrationView({ currentUser }) {
                   <div className="fb-form-row">
                     <div className="fb-account-identity">
                       <div className="fb-doc-tile">
-                        <Mail size={15} color="#475569" />
+                        <Mail size={15} color="var(--ink-secondary)" />
                       </div>
                       <div className="fb-account-meta">
                         <span className="fb-form-name">{tmpl.name}</span>
@@ -843,7 +843,7 @@ export default function EmailIntegrationView({ currentUser }) {
             <div className="meta-modal-header">
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Mail size={20} color="#111827" />
+                  <Mail size={20} color="var(--ink-heading)" />
                   <h3 className="meta-modal-title">Send Test Email</h3>
                 </div>
                 <p className="meta-modal-subtitle" style={{ marginTop: '4px' }}>
@@ -927,7 +927,7 @@ export default function EmailIntegrationView({ currentUser }) {
             <div className="meta-modal-header">
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Mail size={20} color="#111827" />
+                  <Mail size={20} color="var(--ink-heading)" />
                   <h3 className="meta-modal-title">
                     {editingTemplate.id ? 'Edit Email Template' : 'Create Email Template'}
                   </h3>
@@ -1064,12 +1064,12 @@ export default function EmailIntegrationView({ currentUser }) {
                       <div
                         className="email-preview-body-container"
                         dangerouslySetInnerHTML={{
-                          __html: getPreviewHtml() || '<p style="color: #94a3b8; font-style: italic; margin: 0;">(Email body is empty)</p>'
+                          __html: getPreviewHtml() || '<p style="color: var(--ink-subtle); font-style: italic; margin: 0;">(Email body is empty)</p>'
                         }}
                       />
 
                       <div className="email-preview-footer-note">
-                        <CheckCircle2 size={13} color="#059669" />
+                        <CheckCircle2 size={13} color="var(--status-success-text)" />
                         <span>Highlighted pills show simulated sample data for lead variables.</span>
                       </div>
                     </div>

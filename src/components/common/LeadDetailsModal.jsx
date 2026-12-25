@@ -945,10 +945,10 @@ export default function LeadDetailsModal({
                                   width: channelMenuPos.width,
                                   maxHeight: `calc(100dvh - ${channelMenuPos.top + 16}px)`,
                                   overflowY: 'auto',
-                                  background: '#ffffff',
-                                  border: '1px solid #e2e8f0',
+                                  background: 'var(--surface-elevated)',
+                                  border: '1px solid var(--border-default)',
                                   borderRadius: 10,
-                                  boxShadow: '0 10px 25px rgba(15, 23, 42, 0.12)',
+                                  boxShadow: 'var(--shadow-popover-menu)',
                                   padding: 4,
                                   zIndex: 2000
                                 }}
@@ -972,7 +972,7 @@ export default function LeadDetailsModal({
                                         padding: '8px 10px',
                                         borderRadius: 7,
                                         fontSize: 13,
-                                        color: '#0f172a',
+                                        color: 'var(--ink-primary)',
                                         textDecoration: 'none',
                                         whiteSpace: 'nowrap',
                                         overflow: 'hidden',
@@ -983,7 +983,7 @@ export default function LeadDetailsModal({
                                     </a>
                                   );
                                 })}
-                                <div style={{ height: 1, background: '#e2e8f0', margin: '4px 0' }} />
+                                <div style={{ height: 1, background: 'var(--border-default)', margin: '4px 0' }} />
                                 <a
                                   href={`https://wa.me/${selectedLead.phone.replace(/[^0-9]/g, '')}`}
                                   target="_blank"
@@ -998,7 +998,7 @@ export default function LeadDetailsModal({
                                     padding: '8px 10px',
                                     borderRadius: 7,
                                     fontSize: 13,
-                                    color: '#0f172a',
+                                    color: 'var(--ink-primary)',
                                     textDecoration: 'none'
                                   }}
                                 >
@@ -1049,10 +1049,10 @@ export default function LeadDetailsModal({
                                   width: channelMenuPos.width,
                                   maxHeight: `calc(100dvh - ${channelMenuPos.top + 16}px)`,
                                   overflowY: 'auto',
-                                  background: '#ffffff',
-                                  border: '1px solid #e2e8f0',
+                                  background: 'var(--surface-elevated)',
+                                  border: '1px solid var(--border-default)',
                                   borderRadius: 10,
-                                  boxShadow: '0 10px 25px rgba(15, 23, 42, 0.12)',
+                                  boxShadow: 'var(--shadow-popover-menu)',
                                   padding: 4,
                                   zIndex: 2000
                                 }}
@@ -1077,7 +1077,7 @@ export default function LeadDetailsModal({
                                         padding: '8px 10px',
                                         borderRadius: 7,
                                         fontSize: 13,
-                                        color: '#0f172a',
+                                        color: 'var(--ink-primary)',
                                         textDecoration: 'none',
                                         whiteSpace: 'nowrap',
                                         overflow: 'hidden',
@@ -1088,7 +1088,7 @@ export default function LeadDetailsModal({
                                     </a>
                                   );
                                 })}
-                                <div style={{ height: 1, background: '#e2e8f0', margin: '4px 0' }} />
+                                <div style={{ height: 1, background: 'var(--border-default)', margin: '4px 0' }} />
                                 <a
                                   href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(selectedLead.email.trim())}`}
                                   target="_blank"
@@ -1103,7 +1103,7 @@ export default function LeadDetailsModal({
                                     padding: '8px 10px',
                                     borderRadius: 7,
                                     fontSize: 13,
-                                    color: '#0f172a',
+                                    color: 'var(--ink-primary)',
                                     textDecoration: 'none'
                                   }}
                                 >
@@ -1354,11 +1354,11 @@ export default function LeadDetailsModal({
                         <div className="lead-admin-field">Follow-up</div>
                         <div className="lead-admin-val">
                           {selectedLeadFollowUp && selectedLeadFollowUp.status !== 'completed' ? (
-                            <span style={{ fontSize: 12.5, color: '#64748b' }}>
-                              Active follow-up already exists: <strong style={{ color: '#0f172a' }}>{selectedLeadFollowUp.title}</strong>
+                            <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                              Active follow-up already exists: <strong style={{ color: 'var(--ink-primary)' }}>{selectedLeadFollowUp.title}</strong>
                             </span>
                           ) : (
-                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#334155', cursor: 'pointer' }}>
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--ink-body)', cursor: 'pointer' }}>
                               <input
                                 type="checkbox"
                                 checked={inlineMeetSaveFollowUp}
@@ -1500,7 +1500,7 @@ export default function LeadDetailsModal({
                           <div className="lead-admin-panel-head">
                             <span className="lead-admin-panel-title">Deal Value &amp; Revenue</span>
                             {valueSaveNotice && (
-                              <span style={{ fontSize: 11.5, fontWeight: 600, color: '#15803d' }}>
+                              <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--status-success-text-green)' }}>
                                 {valueSaveNotice}
                               </span>
                             )}
@@ -1523,10 +1523,10 @@ export default function LeadDetailsModal({
                                     height: 30,
                                     padding: '0 8px',
                                     borderRadius: 6,
-                                    border: '1px solid #cbd5e1',
+                                    border: '1px solid var(--border-strong)',
                                     fontSize: 13,
-                                    color: '#0f172a',
-                                    background: canEditLead ? '#ffffff' : '#f8fafc'
+                                    color: 'var(--ink-primary)',
+                                    background: canEditLead ? 'var(--surface-input)' : 'var(--surface-subtle)'
                                   }}
                                 />
                                 {canEditLead && (
@@ -1562,11 +1562,11 @@ export default function LeadDetailsModal({
                                           height: 30,
                                           padding: '0 8px',
                                           borderRadius: 6,
-                                          border: '1px solid #cbd5e1',
+                                          border: '1px solid var(--border-strong)',
                                           fontSize: 13,
                                           fontWeight: 600,
-                                          color: '#0f172a',
-                                          background: canEditClosedValue ? '#ffffff' : '#f8fafc'
+                                          color: 'var(--ink-primary)',
+                                          background: canEditClosedValue ? 'var(--surface-input)' : 'var(--surface-subtle)'
                                         }}
                                       />
                                       {canEditClosedValue && (
@@ -1590,14 +1590,14 @@ export default function LeadDetailsModal({
                                           height: 28,
                                           padding: '0 8px',
                                           borderRadius: 6,
-                                          border: '1px solid #e2e8f0',
+                                          border: '1px solid var(--border-default)',
                                           fontSize: 12,
-                                          color: '#334155',
-                                          background: '#ffffff'
+                                          color: 'var(--ink-body)',
+                                          background: 'var(--surface-elevated)'
                                         }}
                                       />
                                     ) : (
-                                      <span style={{ fontSize: 11.5, color: '#64748b' }}>
+                                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                                         Locked after win · Requires Edit Won Value permission
                                       </span>
                                     )}
@@ -1607,10 +1607,10 @@ export default function LeadDetailsModal({
                                 <div className="lead-admin-row">
                                   <div className="lead-admin-field">Incentive Snapshot</div>
                                   <div className="lead-admin-val" style={{ justifyContent: 'space-between', fontSize: 12.5 }}>
-                                    <span style={{ color: '#475569' }}>
+                                    <span style={{ color: 'var(--ink-secondary)' }}>
                                       {ownerUser?.name || 'Owner'} · <strong>{effRate}%</strong>
                                     </span>
-                                    <span style={{ fontWeight: 600, color: '#15803d' }}>
+                                    <span style={{ fontWeight: 600, color: 'var(--status-success-text-green)' }}>
                                       {formatMoney(estIncentive, activeCurrency)}
                                     </span>
                                   </div>
@@ -1619,7 +1619,7 @@ export default function LeadDetailsModal({
                             )}
                           </div>
                           {valueSaveError && (
-                            <div style={{ padding: '6px 14px 10px', fontSize: 12, color: '#b91c1c' }}>
+                            <div style={{ padding: '6px 14px 10px', fontSize: 12, color: 'var(--status-danger-text-strong)' }}>
                               {valueSaveError}
                             </div>
                           )}
@@ -1661,10 +1661,10 @@ export default function LeadDetailsModal({
                               )}
                               {selectedLead.custom_fields.rating && (
                                 <span className="lead-local-rating-text">
-                                  <span style={{ color: '#eab308' }}>★</span>
-                                  <span style={{ fontWeight: 600, color: '#111827' }}>{selectedLead.custom_fields.rating}</span>
+                                  <span style={{ color: 'var(--status-yellow-star)' }}>★</span>
+                                  <span style={{ fontWeight: 600, color: 'var(--ink-heading)' }}>{selectedLead.custom_fields.rating}</span>
                                   {selectedLead.custom_fields.review_count && (
-                                    <span style={{ color: '#6b7280' }}>({selectedLead.custom_fields.review_count} reviews)</span>
+                                    <span style={{ color: 'var(--ink-muted-gray)' }}>({selectedLead.custom_fields.review_count} reviews)</span>
                                   )}
                                 </span>
                               )}
@@ -1994,7 +1994,7 @@ export default function LeadDetailsModal({
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         style={{
-                                          color: '#111827',
+                                          color: 'var(--ink-heading)',
                                           textDecoration: 'underline',
                                           wordBreak: 'break-all',
                                           display: 'inline-flex',
@@ -2083,9 +2083,9 @@ export default function LeadDetailsModal({
                                         }`}
                                         style={
                                           isWhatsApp
-                                            ? { background: '#dcfce7', color: '#15803d' }
+                                            ? { background: 'var(--status-success-bg-green)', color: 'var(--status-success-text-green)' }
                                             : isEmail
-                                              ? { background: '#e0f2fe', color: '#0369a1' }
+                                              ? { background: 'var(--status-sky-bg)', color: 'var(--status-sky-text)' }
                                               : undefined
                                         }
                                       >
@@ -2104,12 +2104,12 @@ export default function LeadDetailsModal({
                                     </td>
                                     <td className="audit-cell-details">
                                       {isWhatsApp && (
-                                        <span className="audit-text-main" style={{ color: '#166534', fontWeight: 500 }}>
+                                        <span className="audit-text-main" style={{ color: 'var(--status-success-text-dark)', fontWeight: 500 }}>
                                           {act.details || 'Automated WhatsApp template sent'}
                                         </span>
                                       )}
                                       {isEmail && (
-                                        <span className="audit-text-main" style={{ color: '#0369a1', fontWeight: 500 }}>
+                                        <span className="audit-text-main" style={{ color: 'var(--status-sky-text)', fontWeight: 500 }}>
                                           {act.details || 'Automated Email sent'}
                                         </span>
                                       )}
@@ -2179,7 +2179,7 @@ export default function LeadDetailsModal({
                                   <tr key={h.id}>
                                     <td className="audit-cell-time">
                                       <div>{formatDate(h.created_at)}</div>
-                                      <div style={{ fontSize: 11, color: '#94a3b8' }}>{formatTime(h.created_at)}</div>
+                                      <div style={{ fontSize: 11, color: 'var(--ink-subtle)' }}>{formatTime(h.created_at)}</div>
                                     </td>
                                     <td className="audit-cell-event" style={{ textTransform: 'capitalize' }}>
                                       {String(h.field || '').replace(/_/g, ' ')}
@@ -2193,7 +2193,7 @@ export default function LeadDetailsModal({
                                             : `${h.old_value ?? '—'} → ${h.new_value ?? '—'}`}
                                       </span>
                                       {h.reason && (
-                                        <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                                        <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
                                           Reason: {h.reason}
                                         </div>
                                       )}
@@ -2294,7 +2294,7 @@ export default function LeadDetailsModal({
           >
             <div className="lead-delete-confirm-body">
               <div className="lead-delete-confirm-title">
-                <Trash2 size={16} strokeWidth={2} style={{ color: '#dc2626' }} />
+                <Trash2 size={16} strokeWidth={2} style={{ color: 'var(--status-danger-text)' }} />
                 <span>Delete Lead</span>
               </div>
               <p className="lead-delete-confirm-desc">

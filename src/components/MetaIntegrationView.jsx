@@ -221,7 +221,7 @@ function CustomDropdown({
               )}
             </>
           ) : (
-            <span style={{ color: '#94a3b8' }}>{placeholder}</span>
+            <span style={{ color: 'var(--ink-subtle)' }}>{placeholder}</span>
           )}
         </span>
         <ChevronDown size={14} className={`meta-custom-select-arrow ${isOpen ? 'open' : ''}`} />
@@ -242,7 +242,7 @@ function CustomDropdown({
             </div>
           )}
           {filteredOptions.length === 0 ? (
-            <div style={{ padding: '8px', textAlign: 'center', fontSize: '12px', color: '#94a3b8' }}>
+            <div style={{ padding: '8px', textAlign: 'center', fontSize: '12px', color: 'var(--ink-subtle)' }}>
               No matches found
             </div>
           ) : (
@@ -269,7 +269,7 @@ function CustomDropdown({
                       </span>
                     )}
                   </span>
-                  {isSelected && <Check size={13} color="#1877F2" style={{ flexShrink: 0 }} />}
+                  {isSelected && <Check size={13} color="var(--brand-meta)" style={{ flexShrink: 0 }} />}
                 </div>
               );
             })
@@ -2538,8 +2538,8 @@ export default function MetaIntegrationView({ currentUser }) {
           <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
         </svg>
       ),
-      iconBg: '#eff6ff',
-      iconBorder: '#dbeafe',
+      iconBg: 'var(--status-info-bg)',
+      iconBorder: 'var(--status-info-border)',
       isConnected: isFbConnected,
       statusLabel: isFbConnected ? 'Connected' : 'Not Connected'
     },
@@ -2547,9 +2547,9 @@ export default function MetaIntegrationView({ currentUser }) {
       id: 'whatsapp',
       name: 'WhatsApp Cloud API',
       sub: isWaConnected ? (waAccountName || `${waTemplates.length} templates synced`) : 'Cloud API messaging',
-      icon: <MessageCircle size={18} style={{ color: '#25D366' }} />,
-      iconBg: '#f0fdf4',
-      iconBorder: '#bbf7d0',
+      icon: <MessageCircle size={18} style={{ color: 'var(--brand-wa)' }} />,
+      iconBg: 'var(--status-wa-bg)',
+      iconBorder: 'var(--status-wa-border)',
       isConnected: isWaConnected,
       statusLabel: isWaConnected ? 'Connected' : 'Not Connected'
     },
@@ -2557,9 +2557,9 @@ export default function MetaIntegrationView({ currentUser }) {
       id: 'email',
       name: 'Email Integration',
       sub: isEmailConnected ? (emailConfig?.from_email || 'Resend connected') : 'SMTP / Resend API',
-      icon: <Mail size={18} style={{ color: '#0284c7' }} />,
-      iconBg: '#f0f9ff',
-      iconBorder: '#bae6fd',
+      icon: <Mail size={18} style={{ color: 'var(--status-sky-accent)' }} />,
+      iconBg: 'var(--surface-sky-faint)',
+      iconBorder: 'var(--status-sky-bg-strong)',
       isConnected: isEmailConnected,
       statusLabel: isEmailConnected ? 'Connected' : 'Not Connected'
     },
@@ -2567,9 +2567,9 @@ export default function MetaIntegrationView({ currentUser }) {
       id: 'website',
       name: 'Website Forms',
       sub: isWebsiteActive ? `${websiteFormsCount} active ${websiteFormsCount === 1 ? 'form' : 'forms'}` : 'Universal embed script',
-      icon: <FileText size={18} style={{ color: '#6366f1' }} />,
-      iconBg: '#eef2ff',
-      iconBorder: '#c7d2fe',
+      icon: <FileText size={18} style={{ color: 'var(--status-indigo-dot)' }} />,
+      iconBg: 'var(--status-indigo-bg)',
+      iconBorder: 'var(--status-indigo-border-200)',
       isConnected: isWebsiteActive,
       statusLabel: isWebsiteActive ? `${websiteFormsCount} Active` : 'Not Set'
     },
@@ -2577,9 +2577,9 @@ export default function MetaIntegrationView({ currentUser }) {
       id: 'pixel',
       name: 'Website Pixel',
       sub: 'Real-time activity monitor',
-      icon: <Activity size={18} style={{ color: '#0f172a' }} />,
-      iconBg: '#f8fafc',
-      iconBorder: '#cbd5e1',
+      icon: <Activity size={18} style={{ color: 'var(--ink-primary)' }} />,
+      iconBg: 'var(--surface-subtle)',
+      iconBorder: 'var(--border-strong)',
       isConnected: true,
       statusLabel: 'Active'
     }
@@ -2748,14 +2748,14 @@ export default function MetaIntegrationView({ currentUser }) {
 
             {/* Token Expired Warning Banner */}
             {tokenHealth.status === 'expired' && !isHealthBannerDismissed && (
-              <div className="meta-sync-banner error" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderRadius: '8px', border: '1px solid #fecaca', backgroundColor: '#fef2f2' }}>
+              <div className="meta-sync-banner error" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderRadius: '8px', border: '1px solid var(--status-danger-border)', backgroundColor: 'var(--status-danger-bg)' }}>
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
-                  <AlertCircle size={18} style={{ color: '#dc2626', marginTop: '2px', flexShrink: 0 }} />
+                  <AlertCircle size={18} style={{ color: 'var(--status-danger-text)', marginTop: '2px', flexShrink: 0 }} />
                   <div>
-                    <strong style={{ display: 'block', fontSize: '13px', color: '#991b1b', fontWeight: 500 }}>
+                    <strong style={{ display: 'block', fontSize: '13px', color: 'var(--status-danger-text-deep)', fontWeight: 500 }}>
                       Meta Access Token Expired (Code {tokenHealth.code || 190})
                     </strong>
-                    <span style={{ fontSize: '12px', color: '#b91c1c', display: 'block', marginTop: '2px' }}>
+                    <span style={{ fontSize: '12px', color: 'var(--status-danger-text-strong)', display: 'block', marginTop: '2px' }}>
                       {tokenHealth.message || 'Your Meta session has expired. Inbound leads cannot be retrieved until you reconnect or update your token.'}
                     </span>
                   </div>
@@ -2765,7 +2765,7 @@ export default function MetaIntegrationView({ currentUser }) {
                     type="button"
                     className="meta-btn-secondary"
                     onClick={handleConnectWithFacebook}
-                    style={{ fontSize: '12px', padding: '6px 12px', backgroundColor: '#ffffff', color: '#991b1b', borderColor: '#fca5a5' }}
+                    style={{ fontSize: '12px', padding: '6px 12px', backgroundColor: 'var(--surface-card)', color: 'var(--status-danger-text-deep)', borderColor: 'var(--status-danger-border-strong)' }}
                   >
                     Reconnect with Facebook
                   </button>
@@ -2773,14 +2773,14 @@ export default function MetaIntegrationView({ currentUser }) {
                     type="button"
                     className="meta-btn-secondary"
                     onClick={() => setShowManualConfig(true)}
-                    style={{ fontSize: '12px', padding: '6px 12px', backgroundColor: '#ffffff', color: '#475569' }}
+                    style={{ fontSize: '12px', padding: '6px 12px', backgroundColor: 'var(--surface-card)', color: 'var(--ink-secondary)' }}
                   >
                     Paste Token
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsHealthBannerDismissed(true)}
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#991b1b', display: 'flex', alignItems: 'center', padding: '4px' }}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--status-danger-text-deep)', display: 'flex', alignItems: 'center', padding: '4px' }}
                     title="Dismiss warning"
                   >
                     <X size={16} />
@@ -2842,7 +2842,7 @@ export default function MetaIntegrationView({ currentUser }) {
                   <div className="fb-account-strip">
                     <div className="fb-account-identity">
                       <div className="fb-brand-tile">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="#111827">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="var(--ink-heading)">
                           <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
                         </svg>
                       </div>
@@ -2885,7 +2885,7 @@ export default function MetaIntegrationView({ currentUser }) {
                   <div className="fb-account-strip">
                     <div className="fb-account-identity">
                       <div className="fb-brand-tile is-muted">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="#94a3b8">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="var(--ink-subtle)">
                           <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
                         </svg>
                       </div>
@@ -3136,7 +3136,7 @@ export default function MetaIntegrationView({ currentUser }) {
 
                 {forms.length === 0 ? (
                   <div className="fb-empty-state">
-                    <FileText size={22} color="#94a3b8" />
+                    <FileText size={22} color="var(--ink-subtle)" />
                     <p className="fb-empty-text">No lead forms connected</p>
                     <button
                       type="button"
@@ -3158,7 +3158,7 @@ export default function MetaIntegrationView({ currentUser }) {
                           <div className="fb-form-row">
                             <div className="fb-account-identity">
                               <div className="fb-doc-tile">
-                                <FileText size={15} color="#475569" />
+                                <FileText size={15} color="var(--ink-secondary)" />
                               </div>
                               <div className="fb-account-meta">
                                 <span className="fb-form-name">{form.form_name || `Form ${form.form_id}`}</span>
@@ -3561,7 +3561,7 @@ export default function MetaIntegrationView({ currentUser }) {
                 <details className="fb-capi-log-section">
                   <summary className="fb-capi-log-head">
                     <div className="fb-panel-head-left">
-                      <Database size={14} color="#4b5563" />
+                      <Database size={14} color="var(--ink-gray-600)" />
                       <span className="fb-capi-log-title">Recent Conversions API Activity</span>
                       <span className="fb-panel-count">{capiLogs.length}</span>
                     </div>
@@ -3717,7 +3717,7 @@ export default function MetaIntegrationView({ currentUser }) {
                   <div className="fb-account-strip is-solo">
                     <div className="fb-account-identity">
                       <div className="fb-brand-tile">
-                        <MessageCircle size={18} color="#111827" />
+                        <MessageCircle size={18} color="var(--ink-heading)" />
                       </div>
                       <div className="fb-account-meta">
                         <span className="fb-account-name">{waAccountName || 'WhatsApp Business'}</span>
@@ -3741,7 +3741,7 @@ export default function MetaIntegrationView({ currentUser }) {
                   <div className="fb-account-strip is-solo">
                     <div className="fb-account-identity">
                       <div className="fb-brand-tile is-muted">
-                        <MessageCircle size={18} color="#94a3b8" />
+                        <MessageCircle size={18} color="var(--ink-subtle)" />
                       </div>
                       <div className="fb-account-meta">
                         <span className="fb-account-name">Connect with WhatsApp</span>
@@ -3829,7 +3829,7 @@ export default function MetaIntegrationView({ currentUser }) {
                       </div>
                     ) : waTemplates.length === 0 ? (
                       <div className="fb-empty-state">
-                        <MessageCircle size={22} color="#94a3b8" />
+                        <MessageCircle size={22} color="var(--ink-subtle)" />
                         <p className="fb-empty-text">
                           No message templates synced yet. Click Sync Templates to fetch your approved WhatsApp templates.
                         </p>
@@ -3859,7 +3859,7 @@ export default function MetaIntegrationView({ currentUser }) {
                               <div className="fb-form-row">
                                 <div className="fb-account-identity">
                                   <div className="fb-doc-tile">
-                                    <MessageCircle size={15} color="#475569" />
+                                    <MessageCircle size={15} color="var(--ink-secondary)" />
                                   </div>
                                   <div className="fb-account-meta">
                                     <span className="fb-form-name">{tmpl.name}</span>
@@ -3974,7 +3974,7 @@ export default function MetaIntegrationView({ currentUser }) {
               {/* Select Ad Account Custom Dropdown */}
               <div className="meta-modal-field">
                 <label className="meta-modal-label">Ad Account (for Budget & Spend Tracking)</label>
-                <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '6px' }}>
+                <div style={{ fontSize: '12px', color: 'var(--ink-muted)', marginBottom: '6px' }}>
                   Select the account where you fund your ad campaigns. Your Facebook Page forms are imported below.
                 </div>
                 <CustomDropdown
@@ -4001,12 +4001,12 @@ export default function MetaIntegrationView({ currentUser }) {
                     Lead Forms to Import ({selectedFormIds.length}/{discoveredForms.length})
                   </label>
                   {discoveredForms.length > 0 && (
-                    <label style={{ fontSize: '12px', color: '#1877F2', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', fontWeight: 500 }}>
+                    <label style={{ fontSize: '12px', color: 'var(--brand-meta)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', fontWeight: 500 }}>
                       <input
                         type="checkbox"
                         checked={selectedFormIds.length === discoveredForms.length && discoveredForms.length > 0}
                         onChange={handleSelectAllForms}
-                        style={{ cursor: 'pointer', accentColor: '#1877F2' }}
+                        style={{ cursor: 'pointer', accentColor: 'var(--brand-meta)' }}
                       />
                       Select All
                     </label>
@@ -4014,12 +4014,12 @@ export default function MetaIntegrationView({ currentUser }) {
                 </div>
 
                 {isLoadingForms ? (
-                  <div style={{ padding: '20px', textAlign: 'center', fontSize: '12px', color: '#64748b' }}>
+                  <div style={{ padding: '20px', textAlign: 'center', fontSize: '12px', color: 'var(--ink-muted)' }}>
                     <RefreshCw size={14} className="meta-spin" style={{ display: 'inline', marginRight: '6px' }} />
                     Loading lead forms from Facebook...
                   </div>
                 ) : discoveredForms.length === 0 ? (
-                  <div style={{ padding: '18px', textAlign: 'center', fontSize: '12px', color: '#64748b', background: '#f8fafc', borderRadius: '8px', border: '1px dashed #cbd5e1' }}>
+                  <div style={{ padding: '18px', textAlign: 'center', fontSize: '12px', color: 'var(--ink-muted)', background: 'var(--surface-subtle)', borderRadius: '8px', border: '1px dashed var(--border-strong)' }}>
                     No lead forms found on this Page. You can still connect and create forms later in Meta Ads Manager.
                   </div>
                 ) : (
@@ -4034,10 +4034,10 @@ export default function MetaIntegrationView({ currentUser }) {
                             onChange={() => handleToggleFormCheck(form.id)}
                           />
                           <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontSize: '13px', fontWeight: 500, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                               {form.name || `Form ${form.id}`}
                             </div>
-                            <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <div style={{ fontSize: '12px', color: 'var(--ink-muted)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                               <span>ID: {form.id}</span>
                               {form.status && (
                                 <span className="meta-status-pill">
@@ -4087,7 +4087,7 @@ export default function MetaIntegrationView({ currentUser }) {
           <div className="meta-modal" style={{ maxWidth: '520px' }} onClick={e => e.stopPropagation()}>
             <div className="meta-modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <MessageCircle size={18} color="#25d366" />
+                <MessageCircle size={18} color="var(--brand-wa)" />
                 <h3 className="meta-modal-title">Select WhatsApp Number</h3>
               </div>
               <button
@@ -4100,7 +4100,7 @@ export default function MetaIntegrationView({ currentUser }) {
             </div>
 
             <div className="meta-modal-body">
-              <p style={{ fontSize: '13px', color: '#64748b', marginBottom: '14px', lineHeight: 1.4 }}>
+              <p style={{ fontSize: '13px', color: 'var(--ink-muted)', marginBottom: '14px', lineHeight: 1.4 }}>
                 We discovered multiple WhatsApp Business numbers on your Meta account. Select the phone number to connect to this CRM:
               </p>
 
@@ -4123,22 +4123,22 @@ export default function MetaIntegrationView({ currentUser }) {
                         onChange={() => setSelectedWaAccountKey(key)}
                       />
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: '13px', fontWeight: 500, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--ink-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
                           <span>{acc.verifiedName || acc.wabaName || 'WhatsApp Number'}</span>
                           {isCurrent && (
-                            <span style={{ fontSize: '10px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', padding: '2px 6px', borderRadius: '999px', background: '#e2e8f0', color: '#475569' }}>
+                            <span style={{ fontSize: '10px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', padding: '2px 6px', borderRadius: '999px', background: 'var(--surface-chip)', color: 'var(--ink-secondary)' }}>
                               Current
                             </span>
                           )}
                         </div>
-                        <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <div style={{ fontSize: '12px', color: 'var(--ink-muted)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                           <span>Phone: {acc.displayNumber}</span>
                           <span>•</span>
                           <span>WABA ID: {acc.wabaId}</span>
                           {acc.status && acc.status !== 'VERIFIED' && (
                             <>
                               <span>•</span>
-                              <span style={{ color: '#d97706' }}>{acc.status}</span>
+                              <span style={{ color: 'var(--status-warning-accent)' }}>{acc.status}</span>
                             </>
                           )}
                         </div>
@@ -4168,8 +4168,8 @@ export default function MetaIntegrationView({ currentUser }) {
                   if (chosen) finalizeWhatsAppConnection(chosen, tempWaToken);
                 }}
                 style={{
-                  backgroundColor: selectedWaAccountKey ? '#25D366' : '#cbd5e1',
-                  borderColor: selectedWaAccountKey ? '#25D366' : '#cbd5e1',
+                  backgroundColor: selectedWaAccountKey ? 'var(--brand-wa)' : 'var(--border-strong)',
+                  borderColor: selectedWaAccountKey ? 'var(--brand-wa)' : 'var(--border-strong)',
                   cursor: selectedWaAccountKey ? 'pointer' : 'not-allowed'
                 }}
               >
@@ -4188,7 +4188,7 @@ export default function MetaIntegrationView({ currentUser }) {
             <div className="meta-modal-header">
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <MessageCircle size={20} color="#16a34a" />
+                  <MessageCircle size={20} color="var(--status-wa-accent)" />
                   <h3 className="meta-modal-title">Send WhatsApp Test Message</h3>
                 </div>
                 <p className="meta-modal-subtitle" style={{ marginTop: '4px' }}>
@@ -4243,7 +4243,7 @@ export default function MetaIntegrationView({ currentUser }) {
 
                   <div className="meta-modal-field">
                     <label className="meta-modal-label">
-                      Lead Name <span style={{ fontWeight: 400, color: '#64748b' }}>(for <code>&#123;&#123;1&#125;&#125;</code> placeholder)</span>
+                      Lead Name <span style={{ fontWeight: 400, color: 'var(--ink-muted)' }}>(for <code>&#123;&#123;1&#125;&#125;</code> placeholder)</span>
                     </label>
                     <input
                       type="text"
@@ -4262,7 +4262,7 @@ export default function MetaIntegrationView({ currentUser }) {
                     return (
                       <div className="meta-wa-template-preview-bubble">
                         <div className="meta-wa-bubble-label">
-                          <MessageCircle size={13} color="#166534" />
+                          <MessageCircle size={13} color="var(--status-success-text-dark)" />
                           Template Preview
                         </div>
                         <div className="meta-wa-bubble-text">{previewBody}</div>
@@ -4272,7 +4272,7 @@ export default function MetaIntegrationView({ currentUser }) {
 
                   <div className="meta-modal-field">
                     <label className="meta-modal-label">
-                      Recipient Phone Number <span style={{ color: '#ef4444' }}>*</span>
+                      Recipient Phone Number <span style={{ color: 'var(--status-danger-solid)' }}>*</span>
                     </label>
                     <input
                       type="text"
@@ -4349,15 +4349,15 @@ export default function MetaIntegrationView({ currentUser }) {
             </div>
 
             <div className="meta-modal-body" style={{ padding: '20px' }}>
-              <div style={{ fontSize: '12px', fontWeight: 500, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '8px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 500, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '8px' }}>
                 Template Content
               </div>
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '14px', fontSize: '13px', lineHeight: 1.6, color: '#0f172a', whiteSpace: 'pre-wrap' }}>
+              <div style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border-default)', borderRadius: '8px', padding: '14px', fontSize: '13px', lineHeight: 1.6, color: 'var(--ink-primary)', whiteSpace: 'pre-wrap' }}>
                 {previewingWaTemplate.bodyText || '(No body text defined for this template)'}
               </div>
             </div>
 
-            <div className="meta-modal-footer" style={{ padding: '12px 20px', display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid #f1f5f9' }}>
+            <div className="meta-modal-footer" style={{ padding: '12px 20px', display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid var(--border-faint)' }}>
               <button
                 type="button"
                 className="btn-meta-clean"
@@ -4403,7 +4403,7 @@ export default function MetaIntegrationView({ currentUser }) {
 
               {formImportResult ? (
                 <div className="fb-import-result-box">
-                  <CheckCircle2 size={18} color="#166534" style={{ flexShrink: 0, marginTop: 1 }} />
+                  <CheckCircle2 size={18} color="var(--status-success-text-dark)" style={{ flexShrink: 0, marginTop: 1 }} />
                   <div className="fb-import-result-copy">
                     <span className="fb-import-result-title">Import Complete</span>
                     <span className="fb-import-result-desc">

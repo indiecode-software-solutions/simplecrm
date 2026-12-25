@@ -174,7 +174,7 @@ const DIST_MODE_OPTIONS = [
   { value: 'unassigned', label: 'Unassigned Backlog', sublabel: '(Manual Claim)' }
 ];
 
-const MONO_SHADES = ['#0f172a', '#64748b', '#94a3b8', '#334155', '#cbd5e1'];
+const MONO_SHADES = ['var(--chart-mono-1)', 'var(--chart-mono-3)', 'var(--chart-mono-4)', 'var(--chart-mono-2)', 'var(--chart-mono-5)'];
 
 const getInitials = (name) => {
   if (!name) return 'U';
@@ -2691,13 +2691,13 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
     return (
       <div className="pipeline-view-container">
         <div className="pipeline-view-inner" style={{ textAlign: 'center', padding: '64px 20px' }}>
-          <div style={{ display: 'inline-flex', padding: '16px', background: '#f1f5f9', borderRadius: '50%', marginBottom: '16px', color: '#64748b' }}>
+          <div style={{ display: 'inline-flex', padding: '16px', background: 'var(--surface-muted)', borderRadius: '50%', marginBottom: '16px', color: 'var(--ink-muted)' }}>
             <ShieldAlert size={32} strokeWidth={1.5} />
           </div>
-          <h2 style={{ fontSize: '16px', fontWeight: 600, color: '#0f172a', marginBottom: '6px' }}>
+          <h2 style={{ fontSize: '16px', fontWeight: 600, color: 'var(--ink-primary)', marginBottom: '6px' }}>
             Access Restricted
           </h2>
-          <p style={{ fontSize: '13px', color: '#64748b' }}>
+          <p style={{ fontSize: '13px', color: 'var(--ink-muted)' }}>
             You do not have permission to view or manage pipelines.
           </p>
         </div>
@@ -2717,7 +2717,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
 
           <div className="pipeline-mobile-overview-table-body">
             {pipelines.length === 0 ? (
-              <div style={{ padding: '32px 16px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
+              <div style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: '13px' }}>
                 No {pipelineType === 'cold' ? 'discovery ' : ''}pipelines yet.
               </div>
             ) : (
@@ -2733,7 +2733,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                   <div key={pipe.id} className="pipeline-mobile-overview-row">
                     <div className="pipeline-mobile-overview-left">
                       <div className="pipeline-mobile-overview-icon-box">
-                        <GitFork size={17} strokeWidth={1.75} style={{ color: '#475569' }} />
+                        <GitFork size={17} strokeWidth={1.75} style={{ color: 'var(--ink-secondary)' }} />
                       </div>
                       <div className="pipeline-mobile-overview-info">
                         <div className="pipeline-mobile-overview-name-row">
@@ -3181,10 +3181,10 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                         <div className="pipeline-prop-value-col">
                           {attachedForm ? (
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                              <span style={{ fontSize: 17, fontWeight: 400, color: '#0f172a' }}>
+                              <span style={{ fontSize: 17, fontWeight: 400, color: 'var(--ink-primary)' }}>
                                 {formatFormName(attachedForm)}
                               </span>
-                              <span style={{ fontSize: 13, color: '#64748b' }}>
+                              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                                 ({attachedForm.source === 'website' ? 'Website Form' : 'Meta Form'})
                               </span>
                             </div>
@@ -3238,7 +3238,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                             <span className="pipeline-prop-name">Track Revenue</span>
                           </div>
                           <div className="pipeline-prop-value-col">
-                            <span style={{ fontSize: 13.5, color: '#64748b' }}>
+                            <span style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
                               Prompt for closed deal value on win and count toward revenue &amp; incentives
                             </span>
                           </div>
@@ -3258,8 +3258,8 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                 width: 42,
                                 height: 22,
                                 borderRadius: 6,
-                                border: trackRevenue ? '1px solid #0f172a' : '1px solid #cbd5e1',
-                                background: trackRevenue ? '#0f172a' : '#e2e8f0',
+                                border: trackRevenue ? '1px solid var(--accent-solid)' : '1px solid var(--border-strong)',
+                                background: trackRevenue ? 'var(--accent-solid)' : 'var(--surface-chip)',
                                 position: 'relative',
                                 cursor: canEdit ? 'pointer' : 'default',
                                 padding: 0,
@@ -3275,9 +3275,9 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                   width: 16,
                                   height: 16,
                                   borderRadius: 4,
-                                  background: '#ffffff',
+                                  background: 'var(--surface-card)',
                                   transition: 'left 0.15s ease',
-                                  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.18)'
+                                  boxShadow: 'var(--shadow-switch-thumb)'
                                 }}
                               />
                             </button>
@@ -3310,7 +3310,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                 />
                               </div>
                               <div className="pipeline-prop-action-col">
-                                <span style={{ fontSize: 12, color: '#94a3b8' }}>Prefill</span>
+                                <span style={{ fontSize: 12, color: 'var(--ink-subtle)' }}>Prefill</span>
                               </div>
                             </div>
 
@@ -3322,7 +3322,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                 <span className="pipeline-prop-name">Require Value at Win</span>
                               </div>
                               <div className="pipeline-prop-value-col">
-                                <span style={{ fontSize: 13.5, color: '#64748b' }}>
+                                <span style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
                                   Block marking a lead as Won unless closed value is greater than 0
                                 </span>
                               </div>
@@ -3342,8 +3342,8 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                     width: 42,
                                     height: 22,
                                     borderRadius: 6,
-                                    border: requireDealValue ? '1px solid #0f172a' : '1px solid #cbd5e1',
-                                    background: requireDealValue ? '#0f172a' : '#e2e8f0',
+                                    border: requireDealValue ? '1px solid var(--accent-solid)' : '1px solid var(--border-strong)',
+                                    background: requireDealValue ? 'var(--accent-solid)' : 'var(--surface-chip)',
                                     position: 'relative',
                                     cursor: canEdit ? 'pointer' : 'default',
                                     padding: 0,
@@ -3359,9 +3359,9 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                       width: 16,
                                       height: 16,
                                       borderRadius: 4,
-                                      background: '#ffffff',
+                                      background: 'var(--surface-card)',
                                       transition: 'left 0.15s ease',
-                                      boxShadow: '0 1px 2px rgba(15, 23, 42, 0.18)'
+                                      boxShadow: 'var(--shadow-switch-thumb)'
                                     }}
                                   />
                                 </button>
@@ -3433,10 +3433,10 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                   disabled={!canEdit}
                                 >
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <IconComp size={15} color="#64748b" />
+                                    <IconComp size={15} color="var(--ink-muted)" />
                                     <span style={{ fontWeight: 500 }}>{s.name}</span>
                                   </div>
-                                  {isSelected && <Check size={14} color="#0f172a" strokeWidth={2.5} />}
+                                  {isSelected && <Check size={14} color="var(--ink-primary)" strokeWidth={2.5} />}
                                 </button>
                               );
                             })}
@@ -4289,9 +4289,9 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                   {/* 5. Unassigned Note */}
                   {distMode === 'unassigned' && (
                     <div className="pipeline-general-section">
-                      <div className="pipeline-source-row" style={{ background: '#f8fafc' }}>
+                      <div className="pipeline-source-row" style={{ background: 'var(--surface-subtle)' }}>
                         <div className="pipeline-source-info">
-                          <span className="pipeline-source-name" style={{ color: '#334155' }}>Unassigned Backlog</span>
+                          <span className="pipeline-source-name" style={{ color: 'var(--ink-body)' }}>Unassigned Backlog</span>
                           <div className="pipeline-source-subtext">
                             Incoming leads will enter this pipeline without an assigned representative. Any team member can view and manually claim them.
                           </div>
@@ -4327,7 +4327,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                               <span className="pipeline-prop-name">Automated Sweeps</span>
                             </div>
                             <div className="pipeline-prop-value-col">
-                              <span style={{ fontSize: '15px', color: discoveryConfig?.autopilot_enabled ? '#0f172a' : '#64748b' }}>
+                              <span style={{ fontSize: '15px', color: discoveryConfig?.autopilot_enabled ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
                                 {discoveryConfig?.autopilot_enabled
                                   ? `Next sweep: ${formatNextRunDate(discoveryConfig?.next_run_at)}`
                                   : 'Paused (sweeps only run manually)'}
@@ -4408,7 +4408,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                       cursor: canEdit ? 'pointer' : 'default',
                                       fontSize: 16,
                                       fontWeight: 450,
-                                      color: '#0f172a',
+                                      color: 'var(--ink-primary)',
                                       background: 'transparent',
                                       border: 'none',
                                       padding: '6px 0'
@@ -4480,13 +4480,13 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                   fontWeight: 600,
                                   padding: '4px 10px',
                                   borderRadius: '12px',
-                                  background: (discoveryConfig?.drip_buffer?.length > 0) ? '#ecfdf5' : '#f1f5f9',
-                                  color: (discoveryConfig?.drip_buffer?.length > 0) ? '#059669' : '#64748b'
+                                  background: (discoveryConfig?.drip_buffer?.length > 0) ? 'var(--status-success-bg)' : 'var(--surface-muted)',
+                                  color: (discoveryConfig?.drip_buffer?.length > 0) ? 'var(--status-success-text)' : 'var(--ink-muted)'
                                 }}>
                                   {(discoveryConfig?.drip_buffer?.length || 0)} Prospects Queued
                                 </span>
                                 {discoveryConfig?.drip_buffer?.length > 0 && (
-                                  <span style={{ fontSize: '13px', color: '#64748b' }}>
+                                  <span style={{ fontSize: '13px', color: 'var(--ink-muted)' }}>
                                     ~{Math.ceil(discoveryConfig.drip_buffer.length / (discoveryConfig.batch_size || 25))} sweeps remaining
                                   </span>
                                 )}
@@ -4526,7 +4526,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                       gap: '6px',
                                       fontSize: '13px',
                                       padding: '6px 14px',
-                                      color: '#ef4444'
+                                      color: 'var(--status-danger-solid)'
                                     }}
                                     onClick={handleClearDripBuffer}
                                     disabled={!canEdit}
@@ -4560,7 +4560,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                               <span className="pipeline-prop-name">Exclude Pipeline Leads</span>
                             </div>
                             <div className="pipeline-prop-value-col">
-                              <span style={{ fontSize: '15px', color: '#64748b' }}>
+                              <span style={{ fontSize: '15px', color: 'var(--ink-muted)' }}>
                                 Ignore candidates already discovered in this pipeline
                               </span>
                             </div>
@@ -4586,7 +4586,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                               <span className="pipeline-prop-name">Exclude Inbound Deals</span>
                             </div>
                             <div className="pipeline-prop-value-col">
-                              <span style={{ fontSize: '15px', color: '#64748b' }}>
+                              <span style={{ fontSize: '15px', color: 'var(--ink-muted)' }}>
                                 Ignore active contacts or deals in inbound sales pipelines
                               </span>
                             </div>
@@ -4719,17 +4719,17 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                               </div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                 {isWaActive && (
-                                  <span className="pipeline-auto-badge-pill" style={{ background: '#dcfce7', color: '#166534' }}>
+                                  <span className="pipeline-auto-badge-pill" style={{ background: 'var(--status-success-bg-green)', color: 'var(--status-success-text-dark)' }}>
                                     <MessageCircle size={11} /> WhatsApp
                                   </span>
                                 )}
                                 {isEmailActive && (
-                                  <span className="pipeline-auto-badge-pill" style={{ background: '#e0f2fe', color: '#0369a1' }}>
+                                  <span className="pipeline-auto-badge-pill" style={{ background: 'var(--status-sky-bg)', color: 'var(--status-sky-text)' }}>
                                     <Mail size={11} /> Email
                                   </span>
                                 )}
                                 {isMetaCapiActive && (
-                                  <span className="pipeline-auto-badge-pill" style={{ background: '#eff6ff', color: '#1d4ed8' }}>
+                                  <span className="pipeline-auto-badge-pill" style={{ background: 'var(--status-info-bg)', color: 'var(--status-info-text-hover)' }}>
                                     <svg width="11" height="11" viewBox="0 0 24 24" fill="#1877F2">
                                       <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
                                     </svg>
@@ -4737,7 +4737,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                   </span>
                                 )}
                                 {!isAnyActive && (
-                                  <span style={{ fontSize: '11.5px', color: '#94a3b8' }}>No automations</span>
+                                  <span style={{ fontSize: '11.5px', color: 'var(--ink-subtle)' }}>No automations</span>
                                 )}
                               </div>
                             </div>
@@ -4745,8 +4745,8 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                             {/* WhatsApp Channel Row */}
                             <div className="pipeline-auto-channel-row">
                               <div className="pipeline-auto-channel-info">
-                                <div className="pipeline-auto-channel-icon" style={{ background: '#dcfce7' }}>
-                                  <MessageCircle size={14} color="#166534" />
+                                <div className="pipeline-auto-channel-icon" style={{ background: 'var(--status-success-bg-green)' }}>
+                                  <MessageCircle size={14} color="var(--status-success-text-dark)" />
                                 </div>
                                 <span className="pipeline-auto-channel-name">WhatsApp</span>
                               </div>
@@ -4771,7 +4771,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                     )}
                                   </div>
                                 ) : (
-                                  <span style={{ fontSize: '12.5px', color: '#94a3b8' }}>Disabled</span>
+                                  <span style={{ fontSize: '12.5px', color: 'var(--ink-subtle)' }}>Disabled</span>
                                 )}
 
                                 <button
@@ -4791,8 +4791,8 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                             {/* Email Channel Row */}
                             <div className="pipeline-auto-channel-row">
                               <div className="pipeline-auto-channel-info">
-                                <div className="pipeline-auto-channel-icon" style={{ background: '#e0f2fe' }}>
-                                  <Mail size={14} color="#0369a1" />
+                                <div className="pipeline-auto-channel-icon" style={{ background: 'var(--status-sky-bg)' }}>
+                                  <Mail size={14} color="var(--status-sky-text)" />
                                 </div>
                                 <span className="pipeline-auto-channel-name">Email</span>
                               </div>
@@ -4801,7 +4801,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                 {isEmailActive ? (
                                   <div className="pipeline-auto-select-container">
                                     {emailTemplates.length === 0 ? (
-                                      <span className="stage-auto-no-templates-pill" style={{ background: '#f0f9ff', borderColor: '#bae6fd', color: '#0369a1' }} title="Create templates in Settings → Integrations → Email">
+                                      <span className="stage-auto-no-templates-pill" style={{ background: 'var(--surface-sky-faint)', borderColor: 'var(--status-sky-bg-strong)', color: 'var(--status-sky-text)' }} title="Create templates in Settings → Integrations → Email">
                                         No email templates
                                       </span>
                                     ) : (
@@ -4817,7 +4817,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                     )}
                                   </div>
                                 ) : (
-                                  <span style={{ fontSize: '12.5px', color: '#94a3b8' }}>Disabled</span>
+                                  <span style={{ fontSize: '12.5px', color: 'var(--ink-subtle)' }}>Disabled</span>
                                 )}
 
                                 <button
@@ -4837,7 +4837,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                             {/* Meta Conversions API (CAPI) Channel Row */}
                             <div className="pipeline-auto-channel-row">
                               <div className="pipeline-auto-channel-info">
-                                <div className="pipeline-auto-channel-icon" style={{ background: '#eff6ff' }}>
+                                <div className="pipeline-auto-channel-icon" style={{ background: 'var(--status-info-bg)' }}>
                                   <svg width="14" height="14" viewBox="0 0 24 24" fill="#1877F2">
                                     <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
                                   </svg>
@@ -4859,7 +4859,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                                     />
                                   </div>
                                 ) : (
-                                  <span style={{ fontSize: '12.5px', color: '#94a3b8' }}>Disabled</span>
+                                  <span style={{ fontSize: '12.5px', color: 'var(--ink-subtle)' }}>Disabled</span>
                                 )}
 
                                 <button
@@ -4987,8 +4987,8 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
           <div className="pipeline-discovery-modal" onClick={(e) => e.stopPropagation()}>
             <div className="pipeline-discovery-modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <Compass size={20} strokeWidth={2.2} color="#0f172a" />
-                <h3 style={{ fontSize: 16, fontWeight: 600, color: '#0f172a', margin: 0 }}>
+                <Compass size={20} strokeWidth={2.2} color="var(--ink-primary)" />
+                <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--ink-primary)', margin: 0 }}>
                   {discoveryRunModal.stage === 'running'
                     ? (discoveryRunModal.dryRun ? 'Running Dry Run Preview...' : 'Discovering & Ingesting Leads...')
                     : discoveryRunModal.stage === 'error'
@@ -5000,7 +5000,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                 <button
                   type="button"
                   onClick={() => setDiscoveryRunModal(null)}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, color: '#64748b' }}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, color: 'var(--ink-muted)' }}
                 >
                   <XCircle size={20} />
                 </button>
@@ -5010,19 +5010,19 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
             <div className="pipeline-discovery-modal-body">
               {discoveryRunModal.stage === 'running' && (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 20px', gap: 14 }}>
-                  <RefreshCw size={36} className="spin-icon" color="#0f172a" />
-                  <p style={{ fontSize: 14, color: '#475569', fontWeight: 500, margin: 0 }}>
+                  <RefreshCw size={36} className="spin-icon" color="var(--ink-primary)" />
+                  <p style={{ fontSize: 14, color: 'var(--ink-secondary)', fontWeight: 500, margin: 0 }}>
                     Searching the web, cross-checking duplicates against existing leads & prospects...
                   </p>
                 </div>
               )}
 
               {discoveryRunModal.stage === 'error' && (
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: 16, backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8 }}>
-                  <AlertCircle size={20} color="#dc2626" style={{ flexShrink: 0, marginTop: 2 }} />
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: 16, backgroundColor: 'var(--status-danger-bg)', border: '1px solid var(--status-danger-border)', borderRadius: 8 }}>
+                  <AlertCircle size={20} color="var(--status-danger-text)" style={{ flexShrink: 0, marginTop: 2 }} />
                   <div>
-                    <h5 style={{ margin: '0 0 4px 0', fontSize: 14, fontWeight: 600, color: '#991b1b' }}>Error during discovery run</h5>
-                    <p style={{ margin: 0, fontSize: 13, color: '#b91c1c' }}>{discoveryRunModal.error}</p>
+                    <h5 style={{ margin: '0 0 4px 0', fontSize: 14, fontWeight: 600, color: 'var(--status-danger-text-deep)' }}>Error during discovery run</h5>
+                    <p style={{ margin: 0, fontSize: 13, color: 'var(--status-danger-text-strong)' }}>{discoveryRunModal.error}</p>
                   </div>
                 </div>
               )}
@@ -5031,38 +5031,38 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                 <>
                   {/* Results Summary Pills */}
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
-                    <div style={{ padding: '12px 14px', borderRadius: 8, background: '#f0fdf4', border: '1px solid #bbf7d0', textAlign: 'center' }}>
-                      <div style={{ fontSize: 20, fontWeight: 700, color: '#16a34a' }}>{discoveryRunModal.insertedCount || 0}</div>
-                      <div style={{ fontSize: 11.5, fontWeight: 600, color: '#15803d', textTransform: 'uppercase' }}>
+                    <div style={{ padding: '12px 14px', borderRadius: 8, background: 'var(--status-wa-bg)', border: '1px solid var(--status-wa-border)', textAlign: 'center' }}>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--status-wa-accent)' }}>{discoveryRunModal.insertedCount || 0}</div>
+                      <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--status-success-text-green)', textTransform: 'uppercase' }}>
                         {discoveryRunModal.dryRun ? 'Ready to Ingest' : 'Ingested into Board'}
                       </div>
                     </div>
 
-                    <div style={{ padding: '12px 14px', borderRadius: 8, background: '#fffbeb', border: '1px solid #fde68a', textAlign: 'center' }}>
-                      <div style={{ fontSize: 20, fontWeight: 700, color: '#d97706' }}>{discoveryRunModal.duplicatesCount || 0}</div>
-                      <div style={{ fontSize: 11.5, fontWeight: 600, color: '#b45309', textTransform: 'uppercase' }}>Duplicates Filtered</div>
+                    <div style={{ padding: '12px 14px', borderRadius: 8, background: 'var(--status-warning-bg)', border: '1px solid var(--status-warning-border)', textAlign: 'center' }}>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--status-warning-accent)' }}>{discoveryRunModal.duplicatesCount || 0}</div>
+                      <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--status-warning-text-muted)', textTransform: 'uppercase' }}>Duplicates Filtered</div>
                     </div>
 
-                    <div style={{ padding: '12px 14px', borderRadius: 8, background: '#eff6ff', border: '1px solid #bfdbfe', textAlign: 'center' }}>
-                      <div style={{ fontSize: 20, fontWeight: 700, color: '#2563eb' }}>{discoveryRunModal.enrichedCount || 0}</div>
-                      <div style={{ fontSize: 11.5, fontWeight: 600, color: '#1d4ed8', textTransform: 'uppercase' }}>Enriched Records</div>
+                    <div style={{ padding: '12px 14px', borderRadius: 8, background: 'var(--status-info-bg)', border: '1px solid var(--status-info-border-strong)', textAlign: 'center' }}>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--status-info-text)' }}>{discoveryRunModal.enrichedCount || 0}</div>
+                      <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--status-info-text-hover)', textTransform: 'uppercase' }}>Enriched Records</div>
                     </div>
                   </div>
 
                   {/* Duplicates Filtered Details (if any) */}
                   {discoveryRunModal.duplicatesList && discoveryRunModal.duplicatesList.length > 0 && (
                     <div style={{ marginTop: 8 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: '#334155', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <ShieldAlert size={15} color="#d97706" />
+                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-body)', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <ShieldAlert size={15} color="var(--status-warning-accent)" />
                         <span>Duplicates Blocked ({discoveryRunModal.duplicatesList.length})</span>
                       </div>
-                      <div style={{ maxHeight: 150, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 8, padding: 8, display: 'flex', flexDirection: 'column', gap: 6, background: '#fafafa' }}>
+                      <div style={{ maxHeight: 150, overflowY: 'auto', border: '1px solid var(--border-default)', borderRadius: 8, padding: 8, display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--surface-subtle-alt)' }}>
                         {discoveryRunModal.duplicatesList.map((dup, idx) => (
-                          <div key={idx} style={{ fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', background: '#ffffff', border: '1px solid #f1f5f9', borderRadius: 6 }}>
-                            <span style={{ fontWeight: 600, color: '#0f172a' }}>
+                          <div key={idx} style={{ fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', background: 'var(--surface-card)', border: '1px solid var(--border-faint)', borderRadius: 6 }}>
+                            <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
                               {dup.candidate?.name} {dup.candidate?.company ? `(${dup.candidate.company})` : (dup.candidate?.custom_fields?.persona ? `(${dup.candidate.custom_fields.persona})` : '')}
                             </span>
-                            <span style={{ color: '#d97706', fontSize: 11.5, fontWeight: 500 }}>{dup.reason}</span>
+                            <span style={{ color: 'var(--status-warning-accent)', fontSize: 11.5, fontWeight: 500 }}>{dup.reason}</span>
                           </div>
                         ))}
                       </div>
@@ -5071,22 +5071,22 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
 
                   {/* Clean Discovered Leads */}
                   <div style={{ marginTop: 8 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: '#334155', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <CheckCircle2 size={15} color="#16a34a" />
+                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-body)', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <CheckCircle2 size={15} color="var(--status-wa-accent)" />
                       <span>{discoveryRunModal.dryRun ? 'Candidate Prospects to Ingest' : 'Successfully Ingested Prospects'} ({discoveryRunModal.readyToInsert?.length || 0})</span>
                     </div>
-                    <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 8, padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid var(--border-default)', borderRadius: 8, padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
                       {(discoveryRunModal.readyToInsert || []).map((lead, idx) => (
-                        <div key={idx} style={{ fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6 }}>
+                        <div key={idx} style={{ fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', background: 'var(--surface-subtle)', border: '1px solid var(--border-default)', borderRadius: 6 }}>
                           <div>
-                            <span style={{ fontWeight: 600, color: '#0f172a' }}>{lead.name}</span>
-                            <span style={{ color: '#64748b', marginLeft: 8 }}>
+                            <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{lead.name}</span>
+                            <span style={{ color: 'var(--ink-muted)', marginLeft: 8 }}>
                               {lead.custom_fields?.target_mode === 'b2c' || (!lead.company && !lead.custom_fields?.company)
                                 ? ((lead.custom_fields?.persona || lead.custom_fields?.interest) ? `• ${lead.custom_fields.persona || lead.custom_fields.interest}` : (lead.custom_fields?.location ? `• ${lead.custom_fields.location}` : ''))
                                 : `${(lead.company || lead.custom_fields?.company || '')} ${lead.custom_fields?.designation ? `• ${lead.custom_fields.designation}` : ''}`}
                             </span>
                           </div>
-                          <span style={{ color: '#0f172a', fontWeight: 500, fontSize: 11.5 }}>{lead.phone || lead.email || 'Verified'}</span>
+                          <span style={{ color: 'var(--ink-primary)', fontWeight: 500, fontSize: 11.5 }}>{lead.phone || lead.email || 'Verified'}</span>
                         </div>
                       ))}
                     </div>

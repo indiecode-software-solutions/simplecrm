@@ -41,8 +41,8 @@ function SquareSwitch({ checked, onClick, ariaLabel }) {
         width: 44,
         height: 24,
         borderRadius: 6,
-        border: checked ? '1px solid #0f172a' : '1px solid #cbd5e1',
-        background: checked ? '#0f172a' : '#e2e8f0',
+        border: checked ? '1px solid var(--accent-solid)' : '1px solid var(--border-strong)',
+        background: checked ? 'var(--accent-solid)' : 'var(--surface-chip)',
         position: 'relative',
         cursor: 'pointer',
         transition: 'background-color 0.15s ease, border-color 0.15s ease',
@@ -58,9 +58,9 @@ function SquareSwitch({ checked, onClick, ariaLabel }) {
           width: 18,
           height: 18,
           borderRadius: 4,
-          background: '#ffffff',
+          background: 'var(--surface-card)',
           transition: 'left 0.15s ease',
-          boxShadow: '0 1px 2px rgba(15, 23, 42, 0.18)'
+          boxShadow: 'var(--shadow-switch-thumb)'
         }}
       />
     </button>
@@ -225,7 +225,7 @@ export default function SettingsGeneralView({ currentUser }) {
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
           >
             <span className="lead-admin-list-head-cell" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Flame size={14} strokeWidth={2.2} style={{ color: '#ea580c' }} />
+              <Flame size={14} strokeWidth={2.2} style={{ color: 'var(--status-hot-solid)' }} />
               Lead Cards
             </span>
             <span
@@ -239,7 +239,7 @@ export default function SettingsGeneralView({ currentUser }) {
               }}
             >
               {savedSection === 'lead-cards' ? (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#15803d', fontWeight: 600 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--status-success-text-green)', fontWeight: 600 }}>
                   <Check size={13} strokeWidth={2.5} />
                   Saved
                 </span>
@@ -253,7 +253,7 @@ export default function SettingsGeneralView({ currentUser }) {
             <div className="lead-admin-row">
               <div className="lead-admin-field">Hot Lead Indicator</div>
               <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
-                <span style={{ fontSize: 13, color: '#64748b' }}>
+                <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                   Show a flame icon on newly created leads in the entry stage
                 </span>
                 <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
@@ -270,15 +270,15 @@ export default function SettingsGeneralView({ currentUser }) {
               <div className="lead-admin-row">
                 <div className="lead-admin-field">Freshness Window</div>
                 <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
-                  <span style={{ fontSize: 13, color: '#64748b' }}>
+                  <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                     Leads created within this window show the flame
                   </span>
                   <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
                     <div
                       style={{
                         display: 'inline-flex',
-                        background: '#f8fafc',
-                        border: '1px solid #e2e8f0',
+                        background: 'var(--surface-subtle)',
+                        border: '1px solid var(--border-default)',
                         padding: 3,
                         borderRadius: 7,
                         gap: 3,
@@ -299,8 +299,8 @@ export default function SettingsGeneralView({ currentUser }) {
                               fontWeight: active ? 600 : 500,
                               borderRadius: 5,
                               border: 'none',
-                              background: active ? '#0f172a' : 'transparent',
-                              color: active ? '#ffffff' : '#475569',
+                              background: active ? 'var(--accent-solid)' : 'transparent',
+                              color: active ? 'var(--accent-on-solid)' : 'var(--ink-secondary)',
                               cursor: 'pointer',
                               transition: 'all 0.15s ease'
                             }}
@@ -318,7 +318,7 @@ export default function SettingsGeneralView({ currentUser }) {
             <div className="lead-admin-row">
               <div className="lead-admin-field">Compact Cards</div>
               <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
-                <span style={{ fontSize: 13, color: '#64748b' }}>
+                <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                   Tighter spacing and smaller text so more leads fit on each board column
                 </span>
                 <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
@@ -334,7 +334,7 @@ export default function SettingsGeneralView({ currentUser }) {
             <div className="lead-admin-row">
               <div className="lead-admin-field">Card Timestamps</div>
               <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
-                <span style={{ fontSize: 13, color: '#64748b' }}>
+                <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                   Show the created date and time in the card footer
                 </span>
                 <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
@@ -356,7 +356,7 @@ export default function SettingsGeneralView({ currentUser }) {
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
           >
             <span className="lead-admin-list-head-cell" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Zap size={14} strokeWidth={2.2} style={{ color: '#0f172a' }} />
+              <Zap size={14} strokeWidth={2.2} style={{ color: 'var(--ink-primary)' }} />
               Performance
             </span>
             <span
@@ -370,7 +370,7 @@ export default function SettingsGeneralView({ currentUser }) {
               }}
             >
               {savedSection === 'performance' ? (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#15803d', fontWeight: 600 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--status-success-text-green)', fontWeight: 600 }}>
                   <Check size={13} strokeWidth={2.5} />
                   Saved
                 </span>
@@ -384,7 +384,7 @@ export default function SettingsGeneralView({ currentUser }) {
             <div className="lead-admin-row">
               <div className="lead-admin-field">Reduced Animations</div>
               <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
-                <span style={{ fontSize: 13, color: '#64748b' }}>
+                <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                   Stop UI animations and transitions for smoother performance on low-end devices
                 </span>
                 <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
@@ -407,7 +407,7 @@ export default function SettingsGeneralView({ currentUser }) {
               style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
             >
               <span className="lead-admin-list-head-cell" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Smartphone size={14} strokeWidth={2.2} style={{ color: '#0f172a' }} />
+                <Smartphone size={14} strokeWidth={2.2} style={{ color: 'var(--ink-primary)' }} />
                 Mobile Feedback
               </span>
               <span
@@ -421,7 +421,7 @@ export default function SettingsGeneralView({ currentUser }) {
                 }}
               >
                 {savedSection === 'feedback' ? (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#15803d', fontWeight: 600 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--status-success-text-green)', fontWeight: 600 }}>
                     <Check size={13} strokeWidth={2.5} />
                     Saved
                   </span>
@@ -435,7 +435,7 @@ export default function SettingsGeneralView({ currentUser }) {
               <div className="lead-admin-row">
                 <div className="lead-admin-field">Haptic Feedback</div>
                 <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
-                  <span style={{ fontSize: 13, color: '#64748b' }}>
+                  <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                     Vibrate when tapping buttons and actions
                   </span>
                   <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
@@ -451,7 +451,7 @@ export default function SettingsGeneralView({ currentUser }) {
               <div className="lead-admin-row">
                 <div className="lead-admin-field">Tap Sounds</div>
                 <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
-                  <span style={{ fontSize: 13, color: '#64748b' }}>
+                  <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                     Play a click sound when tapping buttons and actions
                   </span>
                   <div style={{ width: 170, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
@@ -475,7 +475,7 @@ export default function SettingsGeneralView({ currentUser }) {
               style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
             >
               <span className="lead-admin-list-head-cell" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Bell size={14} strokeWidth={2.2} style={{ color: '#0f172a' }} />
+                <Bell size={14} strokeWidth={2.2} style={{ color: 'var(--ink-primary)' }} />
                 Notifications
               </span>
               <span
@@ -489,7 +489,7 @@ export default function SettingsGeneralView({ currentUser }) {
                 }}
               >
                 {savedSection === 'notifications' ? (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#15803d', fontWeight: 600 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--status-success-text-green)', fontWeight: 600 }}>
                     <Check size={13} strokeWidth={2.5} />
                     Saved
                   </span>
@@ -506,13 +506,13 @@ export default function SettingsGeneralView({ currentUser }) {
                 </div>
                 <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
                   <div>
-                    <div style={{ fontSize: 13, color: '#64748b' }}>
+                    <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                       {isNative
                         ? 'Push and reminder alerts on this device'
                         : 'Desktop alerts while this tab is open'}
                     </div>
                     {notifPerm === 'denied' && (
-                      <div style={{ fontSize: 12, color: '#dc2626', marginTop: 3 }}>
+                      <div style={{ fontSize: 12, color: 'var(--status-danger-text)', marginTop: 3 }}>
                         {isNative
                           ? 'Blocked in Android settings.'
                           : 'Blocked by browser — allow in site settings.'}
@@ -567,10 +567,10 @@ export default function SettingsGeneralView({ currentUser }) {
                           onClick={() => handleToggleCategory(cat.key)}
                         >
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 500, color: '#0f172a' }}>
+                            <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ink-primary)' }}>
                               {cat.label}
                             </div>
-                            <div style={{ fontSize: 12, fontWeight: 400, color: '#64748b', marginTop: 1 }}>
+                            <div style={{ fontSize: 12, fontWeight: 400, color: 'var(--ink-muted)', marginTop: 1 }}>
                               {cat.description}
                             </div>
                           </div>
@@ -594,7 +594,7 @@ export default function SettingsGeneralView({ currentUser }) {
           </div>
         )}
 
-        <div style={{ margin: '14px 4px 0', fontSize: 12, color: '#94a3b8', lineHeight: 1.5 }}>
+        <div style={{ margin: '14px 4px 0', fontSize: 12, color: 'var(--ink-subtle)', lineHeight: 1.5 }}>
           General settings sync to your profile and apply across signed-in devices.
         </div>
       </div>

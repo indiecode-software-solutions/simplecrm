@@ -769,7 +769,7 @@ export default function SettingsDailyReportView({ currentUser }) {
         </div>
 
         {error && (
-          <div style={{ padding: '10px 12px', borderRadius: 8, background: '#fef2f2', color: '#b91c1c', fontSize: 13 }}>
+          <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--status-danger-bg)', color: 'var(--status-danger-text-strong)', fontSize: 13 }}>
             {error}
           </div>
         )}

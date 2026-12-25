@@ -25,9 +25,9 @@ import { getActiveCompany } from '../lib/tenant';
 import '../styles/analytics.css';
 
 // Minimalist Monochrome Palette strictly: black, slate, and gray tones
-const MONO_PALETTE = ['#0f172a', '#334155', '#64748b', '#94a3b8', '#cbd5e1'];
+const MONO_PALETTE = ['var(--chart-mono-1)', 'var(--chart-mono-2)', 'var(--chart-mono-3)', 'var(--chart-mono-4)', 'var(--chart-mono-5)'];
 
-const STAGE_PALETTE = ['#0f172a', '#334155', '#475569', '#64748b', '#94a3b8', '#cbd5e1', '#1e293b', '#6b7280'];
+const STAGE_PALETTE = ['var(--chart-mono-1)', 'var(--chart-mono-2)', 'var(--chart-stage-3)', 'var(--chart-mono-3)', 'var(--chart-mono-4)', 'var(--chart-mono-5)', 'var(--chart-stage-7)', 'var(--chart-stage-8)'];
 
 /**
  * High-performance progressive animation hook powered by requestAnimationFrame.
@@ -351,7 +351,7 @@ function CalloutCircleChart({
         labelX,
         labelY,
         textAnchor,
-        color: val === 0 ? '#cbd5e1' : item.color || MONO_PALETTE[index % MONO_PALETTE.length],
+        color: val === 0 ? 'var(--chart-mono-5)' : item.color || MONO_PALETTE[index % MONO_PALETTE.length],
         showLeader,
         leaderOpacity,
         pct: total > 0 ? ((val / total) * 100).toFixed(1) : '0'
@@ -534,7 +534,7 @@ function CalloutCircleChart({
                     y1={y1}
                     x2={x2}
                     y2={y2}
-                    stroke="#ffffff"
+                    stroke="var(--surface-card)"
                     strokeWidth="1.5"
                     strokeLinecap="round"
                   />
@@ -561,7 +561,7 @@ function CalloutCircleChart({
                   <polyline
                     points={`${slice.p1.x},${slice.p1.y} ${slice.p2.x},${slice.p2.y} ${slice.p3.x},${slice.p3.y}`}
                     fill="none"
-                    stroke={hoveredIndex === i ? '#0f172a' : '#94a3b8'}
+                    stroke={hoveredIndex === i ? 'var(--chart-mono-1)' : 'var(--chart-mono-4)'}
                     strokeWidth={hoveredIndex === i ? 1.5 : 1}
                   />
                   <text
@@ -569,7 +569,7 @@ function CalloutCircleChart({
                     y={slice.labelY}
                     textAnchor={slice.textAnchor}
                     className="analytics-callout-text"
-                    fill={hoveredIndex === i ? '#0f172a' : '#334155'}
+                    fill={hoveredIndex === i ? 'var(--chart-mono-1)' : 'var(--chart-mono-2)'}
                     fontWeight={hoveredIndex === i ? 700 : 600}
                   >
                     {slice.formattedValue || slice.value}
@@ -740,7 +740,7 @@ function RadialRunwayGauge({
           <path
             d={bgPath}
             fill="none"
-            stroke="#f1f5f9"
+            stroke="var(--chart-grid-faint)"
             strokeWidth="12"
             strokeLinecap="round"
           />
@@ -749,7 +749,7 @@ function RadialRunwayGauge({
           <path
             d={fillPath}
             fill="none"
-            stroke="#0f172a"
+            stroke="var(--chart-mono-1)"
             strokeWidth="12"
             strokeLinecap="round"
           />
@@ -761,14 +761,14 @@ function RadialRunwayGauge({
               y={104}
               textAnchor="middle"
               style={{
-                fill: '#0f172a',
+                fill: 'var(--chart-mono-1)',
                 fontVariantNumeric: 'tabular-nums',
                 letterSpacing: '-0.02em'
               }}
             >
               <tspan style={{ fontSize: '34px', fontWeight: 700 }}>{numDisplay}</tspan>
               {unitDisplay && (
-                <tspan dx="4" style={{ fontSize: '17px', fontWeight: 600, fill: '#64748b' }}>
+                <tspan dx="4" style={{ fontSize: '17px', fontWeight: 600, fill: 'var(--chart-mono-3)' }}>
                   {unitDisplay}
                 </tspan>
               )}
@@ -780,7 +780,7 @@ function RadialRunwayGauge({
               style={{
                 fontSize: '10px',
                 fontWeight: 600,
-                fill: '#94a3b8',
+                fill: 'var(--chart-mono-4)',
                 letterSpacing: '0.08em',
                 textTransform: 'uppercase'
               }}
@@ -794,7 +794,7 @@ function RadialRunwayGauge({
               style={{
                 fontSize: '9.5px',
                 fontWeight: 500,
-                fill: '#94a3b8'
+                fill: 'var(--chart-mono-4)'
               }}
             >
               (Approx)
@@ -804,14 +804,14 @@ function RadialRunwayGauge({
           {/* Leader Lines and Callouts */}
           <g style={{ opacity: leaderOpacity, transition: 'opacity 0.2s ease' }}>
             {/* Anchor Dots on Arc */}
-            <circle cx={leftPoint.x} cy={leftPoint.y} r="3.5" fill="#0f172a" />
-            <circle cx={rightPoint.x} cy={rightPoint.y} r="3.5" fill="#0f172a" />
+            <circle cx={leftPoint.x} cy={leftPoint.y} r="3.5" fill="var(--chart-mono-1)" />
+            <circle cx={rightPoint.x} cy={rightPoint.y} r="3.5" fill="var(--chart-mono-1)" />
 
             {/* Left Callout: Available Balance */}
             <polyline
               points={`${leftPoint.x},${leftPoint.y} ${leftP2.x},${leftP2.y} ${leftP3.x},${leftP3.y}`}
               fill="none"
-              stroke="#64748b"
+              stroke="var(--chart-mono-3)"
               strokeWidth="1.2"
               strokeDasharray="2.5 2.5"
             />
@@ -819,7 +819,7 @@ function RadialRunwayGauge({
               x={leftP3.x - 6}
               y={174}
               textAnchor="end"
-              style={{ fontSize: '12px', fontWeight: 700, fill: '#0f172a', fontVariantNumeric: 'tabular-nums' }}
+              style={{ fontSize: '12px', fontWeight: 700, fill: 'var(--chart-mono-1)', fontVariantNumeric: 'tabular-nums' }}
             >
               {formatCurrency ? formatCurrency(availableBalance) : `₹${availableBalance}`}
             </text>
@@ -827,7 +827,7 @@ function RadialRunwayGauge({
               x={leftP3.x - 6}
               y={188}
               textAnchor="end"
-              style={{ fontSize: '10.5px', fontWeight: 500, fill: '#64748b' }}
+              style={{ fontSize: '10.5px', fontWeight: 500, fill: 'var(--chart-mono-3)' }}
             >
               Available Balance
             </text>
@@ -836,7 +836,7 @@ function RadialRunwayGauge({
             <polyline
               points={`${rightPoint.x},${rightPoint.y} ${rightP2.x},${rightP2.y} ${rightP3.x},${rightP3.y}`}
               fill="none"
-              stroke="#64748b"
+              stroke="var(--chart-mono-3)"
               strokeWidth="1.2"
               strokeDasharray="2.5 2.5"
             />
@@ -844,7 +844,7 @@ function RadialRunwayGauge({
               x={rightP3.x + 6}
               y={174}
               textAnchor="start"
-              style={{ fontSize: '12px', fontWeight: 700, fill: '#0f172a', fontVariantNumeric: 'tabular-nums' }}
+              style={{ fontSize: '12px', fontWeight: 700, fill: 'var(--chart-mono-1)', fontVariantNumeric: 'tabular-nums' }}
             >
               ₹{Math.round(dailyBurn).toLocaleString('en-IN')}/day
             </text>
@@ -852,7 +852,7 @@ function RadialRunwayGauge({
               x={rightP3.x + 6}
               y={188}
               textAnchor="start"
-              style={{ fontSize: '10.5px', fontWeight: 500, fill: '#64748b' }}
+              style={{ fontSize: '10.5px', fontWeight: 500, fill: 'var(--chart-mono-3)' }}
             >
               {burnRateLabel}
             </text>
@@ -1131,12 +1131,12 @@ export default function AnalyticsView({
       return pipelines.map((p, idx) => ({
         id: p.id,
         name: p.name,
-        color: MONO_PALETTE[idx % MONO_PALETTE.length] || '#0f172a'
+        color: MONO_PALETTE[idx % MONO_PALETTE.length] || 'var(--chart-mono-1)'
       }));
     }
     return [
-      { id: 'cloud_kitchen', name: 'Cloud Kitchen', color: '#0f172a' },
-      { id: 'kiosk', name: 'KiosK', color: '#94a3b8' }
+      { id: 'cloud_kitchen', name: 'Cloud Kitchen', color: 'var(--chart-mono-1)' },
+      { id: 'kiosk', name: 'KiosK', color: 'var(--chart-mono-4)' }
     ];
   }, [pipelines]);
 
@@ -1269,7 +1269,7 @@ export default function AnalyticsView({
         name,
         value: count,
         formattedValue: String(count),
-        color: count === 0 ? '#cbd5e1' : MONO_PALETTE[index % MONO_PALETTE.length]
+        color: count === 0 ? 'var(--chart-mono-5)' : MONO_PALETTE[index % MONO_PALETTE.length]
       }));
   }, [leads, pipelineList, pipelineMap, defaultName]);
 
@@ -1302,14 +1302,14 @@ export default function AnalyticsView({
     });
 
     const items = [
-      { name: 'Meta Ads', value: metaCount, color: '#0f172a' },
-      { name: 'Website Forms', value: webCount, color: '#334155' },
-      { name: 'Direct / Organic', value: directCount, color: '#64748b' },
-      { name: 'CSV Imports', value: csvCount, color: '#94a3b8' }
+      { name: 'Meta Ads', value: metaCount, color: 'var(--chart-mono-1)' },
+      { name: 'Website Forms', value: webCount, color: 'var(--chart-mono-2)' },
+      { name: 'Direct / Organic', value: directCount, color: 'var(--chart-mono-3)' },
+      { name: 'CSV Imports', value: csvCount, color: 'var(--chart-mono-4)' }
     ].filter((item) => item.value > 0);
 
     if (items.length === 0) {
-      return [{ name: 'Meta Ads', value: 0, color: '#cbd5e1' }];
+      return [{ name: 'Meta Ads', value: 0, color: 'var(--chart-mono-5)' }];
     }
 
     return items.map((item) => ({
@@ -2003,12 +2003,12 @@ export default function AnalyticsView({
         >
           <defs>
             <linearGradient id="monochromeAreaGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#0f172a" stopOpacity="0.12" />
-              <stop offset="100%" stopColor="#0f172a" stopOpacity="0.0" />
+              <stop offset="0%" stopColor="var(--chart-mono-1)" stopOpacity="0.12" />
+              <stop offset="100%" stopColor="var(--chart-mono-1)" stopOpacity="0.0" />
             </linearGradient>
             <linearGradient id="spendAreaGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.08" />
-              <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.0" />
+              <stop offset="0%" stopColor="var(--chart-spend-line)" stopOpacity="0.08" />
+              <stop offset="100%" stopColor="var(--chart-spend-line)" stopOpacity="0.0" />
             </linearGradient>
             <clipPath id="graphRevealClip">
               <rect x="0" y="0" width={chartWidth * Math.min(timelineProgress, 1)} height={chartHeight + 10} />
@@ -2016,10 +2016,10 @@ export default function AnalyticsView({
           </defs>
 
           {/* Grid horizontal guidelines */}
-          <line x1="20" y1="20" x2={chartWidth - 20} y2="20" stroke="#e2e8f0" strokeDasharray="3 3" />
-          <line x1="20" y1="65" x2={chartWidth - 20} y2="65" stroke="#e2e8f0" strokeDasharray="3 3" />
-          <line x1="20" y1="110" x2={chartWidth - 20} y2="110" stroke="#e2e8f0" strokeDasharray="3 3" />
-          <line x1="20" y1={chartHeight - 20} x2={chartWidth - 20} y2={chartHeight - 20} stroke="#cbd5e1" />
+          <line x1="20" y1="20" x2={chartWidth - 20} y2="20" stroke="var(--chart-grid)" strokeDasharray="3 3" />
+          <line x1="20" y1="65" x2={chartWidth - 20} y2="65" stroke="var(--chart-grid)" strokeDasharray="3 3" />
+          <line x1="20" y1="110" x2={chartWidth - 20} y2="110" stroke="var(--chart-grid)" strokeDasharray="3 3" />
+          <line x1="20" y1={chartHeight - 20} x2={chartWidth - 20} y2={chartHeight - 20} stroke="var(--chart-axis)" />
 
           {/* Secondary Area Fill (Spend) */}
           {isGlobal && adBudget && spendSvgPathArea && (
@@ -2034,7 +2034,7 @@ export default function AnalyticsView({
             <path
               d={spendSvgPathLine}
               fill="none"
-              stroke="#3b82f6"
+              stroke="var(--chart-spend-line)"
               strokeWidth="2"
               strokeDasharray="4 3"
               strokeLinecap="round"
@@ -2048,7 +2048,7 @@ export default function AnalyticsView({
             <path
               d={svgPathLine}
               fill="none"
-              stroke="#0f172a"
+              stroke="var(--chart-mono-1)"
               strokeWidth="2.5"
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -2063,7 +2063,7 @@ export default function AnalyticsView({
               y1={20}
               x2={hoveredPoint.x}
               y2={chartHeight - 20}
-              stroke="#0f172a"
+              stroke="var(--chart-mono-1)"
               strokeWidth="1"
               strokeDasharray="3 3"
             />
@@ -2080,8 +2080,8 @@ export default function AnalyticsView({
                 cx={pt.x}
                 cy={pt.spendY}
                 r={isHovered ? 5.5 : 3}
-                fill={isHovered ? '#3b82f6' : '#ffffff'}
-                stroke={isHovered ? '#ffffff' : '#3b82f6'}
+                fill={isHovered ? 'var(--chart-spend-line)' : 'var(--surface-card)'}
+                stroke={isHovered ? 'var(--surface-card)' : 'var(--chart-spend-line)'}
                 strokeWidth={isHovered ? 2 : 1.5}
                 style={{
                   transition: 'all 0.15s ease',
@@ -2102,8 +2102,8 @@ export default function AnalyticsView({
                 cx={pt.x}
                 cy={pt.y}
                 r={isHovered ? 6 : 3.5}
-                fill={isHovered ? '#0f172a' : '#ffffff'}
-                stroke={isHovered ? '#ffffff' : '#0f172a'}
+                fill={isHovered ? 'var(--chart-mono-1)' : 'var(--surface-card)'}
+                stroke={isHovered ? 'var(--surface-card)' : 'var(--chart-mono-1)'}
                 strokeWidth={isHovered ? 2.5 : 2}
                 style={{
                   transition: 'all 0.15s ease',
@@ -2153,7 +2153,7 @@ export default function AnalyticsView({
                   left: `${(pt.x / chartWidth) * 100}%`,
                   visibility: show ? 'visible' : 'hidden',
                   fontWeight: isHovered ? 700 : 500,
-                  color: isHovered ? '#0f172a' : '#94a3b8'
+                  color: isHovered ? 'var(--chart-mono-1)' : 'var(--chart-mono-4)'
                 }}
               >
                 {pt.label}
@@ -2245,10 +2245,10 @@ export default function AnalyticsView({
                   style={{
                     height: `${currentHeight}%`,
                     backgroundColor: isHovered
-                      ? '#0f172a'
+                      ? 'var(--chart-mono-1)'
                       : item.count > 0
-                        ? '#334155'
-                        : '#cbd5e1'
+                        ? 'var(--chart-mono-2)'
+                        : 'var(--chart-mono-5)'
                   }}
                 />
               </div>
@@ -2431,7 +2431,7 @@ export default function AnalyticsView({
           <tbody>
             {repPerformanceData.length === 0 ? (
               <tr>
-                <td colSpan="7" style={{ textAlign: 'center', padding: '24px', color: '#94a3b8' }}>
+                <td colSpan="7" style={{ textAlign: 'center', padding: '24px', color: 'var(--chart-mono-4)' }}>
                   No representative records found yet.
                 </td>
               </tr>
@@ -2608,8 +2608,8 @@ export default function AnalyticsView({
         <div
           className="analytics-chart-card"
           style={{
-            background: '#ffffff',
-            border: '1px solid #e2e8f0',
+            background: 'var(--surface-card)',
+            border: '1px solid var(--border-default)',
             borderRadius: 14,
             padding: 20,
             marginTop: 18
@@ -2617,14 +2617,14 @@ export default function AnalyticsView({
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
             <div>
-              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600, color: '#0f172a' }}>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600, color: 'var(--chart-mono-1)' }}>
                 Revenue &amp; Incentives
               </h3>
-              <p style={{ margin: '2px 0 0', fontSize: 12.5, color: '#64748b' }}>
+              <p style={{ margin: '2px 0 0', fontSize: 12.5, color: 'var(--chart-mono-3)' }}>
                 Calculated from won deals by close date using each rep&apos;s snapshotted commission rate.
               </p>
             </div>
-            <div style={{ display: 'inline-flex', background: '#f1f5f9', padding: 3, borderRadius: 8, gap: 2 }}>
+            <div style={{ display: 'inline-flex', background: 'var(--surface-muted)', padding: 3, borderRadius: 8, gap: 2 }}>
               {[
                 { id: 'this_month', label: 'This Month' },
                 { id: 'last_month', label: 'Last Month' },
@@ -2643,8 +2643,8 @@ export default function AnalyticsView({
                       fontWeight: active ? 600 : 500,
                       borderRadius: 6,
                       border: 'none',
-                      background: active ? '#0f172a' : 'transparent',
-                      color: active ? '#ffffff' : '#475569',
+                      background: active ? 'var(--chart-mono-1)' : 'transparent',
+                      color: active ? 'var(--accent-on-solid)' : 'var(--ink-secondary)',
                       cursor: 'pointer'
                     }}
                   >
@@ -2656,35 +2656,35 @@ export default function AnalyticsView({
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginBottom: 16 }}>
-            <div style={{ padding: '12px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: 11.5, color: '#64748b' }}>Closed Revenue</div>
-              <div style={{ fontSize: 20, fontWeight: 600, color: '#0f172a', marginTop: 2 }}>
+            <div style={{ padding: '12px 14px', borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border-default)' }}>
+              <div style={{ fontSize: 11.5, color: 'var(--chart-mono-3)' }}>Closed Revenue</div>
+              <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--chart-mono-1)', marginTop: 2 }}>
                 {formatMoney(incentiveSummary.totalClosedRevenue, activeCurrency)}
               </div>
             </div>
-            <div style={{ padding: '12px 14px', borderRadius: 10, background: '#f0fdf4', border: '1px solid #bbf7d0' }}>
-              <div style={{ fontSize: 11.5, color: '#166534' }}>Total Incentives</div>
-              <div style={{ fontSize: 20, fontWeight: 600, color: '#15803d', marginTop: 2 }}>
+            <div style={{ padding: '12px 14px', borderRadius: 10, background: 'var(--status-wa-bg)', border: '1px solid var(--status-wa-border)' }}>
+              <div style={{ fontSize: 11.5, color: 'var(--status-success-text-dark)' }}>Total Incentives</div>
+              <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--status-success-text-green)', marginTop: 2 }}>
                 {formatMoney(incentiveSummary.totalIncentivePayout, activeCurrency)}
               </div>
             </div>
-            <div style={{ padding: '12px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: 11.5, color: '#64748b' }}>Won Deals</div>
-              <div style={{ fontSize: 20, fontWeight: 600, color: '#0f172a', marginTop: 2 }}>
+            <div style={{ padding: '12px 14px', borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border-default)' }}>
+              <div style={{ fontSize: 11.5, color: 'var(--chart-mono-3)' }}>Won Deals</div>
+              <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--chart-mono-1)', marginTop: 2 }}>
                 {incentiveSummary.totalDeals}
               </div>
             </div>
           </div>
 
           {incentiveSummary.rows.length === 0 ? (
-            <div style={{ padding: '20px 12px', textAlign: 'center', fontSize: 13, color: '#94a3b8' }}>
+            <div style={{ padding: '20px 12px', textAlign: 'center', fontSize: 13, color: 'var(--chart-mono-4)' }}>
               No closed revenue deals in this period yet.
             </div>
           ) : (
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                 <thead>
-                  <tr style={{ borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#64748b', fontSize: 11.5 }}>
+                  <tr style={{ borderBottom: '1px solid var(--border-default)', textAlign: 'left', color: 'var(--chart-mono-3)', fontSize: 11.5 }}>
                     <th style={{ padding: '8px 10px' }}>Rep</th>
                     <th style={{ padding: '8px 10px', textAlign: 'right' }}>Won Deals</th>
                     <th style={{ padding: '8px 10px', textAlign: 'right' }}>Closed Revenue</th>
@@ -2694,16 +2694,16 @@ export default function AnalyticsView({
                 </thead>
                 <tbody>
                   {incentiveSummary.rows.map((row) => (
-                    <tr key={row.key} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '10px', fontWeight: 500, color: '#0f172a' }}>{row.name}</td>
-                      <td style={{ padding: '10px', textAlign: 'right', color: '#334155' }}>{row.dealsWon}</td>
-                      <td style={{ padding: '10px', textAlign: 'right', fontWeight: 500, color: '#0f172a' }}>
+                    <tr key={row.key} style={{ borderBottom: '1px solid var(--border-faint)' }}>
+                      <td style={{ padding: '10px', fontWeight: 500, color: 'var(--chart-mono-1)' }}>{row.name}</td>
+                      <td style={{ padding: '10px', textAlign: 'right', color: 'var(--chart-mono-2)' }}>{row.dealsWon}</td>
+                      <td style={{ padding: '10px', textAlign: 'right', fontWeight: 500, color: 'var(--chart-mono-1)' }}>
                         {formatMoney(row.closedRevenue, activeCurrency)}
                       </td>
-                      <td style={{ padding: '10px', textAlign: 'right', color: '#64748b' }}>
+                      <td style={{ padding: '10px', textAlign: 'right', color: 'var(--chart-mono-3)' }}>
                         {Array.from(row.rates).map((r) => `${r}%`).join(', ')}
                       </td>
-                      <td style={{ padding: '10px', textAlign: 'right', fontWeight: 600, color: '#15803d' }}>
+                      <td style={{ padding: '10px', textAlign: 'right', fontWeight: 600, color: 'var(--status-success-text-green)' }}>
                         {formatMoney(row.incentivePayout, activeCurrency)}
                       </td>
                     </tr>

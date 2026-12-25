@@ -643,7 +643,7 @@ export default function MasterAdminShell({ session, onLogout }) {
                                         <button
                                           type="button"
                                           className="master-manage-btn"
-                                          style={{ color: '#dc2626', borderColor: '#fecaca', padding: '5px 8px' }}
+                                          style={{ color: 'var(--status-danger-text)', borderColor: 'var(--status-danger-border)', padding: '5px 8px' }}
                                           title={`Delete ${comp.name}`}
                                           disabled={deletingCompanyId === comp.id}
                                           onClick={() => handleDeleteWorkspace(comp)}
@@ -974,12 +974,12 @@ export default function MasterAdminShell({ session, onLogout }) {
                                     </div>
                                   )}
                                   {s.missing_features && (
-                                    <span style={{ fontSize: 12, color: '#09090b' }}>
+                                    <span style={{ fontSize: 12, color: 'var(--ink-strong)' }}>
                                       <strong>Build Next:</strong> {s.missing_features}
                                     </span>
                                   )}
                                   {(s.feedback_notes || s.feedback_note) && (
-                                    <span style={{ fontSize: 12, color: '#525252' }}>
+                                    <span style={{ fontSize: 12, color: 'var(--ink-neutral-secondary)' }}>
                                       {s.feedback_notes || s.feedback_note}
                                     </span>
                                   )}

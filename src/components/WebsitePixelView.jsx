@@ -430,7 +430,7 @@ export default function WebsitePixelView() {
           <div className="fb-account-strip">
             <div className="fb-account-identity">
               <div className="fb-brand-tile">
-                <Activity size={18} color="#111827" />
+                <Activity size={18} color="var(--ink-heading)" />
               </div>
               <div className="fb-account-meta">
                 <span className="fb-account-name">Website Activity Pixel</span>
@@ -527,7 +527,7 @@ export default function WebsitePixelView() {
 
               {analytics.topPages.length === 0 ? (
                 <div className="fb-empty-state">
-                  <Globe size={22} color="#94a3b8" />
+                  <Globe size={22} color="var(--ink-subtle)" />
                   <p className="fb-empty-text">No page views recorded today yet.</p>
                 </div>
               ) : (
@@ -563,7 +563,7 @@ export default function WebsitePixelView() {
 
               {analytics.topSources.length === 0 ? (
                 <div className="fb-empty-state">
-                  <Compass size={22} color="#94a3b8" />
+                  <Compass size={22} color="var(--ink-subtle)" />
                   <p className="fb-empty-text">No traffic sources recorded yet.</p>
                 </div>
               ) : (
@@ -612,7 +612,7 @@ export default function WebsitePixelView() {
 
             {events.length === 0 ? (
               <div className="fb-empty-state">
-                <Activity size={22} color="#94a3b8" />
+                <Activity size={22} color="var(--ink-subtle)" />
                 <p className="fb-empty-text">
                   No events recorded yet. Install your pixel snippet or fire a sample event to
                   verify the stream.
@@ -689,7 +689,7 @@ export default function WebsitePixelView() {
             <div className="meta-modal-header">
               <div>
                 <div className="website-modal-title-row">
-                  <Code size={20} color="#111827" />
+                  <Code size={20} color="var(--ink-heading)" />
                   <h3 className="meta-modal-title">Install Website Pixel</h3>
                 </div>
                 <p className="meta-modal-subtitle" style={{ marginTop: '4px' }}>

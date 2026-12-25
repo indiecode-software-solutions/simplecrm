@@ -403,7 +403,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
     <div className="admin-view-container">
       <div className="admin-view-inner" style={{ maxWidth: 1100 }}>
         {error && (
-          <div style={{ padding: '10px 12px', borderRadius: 8, background: '#fef2f2', color: '#b91c1c', fontSize: 13 }}>
+          <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--status-danger-bg)', color: 'var(--status-danger-text-strong)', fontSize: 13 }}>
             {error}
           </div>
         )}
@@ -531,7 +531,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
 
                   <div className="lead-admin-row">
                     <div className="lead-admin-field">Official Email Address</div>
-                    <div className="lead-admin-val" style={{ color: '#64748b', padding: '16px 22px' }}>
+                    <div className="lead-admin-val" style={{ color: 'var(--ink-muted)', padding: '16px 22px' }}>
                       {email || '—'}
                     </div>
                   </div>
@@ -614,7 +614,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                             size={14}
                             style={{
                               flexShrink: 0,
-                              color: '#64748b',
+                              color: 'var(--ink-muted)',
                               transform: isTzOpen ? 'rotate(180deg)' : 'rotate(0deg)',
                               transition: 'transform 0.15s ease'
                             }}
@@ -632,10 +632,10 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                               maxWidth: 320,
                               maxHeight: 240,
                               overflowY: 'auto',
-                              background: '#ffffff',
-                              border: '1px solid #e2e8f0',
+                              background: 'var(--surface-card)',
+                              border: '1px solid var(--border-default)',
                               borderRadius: 10,
-                              boxShadow: '0 10px 25px rgba(15, 23, 42, 0.12)',
+                              boxShadow: 'var(--shadow-popover-menu)',
                               padding: 4,
                               zIndex: 50,
                               boxSizing: 'border-box'
@@ -680,8 +680,8 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                                     padding: '8px 10px',
                                     borderRadius: 7,
                                     border: 'none',
-                                    background: isSelected ? '#f8fafc' : 'transparent',
-                                    color: '#0f172a',
+                                    background: isSelected ? 'var(--surface-subtle)' : 'transparent',
+                                    color: 'var(--ink-primary)',
                                     fontSize: 13,
                                     fontWeight: isSelected ? 500 : 400,
                                     fontFamily: 'inherit',
@@ -692,7 +692,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                     {opt.label}
                                   </span>
-                                  {isSelected && <Check size={14} style={{ flexShrink: 0, color: '#0f172a' }} />}
+                                  {isSelected && <Check size={14} style={{ flexShrink: 0, color: 'var(--ink-primary)' }} />}
                                 </button>
                               );
                             })}
@@ -746,7 +746,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                             gap: 8,
                             cursor: 'pointer',
                             textAlign: 'left',
-                            color: bloodGroup ? '#111827' : '#9ca3af'
+                            color: bloodGroup ? 'var(--ink-heading)' : 'var(--ink-placeholder-gray)'
                           }}
                         >
                           <span>{bloodGroup || 'Select blood group'}</span>
@@ -754,7 +754,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                             size={14}
                             style={{
                               flexShrink: 0,
-                              color: '#64748b',
+                              color: 'var(--ink-muted)',
                               transform: isBgOpen ? 'rotate(180deg)' : 'rotate(0deg)',
                               transition: 'transform 0.15s ease'
                             }}
@@ -769,10 +769,10 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                               top: 'calc(100% + 10px)',
                               left: -8,
                               width: 180,
-                              background: '#ffffff',
-                              border: '1px solid #e2e8f0',
+                              background: 'var(--surface-card)',
+                              border: '1px solid var(--border-default)',
                               borderRadius: 10,
-                              boxShadow: '0 10px 25px rgba(15, 23, 42, 0.12)',
+                              boxShadow: 'var(--shadow-popover-menu)',
                               padding: 4,
                               zIndex: 50,
                               boxSizing: 'border-box'
@@ -817,8 +817,8 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                                     padding: '8px 10px',
                                     borderRadius: 7,
                                     border: 'none',
-                                    background: isSelected ? '#f8fafc' : 'transparent',
-                                    color: '#0f172a',
+                                    background: isSelected ? 'var(--surface-subtle)' : 'transparent',
+                                    color: 'var(--ink-primary)',
                                     fontSize: 13,
                                     fontWeight: isSelected ? 500 : 400,
                                     fontFamily: 'inherit',
@@ -827,7 +827,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                                   }}
                                 >
                                   <span>{bg}</span>
-                                  {isSelected && <Check size={14} style={{ flexShrink: 0, color: '#0f172a' }} />}
+                                  {isSelected && <Check size={14} style={{ flexShrink: 0, color: 'var(--ink-primary)' }} />}
                                 </button>
                               );
                             })}
@@ -889,7 +889,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                         placeholder="Share a short bio, working hours, or role notes..."
                         rows={5}
                       />
-                      <span style={{ fontSize: 11, color: '#94a3b8', textAlign: 'right', marginTop: 6 }}>
+                      <span style={{ fontSize: 11, color: 'var(--ink-subtle)', textAlign: 'right', marginTop: 6 }}>
                         {bio.length}/200
                       </span>
                     </div>
@@ -1011,10 +1011,10 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                             />
                           </defs>
                           <g className="profile-id-wave-parallax">
-                            <use href="#profile-id-gentle-wave" x="0" y="0" fill="rgba(15, 23, 42, 0.12)" />
-                            <use href="#profile-id-gentle-wave" x="42" y="3" fill="rgba(15, 23, 42, 0.24)" />
-                            <use href="#profile-id-gentle-wave" x="86" y="5" fill="rgba(15, 23, 42, 0.45)" />
-                            <use href="#profile-id-gentle-wave" x="24" y="7" fill="#0f172a" />
+                            <use href="#profile-id-gentle-wave" x="0" y="0" fill="var(--profile-wave-1)" />
+                            <use href="#profile-id-gentle-wave" x="42" y="3" fill="var(--profile-wave-2)" />
+                            <use href="#profile-id-gentle-wave" x="86" y="5" fill="var(--profile-wave-3)" />
+                            <use href="#profile-id-gentle-wave" x="24" y="7" fill="var(--profile-wave-4)" />
                           </g>
                         </svg>
                       </div>
@@ -1031,7 +1031,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                             margin: 0,
                             fontSize: 12.5,
                             lineHeight: 1.5,
-                            color: '#475569',
+                            color: 'var(--ink-secondary)',
                             textAlign: bio.trim() ? 'left' : 'center',
                             overflowWrap: 'break-word'
                           }}
@@ -1043,9 +1043,9 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                           style={{
                             marginTop: 14,
                             paddingTop: 12,
-                            borderTop: '1px solid #f1f5f9',
+                            borderTop: '1px solid var(--border-faint)',
                             fontSize: 13,
-                            color: '#475569',
+                            color: 'var(--ink-secondary)',
                             display: 'flex',
                             flexDirection: 'column',
                             gap: 8,
@@ -1053,30 +1053,30 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                           }}
                         >
                           <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 13 }}>
-                            <span style={{ fontWeight: 500, color: '#0f172a' }}>Date of Birth</span>
-                            <span style={{ color: '#94a3b8' }}>:</span>
-                            <span style={{ color: '#64748b' }}>{formatDob(dateOfBirth)}</span>
+                            <span style={{ fontWeight: 500, color: 'var(--ink-primary)' }}>Date of Birth</span>
+                            <span style={{ color: 'var(--ink-subtle)' }}>:</span>
+                            <span style={{ color: 'var(--ink-muted)' }}>{formatDob(dateOfBirth)}</span>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 13 }}>
-                            <span style={{ fontWeight: 500, color: '#0f172a' }}>Blood Group</span>
-                            <span style={{ color: '#94a3b8' }}>:</span>
-                            <span style={{ color: '#64748b' }}>{bloodGroup || '—'}</span>
+                            <span style={{ fontWeight: 500, color: 'var(--ink-primary)' }}>Blood Group</span>
+                            <span style={{ color: 'var(--ink-subtle)' }}>:</span>
+                            <span style={{ color: 'var(--ink-muted)' }}>{bloodGroup || '—'}</span>
                           </div>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                            <span style={{ fontWeight: 500, color: '#0f172a', fontSize: 12.5 }}>Personal Email</span>
-                            <span style={{ color: '#64748b', wordBreak: 'break-word' }}>
+                            <span style={{ fontWeight: 500, color: 'var(--ink-primary)', fontSize: 12.5 }}>Personal Email</span>
+                            <span style={{ color: 'var(--ink-muted)', wordBreak: 'break-word' }}>
                               {personalEmail.trim() || '—'}
                             </span>
                           </div>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                            <span style={{ fontWeight: 500, color: '#0f172a', fontSize: 12.5 }}>Personal Phone</span>
-                            <span style={{ color: '#64748b', wordBreak: 'break-word' }}>
+                            <span style={{ fontWeight: 500, color: 'var(--ink-primary)', fontSize: 12.5 }}>Personal Phone</span>
+                            <span style={{ color: 'var(--ink-muted)', wordBreak: 'break-word' }}>
                               {personalPhone.trim() || '—'}
                             </span>
                           </div>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                            <span style={{ fontWeight: 500, color: '#0f172a', fontSize: 12.5 }}>Address</span>
-                            <span style={{ color: '#64748b', wordBreak: 'break-word' }}>
+                            <span style={{ fontWeight: 500, color: 'var(--ink-primary)', fontSize: 12.5 }}>Address</span>
+                            <span style={{ color: 'var(--ink-muted)', wordBreak: 'break-word' }}>
                               {(() => {
                                 const loc = [city.trim(), stateName.trim()].filter(Boolean).join(', ');
                                 if (loc && pincode.trim()) return `${loc} - ${pincode.trim()}`;
@@ -1166,7 +1166,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                     height: PREVIEW_SIZE,
                     borderRadius: 14,
                     overflow: 'hidden',
-                    background: '#0f172a',
+                    background: 'var(--accent-solid)',
                     cursor: 'grab',
                     userSelect: 'none',
                     touchAction: 'none'
@@ -1218,8 +1218,8 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                       position: 'absolute',
                       inset: 0,
                       borderRadius: '50%',
-                      boxShadow: '0 0 0 999px rgba(15, 23, 42, 0.55)',
-                      border: '2px solid rgba(255, 255, 255, 0.85)',
+                      boxShadow: 'var(--crop-mask-shadow)',
+                      border: '2px solid var(--crop-mask-border)',
                       pointerEvents: 'none'
                     }}
                   />
@@ -1234,9 +1234,9 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                       width: 28,
                       height: 28,
                       borderRadius: 6,
-                      border: '1px solid #e2e8f0',
-                      background: '#ffffff',
-                      color: '#475569',
+                      border: '1px solid var(--border-default)',
+                      background: 'var(--surface-card)',
+                      color: 'var(--ink-secondary)',
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -1253,7 +1253,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                     value={cropZoom}
                     onChange={(e) => handleZoomChange(e.target.value)}
                     aria-label="Zoom level"
-                    style={{ flex: 1, accentColor: '#0f172a', cursor: 'pointer' }}
+                    style={{ flex: 1, accentColor: 'var(--accent-solid)', cursor: 'pointer' }}
                   />
                   <button
                     type="button"
@@ -1263,9 +1263,9 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                       width: 28,
                       height: 28,
                       borderRadius: 6,
-                      border: '1px solid #e2e8f0',
-                      background: '#ffffff',
-                      color: '#475569',
+                      border: '1px solid var(--border-default)',
+                      background: 'var(--surface-card)',
+                      color: 'var(--ink-secondary)',
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -1275,7 +1275,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                     <ZoomIn size={14} />
                   </button>
                 </div>
-                <span style={{ fontSize: 12, color: '#64748b', marginTop: -8 }}>
+                <span style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: -8 }}>
                   Drag to reposition · Scroll or slide to zoom
                 </span>
               </div>
@@ -1283,8 +1283,8 @@ export default function SettingsProfileView({ currentUser, companyName }) {
               <div
                 style={{
                   padding: '14px 24px',
-                  borderTop: '1px solid #e2e8f0',
-                  background: '#f8fafc',
+                  borderTop: '1px solid var(--border-default)',
+                  background: 'var(--surface-subtle)',
                   display: 'flex',
                   justifyContent: 'flex-end',
                   gap: 8

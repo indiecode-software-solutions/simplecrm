@@ -2,7 +2,7 @@
 .security-upgrade-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.65);
+  background: var(--surface-overlay-strong);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   display: flex;
@@ -19,9 +19,9 @@
 }
 
 .security-upgrade-card {
-  background: #ffffff;
+  background: var(--surface-elevated);
   border-radius: 14px;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--shadow-modal);
   width: 100%;
   max-width: 440px;
   overflow: hidden;
@@ -44,7 +44,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--border-faint);
 }
 
 .security-header-top {
@@ -59,8 +59,8 @@
   height: 32px;
   border-radius: 8px;
   border: none;
-  background-color: var(--color-gray-100, #f0f0f0);
-  color: #111827;
+  background-color: var(--surface-gray-100-mono);
+  color: var(--ink-heading);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -71,33 +71,33 @@
 }
 
 .security-modal-close-btn:hover {
-  background-color: #e5e7eb;
-  color: #000000;
+  background-color: var(--border-subtle);
+  color: var(--ink-black);
 }
 
 .security-icon-badge {
   width: 44px;
   height: 44px;
   border-radius: 12px;
-  background: #eff6ff;
-  border: 1px solid #dbeafe;
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #2563eb;
+  color: var(--status-info-text);
 }
 
 .security-upgrade-title {
   font-size: 18px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--ink-primary);
   margin: 0;
   letter-spacing: -0.01em;
 }
 
 .security-upgrade-subtitle {
   font-size: 13px;
-  color: #64748b;
+  color: var(--ink-muted);
   margin: 0;
   line-height: 1.5;
 }
@@ -118,7 +118,7 @@
 .security-input-label {
   font-size: 12px;
   font-weight: 500;
-  color: #334155;
+  color: var(--ink-body);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -133,19 +133,19 @@
   width: 100%;
   height: 40px;
   padding: 0 40px 0 12px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   font-size: 14px;
-  color: #0f172a;
-  background: #ffffff;
+  color: var(--ink-primary);
+  background: var(--surface-input);
   outline: none;
   transition: all 0.15s ease;
   box-sizing: border-box;
 }
 
 .security-text-input:focus {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+  border-color: var(--status-info-text);
+  box-shadow: 0 0 0 2px var(--status-info-ring);
 }
 
 .security-eye-btn {
@@ -153,7 +153,7 @@
   right: 10px;
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: var(--ink-subtle);
   cursor: pointer;
   padding: 4px;
   display: flex;
@@ -164,13 +164,13 @@
 }
 
 .security-eye-btn:hover {
-  color: #334155;
+  color: var(--ink-body);
 }
 
 .security-error-banner {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #dc2626;
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+  color: var(--status-danger-text);
   padding: 10px 14px;
   border-radius: 8px;
   font-size: 12.5px;
@@ -179,8 +179,8 @@
 
 .security-upgrade-footer {
   padding: 16px 24px;
-  background: #f8fafc;
-  border-top: 1px solid #f1f5f9;
+  background: var(--surface-subtle);
+  border-top: 1px solid var(--border-faint);
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -190,7 +190,7 @@
 .security-btn-skip {
   background: transparent;
   border: none;
-  color: #64748b;
+  color: var(--ink-muted);
   font-size: 13px;
   font-weight: 500;
   padding: 8px 14px;
@@ -200,14 +200,14 @@
 }
 
 .security-btn-skip:hover {
-  background: #e2e8f0;
-  color: #0f172a;
+  background: var(--surface-chip);
+  color: var(--ink-primary);
 }
 
 .security-btn-save {
-  background: #0f172a;
-  border: 1px solid #0f172a;
-  color: #ffffff;
+  background: var(--accent-solid);
+  border: 1px solid var(--accent-solid);
+  color: var(--accent-on-solid);
   font-size: 13px;
   font-weight: 500;
   padding: 8px 18px;
@@ -220,8 +220,8 @@
 }
 
 .security-btn-save:hover:not(:disabled) {
-  background: #1e293b;
-  border-color: #1e293b;
+  background: var(--accent-solid-hover);
+  border-color: var(--accent-solid-hover);
 }
 
 .security-btn-save:disabled {
@@ -244,25 +244,25 @@
 }
 
 .admin-auth-badge.is-secured {
-  background: #ecfdf5;
-  color: #065f46;
-  border: 1px solid #a7f3d0;
+  background: var(--status-success-bg);
+  color: var(--status-success-text-strong);
+  border: 1px solid var(--status-success-border);
 }
 
 .admin-auth-badge.is-secured:hover {
-  background: #d1fae5;
-  border-color: #6ee7b7;
+  background: var(--status-success-bg-hover);
+  border-color: var(--status-success-border-hover);
 }
 
 .admin-auth-badge.is-legacy {
-  background: #fffbeb;
-  color: #92400e;
-  border: 1px solid #fde68a;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-text);
+  border: 1px solid var(--status-warning-border);
 }
 
 .admin-auth-badge.is-legacy:hover {
-  background: #fef3c7;
-  border-color: #fcd34d;
+  background: var(--status-warning-bg-strong);
+  border-color: var(--status-warning-border-hover);
 }
 
 /* Quick password generator button */
@@ -276,7 +276,7 @@
 .admin-pwd-generate-btn {
   background: transparent;
   border: none;
-  color: #2563eb;
+  color: var(--status-info-text);
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
@@ -290,7 +290,7 @@
 
 .admin-pwd-generate-btn:hover {
   text-decoration: underline;
-  color: #1d4ed8;
+  color: var(--status-info-text-hover);
 }
 
 
@@ -305,7 +305,7 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(10, 10, 10, 0.45);
+  background: var(--surface-overlay-mono);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   animation: forgotBackdropFade 0.2s ease-out;
@@ -320,9 +320,9 @@
   width: 100%;
   max-width: 400px;
   padding: 24px;
-  background: #ffffff;
+  background: var(--surface-elevated);
   border-radius: 20px;
-  box-shadow: 0 32px 70px -30px rgba(15, 23, 42, 0.38);
+  box-shadow: var(--shadow-modal-soft);
   box-sizing: border-box;
   animation: forgotCardIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -354,7 +354,7 @@
   margin: 0;
   font-size: 20px;
   font-weight: var(--font-weight-medium);
-  color: #0f172a;
+  color: var(--ink-primary);
   line-height: 1.25;
   letter-spacing: -0.02em;
 }
@@ -368,7 +368,7 @@
   font-size: 13px;
   font-weight: var(--font-weight-regular);
   line-height: 1.45;
-  color: #8492a6;
+  color: var(--ink-subtle-blue);
   letter-spacing: 0.01em;
 }
 
@@ -383,7 +383,7 @@
   border: none;
   border-radius: 10px;
   background: transparent;
-  color: #64748b;
+  color: var(--ink-muted);
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
   -webkit-tap-highlight-color: transparent;
@@ -391,8 +391,8 @@
 
 .forgot-password-close-btn:hover,
 .forgot-password-close-btn:active {
-  background: #f4f5f6;
-  color: #0f172a;
+  background: var(--surface-hover-subtle);
+  color: var(--ink-primary);
 }
 
 .forgot-password-body {
@@ -419,7 +419,7 @@
   font-weight: var(--font-weight-medium);
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: #64748b;
+  color: var(--ink-muted);
   user-select: none;
 }
 
@@ -428,11 +428,11 @@
   height: 52px;
   padding: 0 16px;
   box-sizing: border-box;
-  border: 1px solid #d8dde4;
+  border: 1px solid var(--border-input-filled);
   border-radius: 14px;
-  background: #eff1f4;
-  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
-  color: #0f172a;
+  background: var(--surface-input-filled);
+  box-shadow: var(--shadow-input-inset);
+  color: var(--ink-primary);
   font-size: 15px;
   font-weight: var(--font-weight-regular);
   font-family: inherit;
@@ -441,19 +441,19 @@
 }
 
 .forgot-input::placeholder {
-  color: #9ca3af;
+  color: var(--ink-placeholder-gray);
   font-weight: var(--font-weight-regular);
 }
 
 .forgot-input:hover {
-  background: #e8ebef;
-  border-color: #cdd4dd;
+  background: var(--surface-input-filled-hover);
+  border-color: var(--border-input-filled-hover);
 }
 
 .forgot-input:focus {
-  background: #ffffff;
-  border-color: #0f172a;
-  box-shadow: 0 0 0 4px rgba(15, 23, 42, 0.08);
+  background: var(--surface-input);
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 4px var(--border-focus-ring);
 }
 
 .forgot-input:disabled {
@@ -493,20 +493,20 @@
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: #64748b;
+  color: var(--ink-muted);
   cursor: pointer;
   transition: color 0.15s ease;
 }
 
 .forgot-eye-btn:hover {
-  color: #0f172a;
+  color: var(--ink-primary);
 }
 
 .forgot-resend-btn {
   padding: 0;
   border: none;
   background: transparent;
-  color: #64748b;
+  color: var(--ink-muted);
   font-size: 12px;
   font-weight: var(--font-weight-regular);
   cursor: pointer;
@@ -514,7 +514,7 @@
 }
 
 .forgot-resend-btn:hover {
-  color: #0f172a;
+  color: var(--ink-primary);
   text-decoration: underline;
 }
 
@@ -525,10 +525,10 @@
 
 .forgot-error-banner {
   padding: 11px 14px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  background: #fafafa;
-  color: #0f172a;
+  background: var(--surface-subtle-alt);
+  color: var(--ink-primary);
   font-size: 12.5px;
   line-height: 1.45;
 }
@@ -538,22 +538,22 @@
   flex-direction: column;
   gap: 8px;
   padding: 14px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  background: #f8f9fa;
+  background: var(--surface-notice);
 }
 
 .forgot-admin-notice-title {
   font-size: 12px;
   font-weight: var(--font-weight-medium);
-  color: #0f172a;
+  color: var(--ink-primary);
 }
 
 .forgot-admin-notice-text {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.5;
-  color: #475569;
+  color: var(--ink-secondary);
 }
 
 .forgot-admin-contact {
@@ -563,14 +563,14 @@
   gap: 6px;
   padding: 9px 12px;
   border-radius: 10px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
   font-size: 12.5px;
-  color: #0f172a;
+  color: var(--ink-primary);
 }
 
 .forgot-admin-contact span {
-  color: #64748b;
+  color: var(--ink-muted);
 }
 
 .forgot-actions {
@@ -601,25 +601,25 @@
   padding: 0 16px;
   border: none;
   background: transparent;
-  color: #525252;
+  color: var(--ink-neutral-secondary);
 }
 
 .forgot-btn-secondary:hover:not(:disabled),
 .forgot-btn-secondary:active:not(:disabled) {
-  background: #f4f5f6;
-  color: #0f172a;
+  background: var(--surface-hover-subtle);
+  color: var(--ink-primary);
 }
 
 .forgot-btn-primary {
   padding: 0 20px;
   border: none;
-  background: #0f172a;
-  color: #ffffff;
-  box-shadow: 0 12px 24px -16px rgba(15, 23, 42, 0.55);
+  background: var(--accent-solid);
+  color: var(--accent-on-solid);
+  box-shadow: var(--shadow-btn-elevated);
 }
 
 .forgot-btn-primary:hover:not(:disabled) {
-  background: #1e293b;
+  background: var(--accent-solid-hover);
 }
 
 .forgot-btn-primary:active:not(:disabled) {
@@ -650,7 +650,7 @@
 }
 
 .forgot-success-icon {
-  color: #0f172a;
+  color: var(--ink-primary);
   margin-bottom: 12px;
 }
 
@@ -658,14 +658,14 @@
   margin: 0 0 5px;
   font-size: 15px;
   font-weight: var(--font-weight-medium);
-  color: #0f172a;
+  color: var(--ink-primary);
 }
 
 .forgot-success p {
   margin: 0;
   font-size: 13px;
   font-weight: var(--font-weight-regular);
-  color: #8492a6;
+  color: var(--ink-subtle-blue);
 }
 
 @media (max-width: 600px) {

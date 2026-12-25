@@ -127,7 +127,7 @@ export default function TrialExpiredPaywall({ currentUser, company, onActivated,
 
         <div className="billing-paywall-body">
           {successMessage && (
-            <div className="billing-info-banner" style={{ borderColor: '#a7f3d0', background: '#ecfdf5', color: '#065f46', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className="billing-info-banner" style={{ borderColor: 'var(--status-success-border)', background: 'var(--status-success-bg)', color: 'var(--status-success-text-strong)', display: 'flex', alignItems: 'center', gap: 8 }}>
               <CheckCircle2 size={16} />
               <span>{successMessage}</span>
             </div>
@@ -144,10 +144,10 @@ export default function TrialExpiredPaywall({ currentUser, company, onActivated,
               <div className="billing-summary-box">
                 <div className="billing-stepper-row">
                   <div>
-                    <div style={{ fontSize: 13.5, fontWeight: 600, color: '#09090b' }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-strong)' }}>
                       Team Seats Required
                     </div>
-                    <div style={{ fontSize: 12, color: '#71717a', marginTop: 2 }}>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted-zinc)', marginTop: 2 }}>
                       Minimum {minSeats} seat{minSeats > 1 ? 's' : ''} (currently active members)
                     </div>
                   </div>
@@ -201,7 +201,7 @@ export default function TrialExpiredPaywall({ currentUser, company, onActivated,
 
               <div className="billing-field-row">
                 <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: '#3f3f46', marginBottom: 4 }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--ink-zinc-700)', marginBottom: 4 }}>
                     Company / Billing Name (Optional)
                   </label>
                   <input
@@ -213,7 +213,7 @@ export default function TrialExpiredPaywall({ currentUser, company, onActivated,
                   />
                 </div>
                 <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: '#3f3f46', marginBottom: 4 }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--ink-zinc-700)', marginBottom: 4 }}>
                     GSTIN (Optional)
                   </label>
                   <input
@@ -247,11 +247,11 @@ export default function TrialExpiredPaywall({ currentUser, company, onActivated,
             </>
           ) : (
             <div className="billing-summary-box">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#09090b', fontWeight: 600, fontSize: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--ink-strong)', fontWeight: 600, fontSize: 14 }}>
                 <Lock size={16} />
                 <span>Billing Manager Action Required</span>
               </div>
-              <p style={{ margin: 0, fontSize: 13, color: '#52525b', lineHeight: 1.5 }}>
+              <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-zinc-secondary)', lineHeight: 1.5 }}>
                 All your CRM leads, deals, and conversation history remain safely preserved. Ask your workspace billing manager
                 {liveCompany?.owner_email ? ` (${liveCompany.owner_email})` : ''} to complete plan activation.
               </p>

@@ -86,7 +86,7 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
             <input type="password" name="fake_password_sink" style={{ display: 'none' }} tabIndex={-1} autoComplete="off" />
 
             {successNotification && (
-              <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', padding: '12px 14px', borderRadius: '8px', fontSize: '13px', marginBottom: '20px', lineHeight: 1.4 }}>
+              <div style={{ background: 'var(--status-success-bg)', border: '1px solid var(--status-success-border)', color: 'var(--status-success-text-strong)', padding: '12px 14px', borderRadius: '8px', fontSize: '13px', marginBottom: '20px', lineHeight: 1.4 }}>
                 {successNotification}
               </div>
             )}

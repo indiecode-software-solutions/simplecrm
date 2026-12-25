@@ -249,7 +249,7 @@ export default function AutomationsView({ currentUser }) {
 
                   <div className="automations-skeleton-flow">
                     <Skeleton width="90px" height="13px" borderRadius="3px" />
-                    <span style={{ color: '#cbd5e1', fontSize: '11px' }}>──▶</span>
+                    <span style={{ color: 'var(--border-strong)', fontSize: '11px' }}>──▶</span>
                     <Skeleton width="130px" height="13px" borderRadius="3px" />
                   </div>
                 </div>
@@ -279,18 +279,18 @@ export default function AutomationsView({ currentUser }) {
               bottom: 24,
               right: 28,
               zIndex: 9999,
-              backgroundColor: '#111827',
-              color: '#ffffff',
+              backgroundColor: 'var(--accent-dark)',
+              color: 'var(--accent-on-solid)',
               padding: '8px 16px',
               borderRadius: '4px',
               fontSize: '12.5px',
-              boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+              boxShadow: 'var(--shadow-toast-dark)',
               display: 'flex',
               alignItems: 'center',
               gap: 8
             }}
           >
-            <Check size={14} style={{ color: '#10b981' }} />
+            <Check size={14} style={{ color: 'var(--status-success-solid)' }} />
             <span>{toast.message}</span>
           </div>
         )}
@@ -325,7 +325,7 @@ export default function AutomationsView({ currentUser }) {
                 <div className="hub-flow-snippet">
                   <Zap size={13} />
                   <span>New Lead Added</span>
-                  <span style={{ color: '#9ca3af' }}>──▶</span>
+                  <span style={{ color: 'var(--ink-placeholder-gray)' }}>──▶</span>
                   <MessageCircle size={13} />
                   <span>Send WhatsApp Welcome</span>
                 </div>
@@ -355,18 +355,18 @@ export default function AutomationsView({ currentUser }) {
               bottom: 24,
               right: 28,
               zIndex: 9999,
-              backgroundColor: '#111827',
-              color: '#ffffff',
+              backgroundColor: 'var(--accent-dark)',
+              color: 'var(--accent-on-solid)',
               padding: '8px 16px',
               borderRadius: '4px',
               fontSize: '12.5px',
-              boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+              boxShadow: 'var(--shadow-toast-dark)',
               display: 'flex',
               alignItems: 'center',
               gap: 8
             }}
           >
-            <Check size={14} style={{ color: '#10b981' }} />
+            <Check size={14} style={{ color: 'var(--status-success-solid)' }} />
             <span>{toast.message}</span>
           </div>
         )}
@@ -521,7 +521,7 @@ export default function AutomationsView({ currentUser }) {
                   <div className="template-badge-row">
                     <div>
                       <label className="flow-field-label">WhatsApp Approved Template</label>
-                      <div style={{ fontSize: '13.5px', fontWeight: 600, color: '#111827', marginTop: 3 }}>
+                      <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--ink-heading)', marginTop: 3 }}>
                         {templateName || 'welcome_lead_intro'}
                       </div>
                     </div>
@@ -619,7 +619,7 @@ export default function AutomationsView({ currentUser }) {
                   <>
                     <div className="wa-app-header">
                       <div className="wa-header-left">
-                        <span style={{ fontSize: 13, color: '#374151' }}>‹</span>
+                        <span style={{ fontSize: 13, color: 'var(--ink-gray-700)' }}>‹</span>
                         <div className="wa-avatar">S</div>
                         <div className="wa-contact-info">
                           <span className="wa-contact-name">simplecrm</span>
@@ -643,16 +643,16 @@ export default function AutomationsView({ currentUser }) {
                         <div className="wa-bubble-meta">
                           <span>9:41 AM</span>
                           <span className="wa-ticks">
-                            <CheckCheck size={13} color="#53bdeb" />
+                            <CheckCheck size={13} color="var(--wa-mockup-ticks)" />
                           </span>
                         </div>
                       </div>
                     </div>
 
                     <div className="wa-bottom-bar">
-                      <Smile size={15} color="#6b7280" />
+                      <Smile size={15} color="var(--ink-muted-gray)" />
                       <div className="wa-input-pill">Message</div>
-                      <Paperclip size={15} color="#6b7280" />
+                      <Paperclip size={15} color="var(--ink-muted-gray)" />
                       <div className="wa-mic-btn">
                         <Mic size={13} />
                       </div>

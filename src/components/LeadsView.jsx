@@ -4972,7 +4972,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                     >
                       <div className="lead-card-assignee-item-left">
                         <span className="lead-assignee-avatar-mini muted">—</span>
-                        <span className="lead-card-assignee-name" style={{ color: '#64748b' }}>Unassigned</span>
+                        <span className="lead-card-assignee-name" style={{ color: 'var(--ink-muted)' }}>Unassigned</span>
                       </div>
                       {!assignedUser && <Check size={12} strokeWidth={2.5} className="lead-card-assignee-check" />}
                     </button>
@@ -5477,7 +5477,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
       {tableMissing && (
         <div className="leads-notice-bar">
           <div className="leads-notice-content">
-            <AlertCircle size={15} color="#f59e0b" />
+            <AlertCircle size={15} color="var(--status-warning-solid)" />
             <span>
               Connected to Supabase! Run the table script in <span className="leads-notice-code">supabase/schema.sql</span> to save leads to PostgreSQL.
             </span>
@@ -5507,14 +5507,14 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                   className={`lead-filter-dropdown-btn ${isPipelineDropdownOpen ? 'active' : ''}`}
                   onClick={() => setIsPipelineDropdownOpen((prev) => !prev)}
                   title={isColdPipeline ? 'Switch Discovery Pipeline' : 'Switch Pipeline'}
-                  style={{ borderColor: '#cbd5e1' }}
+                  style={{ borderColor: 'var(--border-strong)' }}
                 >
                   {isColdPipeline ? (
-                    <Compass size={13} strokeWidth={2} style={{ color: '#0f172a' }} />
+                    <Compass size={13} strokeWidth={2} style={{ color: 'var(--ink-primary)' }} />
                   ) : (
-                    <GitFork size={13} strokeWidth={2} style={{ color: '#0f172a' }} />
+                    <GitFork size={13} strokeWidth={2} style={{ color: 'var(--ink-primary)' }} />
                   )}
-                  <span style={{ fontWeight: 600, color: '#0f172a' }}>
+                  <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
                     {activePipeline?.name || (isColdPipeline ? 'Discovery Pipeline' : 'Pipeline')}
                   </span>
                   <ChevronDown size={14} strokeWidth={2} className={`filter-chevron ${isPipelineDropdownOpen ? 'open' : ''}`} />
@@ -5534,7 +5534,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                           onClick={() => handleSelectPipeline(pipe.id)}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <GitFork size={13} style={{ color: isSelected ? '#ffffff' : '#64748b' }} />
+                            <GitFork size={13} style={{ color: isSelected ? 'var(--accent-on-solid)' : 'var(--ink-muted)' }} />
                             <span>{pipe.name}</span>
                           </div>
                           {isSelected && <Check size={13} strokeWidth={2.5} />}
@@ -5558,7 +5558,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                           onClick={() => handleSelectPipeline(pipe.id)}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <Compass size={13} style={{ color: isSelected ? '#ffffff' : '#64748b' }} />
+                            <Compass size={13} style={{ color: isSelected ? 'var(--accent-on-solid)' : 'var(--ink-muted)' }} />
                             <span>{pipe.name}</span>
                           </div>
                           {isSelected && <Check size={13} strokeWidth={2.5} />}
@@ -5572,15 +5572,15 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
           })() : !isFollowUpsView && visiblePipelines.length === 1 ? (
             <div
               className="lead-filter-dropdown-btn"
-              style={{ borderColor: '#e2e8f0', cursor: 'default', background: '#f8fafc' }}
+              style={{ borderColor: 'var(--border-default)', cursor: 'default', background: 'var(--surface-subtle)' }}
               title={isColdPipeline ? 'Assigned Discovery Pipeline' : 'Assigned Pipeline'}
             >
               {isColdPipeline ? (
-                <Compass size={13} strokeWidth={2} style={{ color: '#0f172a' }} />
+                <Compass size={13} strokeWidth={2} style={{ color: 'var(--ink-primary)' }} />
               ) : (
-                <GitFork size={13} strokeWidth={2} style={{ color: '#0f172a' }} />
+                <GitFork size={13} strokeWidth={2} style={{ color: 'var(--ink-primary)' }} />
               )}
-              <span style={{ fontWeight: 600, color: '#0f172a' }}>
+              <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
                 {visiblePipelines[0]?.name || (isColdPipeline ? 'Discovery Pipeline' : 'Pipeline')}
               </span>
             </div>
@@ -5596,7 +5596,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                   aria-haspopup="listbox"
                   aria-expanded={isFilterDropdownOpen}
                 >
-                  <CalendarClock size={14} strokeWidth={2} style={{ color: '#0f172a' }} />
+                  <CalendarClock size={14} strokeWidth={2} style={{ color: 'var(--ink-primary)' }} />
                   <span>{activeFollowUpFilterLabel}</span>
                   <ChevronDown size={14} strokeWidth={2} className={`filter-chevron ${isFilterDropdownOpen ? 'open' : ''}`} />
                 </button>
@@ -5696,11 +5696,11 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
             ) : (
               <div
                 className="lead-filter-dropdown-btn"
-                style={{ borderColor: '#e2e8f0', cursor: 'default', background: '#f8fafc' }}
+                style={{ borderColor: 'var(--border-default)', cursor: 'default', background: 'var(--surface-subtle)' }}
                 title="Showing your follow-ups"
               >
-                <CalendarClock size={14} strokeWidth={2} style={{ color: '#0f172a' }} />
-                <span style={{ fontWeight: 600, color: '#0f172a' }}>My Follow-ups</span>
+                <CalendarClock size={14} strokeWidth={2} style={{ color: 'var(--ink-primary)' }} />
+                <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>My Follow-ups</span>
               </div>
             )
           ) : (
@@ -7001,13 +7001,13 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
             })()
           ) : (!isLoading && visiblePipelines.length === 0) ? (
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '60px 20px', textAlign: 'center' }}>
-              <div style={{ width: 48, height: 48, borderRadius: '50%', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', marginBottom: 16 }}>
+              <div style={{ width: 48, height: 48, borderRadius: '50%', background: 'var(--surface-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-muted)', marginBottom: 16 }}>
                 {pipelineType === 'cold' ? <Compass size={24} strokeWidth={1.8} /> : <GitFork size={24} strokeWidth={1.8} />}
               </div>
-              <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#0f172a', margin: '0 0 6px 0' }}>
+              <h3 style={{ fontSize: '16px', fontWeight: 600, color: 'var(--ink-primary)', margin: '0 0 6px 0' }}>
                 No {pipelineType === 'cold' ? 'Discovery ' : ''}Pipelines Configured
               </h3>
-              <p style={{ fontSize: '13px', color: '#64748b', maxWidth: 400, margin: '0 0 16px 0', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '13px', color: 'var(--ink-muted)', maxWidth: 400, margin: '0 0 16px 0', lineHeight: 1.5 }}>
                 {pipelineType === 'cold'
                   ? 'Create a discovery pipeline in Admin Settings to define stages and start managing prospects.'
                   : 'No sales pipelines found. Please create one in Admin Settings.'}
@@ -7541,7 +7541,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                         </div>
                       ))}
                       {activePipelineFields.filter((f) => !['name', 'phone', 'email'].includes(f.key)).length === 0 && newLeadExtraFields.length === 0 && (
-                        <div style={{ padding: '14px 16px', fontSize: '12.5px', color: '#94a3b8' }}>
+                        <div style={{ padding: '14px 16px', fontSize: '12.5px', color: 'var(--ink-subtle)' }}>
                           No additional fields yet. Click <strong>+ Add Field</strong> to add custom properties.
                         </div>
                       )}
@@ -7616,7 +7616,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
             >
               <div className="lead-delete-confirm-body">
                 <div className="lead-delete-confirm-title">
-                  <Trash2 size={16} strokeWidth={2} style={{ color: '#dc2626' }} />
+                  <Trash2 size={16} strokeWidth={2} style={{ color: 'var(--status-danger-text)' }} />
                   <span>Delete Lead</span>
                 </div>
                 <p className="lead-delete-confirm-desc">
@@ -7662,13 +7662,13 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
             >
               <div className="lead-delete-confirm-body">
                 <div className="lead-delete-confirm-title">
-                  <Trash2 size={16} strokeWidth={2} style={{ color: '#dc2626' }} />
+                  <Trash2 size={16} strokeWidth={2} style={{ color: 'var(--status-danger-text)' }} />
                   <span>Delete Follow-up</span>
                 </div>
                 <p className="lead-delete-confirm-desc">
                   Are you sure you want to remove the follow-up for <strong>{followUpToDelete.lead?.name || 'this lead'}</strong>?
                 </p>
-                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '6px' }}>
+                <div style={{ fontSize: '12px', color: 'var(--ink-muted)', marginTop: '6px' }}>
                   The lead will remain safe and intact in your CRM pipeline.
                 </div>
               </div>
@@ -7763,11 +7763,11 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                       width: '100%',
                       height: 40,
                       padding: '0 12px',
-                      border: '1px solid #cbd5e1',
+                      border: '1px solid var(--border-strong)',
                       borderRadius: 8,
                       fontSize: 15,
-                      color: '#0f172a',
-                      background: '#ffffff'
+                      color: 'var(--ink-primary)',
+                      background: 'var(--surface-input)'
                     }}
                     placeholder="Enter actual closed value"
                     value={winDealModal.closedValue}
@@ -7779,7 +7779,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                       }))
                     }
                   />
-                  <div style={{ fontSize: 12, color: '#64748b', marginTop: 6 }}>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 6 }}>
                     Once marked Won, this amount is locked and only admins or authorized users can edit it. The owner&apos;s current incentive rate is snapshotted at win time.
                   </div>
                 </div>
@@ -7832,7 +7832,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                 </button>
               </div>
               <div className="schedule-followup-form">
-                <p style={{ fontSize: 13.5, color: '#334155', lineHeight: 1.5, margin: 0 }}>
+                <p style={{ fontSize: 13.5, color: 'var(--ink-body)', lineHeight: 1.5, margin: 0 }}>
                   Moving this lead out of the Won stage clears its closed timestamp so it will no longer count toward revenue or incentives. The change will stay logged in value history.
                 </p>
                 <div className="schedule-followup-footer">
@@ -8025,7 +8025,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                             onClick={() => handleBulkAssign('unassigned')}
                           >
                             <span className="lead-assignee-avatar-mini muted">—</span>
-                            <span style={{ color: '#64748b' }}>Unassigned</span>
+                            <span style={{ color: 'var(--ink-muted)' }}>Unassigned</span>
                           </button>
                         </div>
                       </div>
@@ -8073,7 +8073,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
           <div className="lead-modal-backdrop" style={{ zIndex: 400 }} onClick={() => setIsBulkDeleteModalOpen(false)}>
             <div className="lead-modal-container" style={{ maxWidth: '420px' }} onClick={(e) => e.stopPropagation()}>
               <div className="lead-modal-header">
-                <h2 className="lead-modal-title" style={{ color: '#ef4444', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <h2 className="lead-modal-title" style={{ color: 'var(--status-danger-solid)', display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Trash2 size={18} />
                   <span>Delete {selectedLeadIds.size} Leads</span>
                 </h2>
@@ -8085,10 +8085,10 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                   <X size={18} />
                 </button>
               </div>
-              <div className="lead-modal-body" style={{ fontSize: '13.5px', color: '#475569', lineHeight: 1.5, padding: '16px 20px' }}>
+              <div className="lead-modal-body" style={{ fontSize: '13.5px', color: 'var(--ink-secondary)', lineHeight: 1.5, padding: '16px 20px' }}>
                 Move <strong>{selectedLeadIds.size}</strong> selected {selectedLeadIds.size === 1 ? 'lead' : 'leads'} to the Recycle Bin? You can restore {selectedLeadIds.size === 1 ? 'it' : 'them'} anytime within 30 days from <strong>Settings → Recycle Bin</strong>.
               </div>
-              <div className="lead-modal-footer" style={{ padding: '14px 20px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <div className="lead-modal-footer" style={{ padding: '14px 20px', borderTop: '1px solid var(--border-faint)', display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                 <button
                   type="button"
                   className="lead-modal-cancel-btn"

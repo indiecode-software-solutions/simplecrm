@@ -142,7 +142,7 @@ export default function LeadInlineAiPrep({
             </div>
 
             {isLoadingPrep ? (
-              <div style={{ padding: '18px 20px', display: 'flex', alignItems: 'center', gap: 10, color: '#64748b', fontSize: 13 }}>
+              <div style={{ padding: '18px 20px', display: 'flex', alignItems: 'center', gap: 10, color: 'var(--ink-muted)', fontSize: 13 }}>
                 <Loader2 size={15} className="crm-ai-spin" />
                 <span>Preparing briefing from lead signals & history...</span>
               </div>

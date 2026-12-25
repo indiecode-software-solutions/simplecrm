@@ -555,7 +555,7 @@ export default function WebsiteFormsView() {
           <div className="fb-account-strip">
             <div className="fb-account-identity">
               <div className="fb-brand-tile">
-                <Globe size={18} color="#111827" />
+                <Globe size={18} color="var(--ink-heading)" />
               </div>
               <div className="fb-account-meta">
                 <span className="fb-account-name">Tracking Pixel</span>
@@ -615,7 +615,7 @@ export default function WebsiteFormsView() {
 
           {forms.length === 0 ? (
             <div className="fb-empty-state">
-              <FileText size={22} color="#94a3b8" />
+              <FileText size={22} color="var(--ink-subtle)" />
               <p className="fb-empty-text">
                 No website forms connected yet. Install the pixel and detect forms to start capturing
                 leads from your site.
@@ -664,7 +664,7 @@ export default function WebsiteFormsView() {
                     <div className="website-form-card-head">
                       <div className="fb-account-identity">
                         <div className={`fb-doc-tile ${isActive ? '' : 'is-muted'}`}>
-                          <FileText size={15} color={isActive ? '#475569' : '#94a3b8'} />
+                          <FileText size={15} color={isActive ? 'var(--ink-secondary)' : 'var(--ink-subtle)'} />
                         </div>
                         <div className="fb-account-meta">
                           {isEditing ? (
@@ -793,7 +793,7 @@ export default function WebsiteFormsView() {
             <div className="meta-modal-header">
               <div>
                 <div className="website-modal-title-row">
-                  <Globe size={20} color="#111827" />
+                  <Globe size={20} color="var(--ink-heading)" />
                   <h3 className="meta-modal-title">Website Pixel</h3>
                 </div>
                 <p className="meta-modal-subtitle" style={{ marginTop: '4px' }}>
@@ -852,7 +852,7 @@ export default function WebsiteFormsView() {
             <div className="meta-modal-header">
               <div>
                 <div className="website-modal-title-row">
-                  <Search size={20} color="#111827" />
+                  <Search size={20} color="var(--ink-heading)" />
                   <h3 className="meta-modal-title">Detect Website Forms</h3>
                 </div>
                 <p className="meta-modal-subtitle" style={{ marginTop: '4px' }}>

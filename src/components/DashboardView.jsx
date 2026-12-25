@@ -37,7 +37,6 @@ import {
   Layers,
   CalendarClock,
   ChevronUp,
-  Sparkles,
   AlertTriangle,
   RefreshCw,
   Wallet,
@@ -3590,11 +3589,11 @@ export default function DashboardView({
             position: 'fixed',
             bottom: 24,
             right: 24,
-            background: '#0f172a',
-            color: '#ffffff',
+            background: 'var(--accent-solid)',
+            color: 'var(--accent-on-solid)',
             padding: '12px 20px',
             borderRadius: '10px',
-            boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.2)',
+            boxShadow: 'var(--shadow-toast)',
             zIndex: 9999,
             display: 'flex',
             alignItems: 'center',
@@ -3604,7 +3603,7 @@ export default function DashboardView({
             pointerEvents: 'none'
           }}
         >
-          <Sparkles size={16} style={{ color: '#38bdf8', flexShrink: 0 }} />
+          <Zap size={16} style={{ color: 'var(--status-info-sky)', flexShrink: 0 }} />
           <span>{toastMessage}</span>
         </div>
       )}

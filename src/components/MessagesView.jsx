@@ -1335,7 +1335,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
             >
               <div className="messages-drawer-header">
                 <div className="messages-drawer-title-wrap">
-                  <MessageSquare size={16} strokeWidth={2} style={{ color: '#0284c7' }} />
+                  <MessageSquare size={16} strokeWidth={2} style={{ color: 'var(--status-sky-accent)' }} />
                   <span className="messages-drawer-title">Messages & Filters</span>
                 </div>
               </div>
@@ -1606,7 +1606,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
               ) : selectedDateFilter !== 'all' ? (
                 <>
                   <Ghost size={32} strokeWidth={1.2} />
-                  <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
+                  <p style={{ margin: 0, fontSize: '13px', color: 'var(--ink-muted)' }}>
                     No communications in selected date range.
                   </p>
                   <button
@@ -1624,12 +1624,12 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
               ) : (
                 <>
                   <div className="messages-empty-chat-icon">
-                    <Inbox size={22} strokeWidth={1.8} style={{ color: '#0284c7' }} />
+                    <Inbox size={22} strokeWidth={1.8} style={{ color: 'var(--status-sky-accent)' }} />
                   </div>
-                  <h4 style={{ margin: '0', fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>
+                  <h4 style={{ margin: '0', fontSize: '14px', fontWeight: 600, color: 'var(--ink-primary)' }}>
                     {!canViewAll ? 'No Messages for Your Leads' : 'No Communications Yet'}
                   </h4>
-                  <p style={{ margin: 0, fontSize: '12px', color: '#64748b', lineHeight: 1.45, maxWidth: '240px' }}>
+                  <p style={{ margin: 0, fontSize: '12px', color: 'var(--ink-muted)', lineHeight: 1.45, maxWidth: '240px' }}>
                     {!canViewAll
                       ? 'Automated WhatsApp and Email messages sent to leads assigned to you will appear here.'
                       : 'Automated WhatsApp messages and Resend emails sent by pipeline automations will appear here.'}
@@ -2380,7 +2380,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
 
               <div className="messages-modal-field">
                 <label className="messages-modal-label">
-                  Subject Line <span style={{ color: '#ef4444' }}>*</span>
+                  Subject Line <span style={{ color: 'var(--status-danger-solid)' }}>*</span>
                 </label>
                 <input
                   type="text"
@@ -2396,9 +2396,9 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
               <div className="messages-modal-field">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                   <label className="messages-modal-label" style={{ margin: 0 }}>
-                    Message Body (HTML supported) <span style={{ color: '#ef4444' }}>*</span>
+                    Message Body (HTML supported) <span style={{ color: 'var(--status-danger-solid)' }}>*</span>
                   </label>
-                  <span style={{ fontSize: '11px', color: '#94a3b8' }}>Supports &#123;&#123;name&#125;&#125;, &#123;&#123;phone&#125;&#125;</span>
+                  <span style={{ fontSize: '11px', color: 'var(--ink-subtle)' }}>Supports &#123;&#123;name&#125;&#125;, &#123;&#123;phone&#125;&#125;</span>
                 </div>
                 <textarea
                   className="messages-modal-textarea"

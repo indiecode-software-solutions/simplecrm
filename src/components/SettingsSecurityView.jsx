@@ -108,13 +108,13 @@ export default function SettingsSecurityView({ currentUser, company }) {
     <div className="admin-view-container">
       <div className="admin-view-inner" style={{ maxWidth: 820 }}>
         {error && (
-          <div style={{ padding: '10px 12px', borderRadius: 8, background: '#fef2f2', color: '#b91c1c', fontSize: 13 }}>
+          <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--status-danger-bg)', color: 'var(--status-danger-text-strong)', fontSize: 13 }}>
             {error}
           </div>
         )}
 
         {saved && (
-          <div style={{ padding: '10px 12px', borderRadius: 8, background: '#f0fdf4', color: '#15803d', fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--status-wa-bg)', color: 'var(--status-success-text-green)', fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
             <Check size={15} />
             <span>Password updated successfully.</span>
           </div>
@@ -280,19 +280,19 @@ export default function SettingsSecurityView({ currentUser, company }) {
           <div className="lead-admin-rows profile-table-rows">
             <div className="lead-admin-row">
               <div className="lead-admin-field">Account Email</div>
-              <div className="lead-admin-val" style={{ color: '#64748b', padding: '16px 22px' }}>
+              <div className="lead-admin-val" style={{ color: 'var(--ink-muted)', padding: '16px 22px' }}>
                 {email || '—'}
               </div>
             </div>
             <div className="lead-admin-row">
               <div className="lead-admin-field">Access Role</div>
-              <div className="lead-admin-val" style={{ color: '#64748b', padding: '16px 22px' }}>
+              <div className="lead-admin-val" style={{ color: 'var(--ink-muted)', padding: '16px 22px' }}>
                 {accessLabel}
               </div>
             </div>
             <div className="lead-admin-row">
               <div className="lead-admin-field">Last Sign-in</div>
-              <div className="lead-admin-val" style={{ color: '#64748b', padding: '16px 22px' }}>
+              <div className="lead-admin-val" style={{ color: 'var(--ink-muted)', padding: '16px 22px' }}>
                 {lastSignIn || 'Current session'}
               </div>
             </div>

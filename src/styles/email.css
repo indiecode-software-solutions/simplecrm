@@ -12,7 +12,7 @@
 }
 
 .email-required {
-  color: #ef4444;
+  color: var(--status-danger-solid);
   font-weight: 500;
 }
 
@@ -46,7 +46,7 @@
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: #6b7280;
+  color: var(--ink-muted-gray);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -56,12 +56,12 @@
 }
 
 .email-input-affix-btn:hover {
-  background-color: #f3f4f6;
-  color: #111827;
+  background-color: var(--surface-hover);
+  color: var(--ink-heading);
 }
 
 .email-input-affix-btn:focus-visible {
-  outline: 2px solid rgba(17, 24, 39, 0.2);
+  outline: 2px solid var(--outline-focus-gray-20);
   outline-offset: 1px;
 }
 
@@ -75,7 +75,7 @@
   margin-top: 6px;
   font-size: 12px;
   line-height: 1.4;
-  color: #6b7280;
+  color: var(--ink-muted-gray);
 }
 
 .email-template-subject {
@@ -97,7 +97,7 @@
 
 .email-verified-domains-label {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--ink-muted-gray);
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -120,7 +120,7 @@
 }
 
 .email-verified-domains-scroll::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: var(--border-strong);
   border-radius: 3px;
 }
 
@@ -131,9 +131,9 @@
   font-size: 12px;
   font-weight: 500;
   padding: 2px 9px;
-  border: 1px solid #e5e7eb;
-  background: #ffffff;
-  color: #374151;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--ink-gray-700);
   border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
@@ -144,15 +144,15 @@
 }
 
 .email-domain-pill:hover {
-  background: #f9fafb;
-  border-color: #d1d5db;
-  color: #111827;
+  background: var(--surface-gray-50);
+  border-color: var(--border-gray-300);
+  color: var(--ink-heading);
 }
 
 .email-domain-pill.active {
-  background: #111827;
-  border-color: #111827;
-  color: #ffffff;
+  background: var(--accent-dark);
+  border-color: var(--accent-dark);
+  color: var(--accent-on-solid);
 }
 
 /* ==========================================================================
@@ -182,9 +182,9 @@
   width: 36px;
   height: 36px;
   border-radius: 9px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+  color: var(--status-danger-text-strong);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -210,8 +210,8 @@
 .email-template-mode-tabs {
   display: inline-flex;
   align-items: center;
-  background: #f3f4f6;
-  border: 1px solid #e5e7eb;
+  background: var(--surface-hover);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 3px;
   gap: 3px;
@@ -227,19 +227,19 @@
   border-radius: 6px;
   font-size: 12px;
   font-weight: 500;
-  color: #6b7280;
+  color: var(--ink-muted-gray);
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .email-template-mode-tab:hover {
-  color: #111827;
+  color: var(--ink-heading);
 }
 
 .email-template-mode-tab.active {
-  background: #ffffff;
-  color: #111827;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  background: var(--surface-card);
+  color: var(--ink-heading);
+  box-shadow: var(--shadow-composer-tab-active);
 }
 
 .email-var-chips-row {
@@ -256,14 +256,14 @@
 .email-var-chips-label {
   font-size: 12px;
   font-weight: 500;
-  color: #6b7280;
+  color: var(--ink-muted-gray);
   margin-right: 2px;
 }
 
 .email-var-chip {
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
-  color: #374151;
+  background: var(--surface-gray-50);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-gray-700);
   font-size: 12px;
   font-weight: 500;
   padding: 3px 8px;
@@ -273,20 +273,20 @@
 }
 
 .email-var-chip:hover {
-  background: #f3f4f6;
-  border-color: #d1d5db;
-  color: #111827;
+  background: var(--surface-hover);
+  border-color: var(--border-gray-300);
+  color: var(--ink-heading);
 }
 
 .email-textarea {
   width: 100%;
   padding: 10px 12px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   font-size: 13px;
   font-family: inherit;
-  color: #111827;
-  background: #ffffff;
+  color: var(--ink-heading);
+  background: var(--surface-input);
   outline: none;
   box-sizing: border-box;
   resize: vertical;
@@ -296,22 +296,22 @@
 }
 
 .email-textarea:focus {
-  border-color: #111827;
-  box-shadow: 0 0 0 1px #111827;
+  border-color: var(--accent-dark);
+  box-shadow: var(--shadow-focus-dark-1);
 }
 
 .email-template-natural-textarea {
   min-height: 200px;
   font-size: 13px;
   line-height: 1.6;
-  color: #1f2937;
+  color: var(--ink-gray-800);
 }
 
 /* Template preview */
 .email-template-preview-card {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border-subtle);
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--surface-card);
   overflow: hidden;
 }
 
@@ -320,19 +320,19 @@
   align-items: center;
   gap: 12px;
   padding: 9px 14px;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid var(--surface-hover);
   font-size: 13px;
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .email-preview-meta-row.sub {
-  background: #f9fafb;
+  background: var(--surface-gray-50);
   font-size: 12px;
 }
 
 .email-preview-meta-label {
   font-weight: 500;
-  color: #6b7280;
+  color: var(--ink-muted-gray);
   width: 58px;
   flex-shrink: 0;
   font-size: 11px;
@@ -342,12 +342,12 @@
 
 .email-preview-meta-subject {
   font-weight: 500;
-  color: #111827;
+  color: var(--ink-heading);
   word-break: break-word;
 }
 
 .email-preview-meta-value {
-  color: #374151;
+  color: var(--ink-gray-700);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
 }
@@ -356,11 +356,11 @@
   padding: 18px 16px;
   font-size: 13px;
   line-height: 1.6;
-  color: #374151;
+  color: var(--ink-gray-700);
   min-height: 150px;
   max-height: 300px;
   overflow-y: auto;
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .email-preview-body-container p {
@@ -373,9 +373,9 @@
 
 .email-preview-merge-tag {
   display: inline-block;
-  background: #f3f4f6;
-  color: #111827;
-  border: 1px solid #e5e7eb;
+  background: var(--surface-hover);
+  color: var(--ink-heading);
+  border: 1px solid var(--border-subtle);
   border-radius: 4px;
   padding: 1px 6px;
   font-size: 12px;
@@ -388,10 +388,10 @@
   align-items: center;
   gap: 6px;
   padding: 8px 14px;
-  background: #f9fafb;
-  border-top: 1px solid #e5e7eb;
+  background: var(--surface-gray-50);
+  border-top: 1px solid var(--border-subtle);
   font-size: 12px;
-  color: #6b7280;
+  color: var(--ink-muted-gray);
 }
 
 @media (max-width: 768px) {

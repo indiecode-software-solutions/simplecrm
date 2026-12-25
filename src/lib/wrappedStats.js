@@ -94,9 +94,15 @@ export function formatDurationShort(mins) {
 }
 
 /**
- * Simply Rewind header button is visible on localhost, via ?rewind=1, or Dec 25 - Jan 2.
+ * Feature flag for Simply Rewind. Keep false until polished and ready to ship.
+ */
+export const SIMPLY_REWIND_ENABLED = false;
+
+/**
+ * Simply Rewind visibility window (disabled while SIMPLY_REWIND_ENABLED is false).
  */
 export function isRewindLiveWindow(now = new Date()) {
+  if (!SIMPLY_REWIND_ENABLED) return false;
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
     if (params.get('rewind') === '1') return true;
@@ -108,9 +114,10 @@ export function isRewindLiveWindow(now = new Date()) {
 
 /**
  * Auto-pop modal only during the Dec 25 - Jan 2 live window or explicit ?rewind=1 preview
- * (never auto-pops on regular localhost reloads).
+ * (disabled while SIMPLY_REWIND_ENABLED is false).
  */
 export function shouldAutoOpenRewind(now = new Date()) {
+  if (!SIMPLY_REWIND_ENABLED) return false;
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
     if (params.get('rewind') === '1') return true;

@@ -190,7 +190,7 @@ export default function BackupsView({ currentUser }) {
               ))
             ) : backups.length === 0 ? (
               <div className="backups-mobile-empty">
-                <Database size={28} strokeWidth={1.5} color="#94a3b8" />
+                <Database size={28} strokeWidth={1.5} color="var(--ink-subtle)" />
                 <span>No snapshots available</span>
               </div>
             ) : (
@@ -205,7 +205,7 @@ export default function BackupsView({ currentUser }) {
                   <div key={b.id || b.created_at} className="backups-mobile-overview-row">
                     <div className="backups-mobile-overview-left">
                       <div className="backups-mobile-overview-icon-box">
-                        <Database size={17} strokeWidth={1.75} style={{ color: '#475569' }} />
+                        <Database size={17} strokeWidth={1.75} style={{ color: 'var(--ink-secondary)' }} />
                       </div>
                       <div className="backups-mobile-overview-info">
                         <span className="backups-mobile-overview-name">{getCleanBackupName(b)}</span>

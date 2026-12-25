@@ -2050,9 +2050,9 @@ export default function AdminUsersView({
                             style={{
                               marginTop: 14,
                               padding: '12px 14px',
-                              border: '1px solid #e2e8f0',
+                              border: '1px solid var(--border-default)',
                               borderRadius: 10,
-                              background: '#f8fafc',
+                              background: 'var(--surface-subtle)',
                               display: 'flex',
                               flexDirection: 'column',
                               gap: 10
@@ -2060,10 +2060,10 @@ export default function AdminUsersView({
                           >
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                               <div>
-                                <div style={{ fontSize: 12.5, fontWeight: 600, color: '#0f172a' }}>
+                                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-primary)' }}>
                                   Incentive Rate (%)
                                 </div>
-                                <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                                   Default commission percentage snapshotted when this rep closes a deal
                                 </div>
                               </div>
@@ -2085,21 +2085,21 @@ export default function AdminUsersView({
                                     height: 32,
                                     padding: '0 8px',
                                     borderRadius: 6,
-                                    border: '1px solid #cbd5e1',
-                                    background: '#ffffff',
+                                    border: '1px solid var(--border-strong)',
+                                    background: 'var(--surface-card)',
                                     fontSize: 13,
                                     textAlign: 'right',
-                                    color: '#0f172a'
+                                    color: 'var(--ink-primary)'
                                   }}
                                 />
-                                <span style={{ fontSize: 12.5, fontWeight: 500, color: '#475569' }}>%</span>
+                                <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ink-secondary)' }}>%</span>
                               </div>
                             </div>
 
                             {salesPipelines.length > 0 && (
                               <div
                                 style={{
-                                  borderTop: '1px solid #e2e8f0',
+                                  borderTop: '1px solid var(--border-default)',
                                   paddingTop: 10,
                                   display: 'grid',
                                   gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
@@ -2116,8 +2116,8 @@ export default function AdminUsersView({
                                         alignItems: 'center',
                                         justifyContent: 'space-between',
                                         gap: 8,
-                                        background: '#ffffff',
-                                        border: '1px solid #e2e8f0',
+                                        background: 'var(--surface-card)',
+                                        border: '1px solid var(--border-default)',
                                         borderRadius: 7,
                                         padding: '6px 9px'
                                       }}
@@ -2125,7 +2125,7 @@ export default function AdminUsersView({
                                       <span
                                         style={{
                                           fontSize: 12,
-                                          color: '#334155',
+                                          color: 'var(--ink-body)',
                                           overflow: 'hidden',
                                           textOverflow: 'ellipsis',
                                           whiteSpace: 'nowrap'
@@ -2161,13 +2161,13 @@ export default function AdminUsersView({
                                             height: 26,
                                             padding: '0 6px',
                                             borderRadius: 5,
-                                            border: '1px solid #cbd5e1',
+                                            border: '1px solid var(--border-strong)',
                                             fontSize: 12,
                                             textAlign: 'right',
-                                            color: '#0f172a'
+                                            color: 'var(--ink-primary)'
                                           }}
                                         />
-                                        <span style={{ fontSize: 11.5, color: '#64748b' }}>%</span>
+                                        <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>%</span>
                                       </div>
                                     </div>
                                   );
@@ -2350,7 +2350,7 @@ export default function AdminUsersView({
           >
             <div className="admin-modal-header" style={{ paddingBottom: '14px' }}>
               <div className="admin-modal-title-group" style={{ flexDirection: 'row', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: '#ecfdf5', border: '1px solid #a7f3d0', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#059669' }}>
+                <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'var(--status-success-bg)', border: '1px solid var(--status-success-border)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--status-success-text)' }}>
                   <CheckCircle2 size={20} strokeWidth={2.2} />
                 </div>
                 <div>
@@ -2369,17 +2369,17 @@ export default function AdminUsersView({
             </div>
 
             <div className="admin-modal-body" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '16px' }}>
+              <div style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border-default)', borderRadius: '8px', padding: '16px' }}>
                 <div style={{ marginBottom: '12px' }}>
-                  <span style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 500, display: 'block' }}>Member</span>
-                  <strong style={{ fontSize: '14.5px', color: '#0f172a' }}>{createdInviteInfo.name}</strong>
-                  <span style={{ fontSize: '12.5px', color: '#475569', display: 'block' }}>{createdInviteInfo.email}</span>
+                  <span style={{ fontSize: '11px', textTransform: 'uppercase', color: 'var(--ink-muted)', fontWeight: 500, display: 'block' }}>Member</span>
+                  <strong style={{ fontSize: '14.5px', color: 'var(--ink-primary)' }}>{createdInviteInfo.name}</strong>
+                  <span style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', display: 'block' }}>{createdInviteInfo.email}</span>
                 </div>
 
                 <div>
-                  <span style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 500, display: 'block', marginBottom: '4px' }}>Temporary Initial Password</span>
+                  <span style={{ fontSize: '11px', textTransform: 'uppercase', color: 'var(--ink-muted)', fontWeight: 500, display: 'block', marginBottom: '4px' }}>Temporary Initial Password</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <code style={{ fontSize: '16px', fontWeight: 700, color: '#2563eb', background: '#eff6ff', padding: '6px 10px', borderRadius: '6px', border: '1px solid #dbeafe', letterSpacing: '0.04em' }}>
+                    <code style={{ fontSize: '16px', fontWeight: 700, color: 'var(--status-info-text)', background: 'var(--status-info-bg)', padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--status-info-border)', letterSpacing: '0.04em' }}>
                       {createdInviteInfo.tempPassword}
                     </code>
                     <button
@@ -2391,9 +2391,9 @@ export default function AdminUsersView({
                           setTimeout(() => setCopiedTempPwd(false), 2000);
                         } catch {}
                       }}
-                      style={{ background: '#ffffff', border: '1px solid #cbd5e1', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', color: '#334155' }}
+                      style={{ background: 'var(--surface-card)', border: '1px solid var(--border-strong)', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', color: 'var(--ink-body)' }}
                     >
-                      {copiedTempPwd ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
+                      {copiedTempPwd ? <Check size={14} color="var(--status-success-solid)" /> : <Copy size={14} />}
                       <span>{copiedTempPwd ? 'Copied' : 'Copy'}</span>
                     </button>
                   </div>
@@ -2401,17 +2401,17 @@ export default function AdminUsersView({
               </div>
 
               {createdInviteInfo.emailSent ? (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#065f46', background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '10px 12px', borderRadius: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--status-success-text-strong)', background: 'var(--status-success-bg)', border: '1px solid var(--status-success-border)', padding: '10px 12px', borderRadius: '6px' }}>
                   <Mail size={15} />
                   <span>Invitation email with sign-in instructions has been sent to <strong>{createdInviteInfo.email}</strong>.</span>
                 </div>
               ) : (
-                <div style={{ fontSize: '12px', color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', padding: '10px 12px', borderRadius: '6px', lineHeight: 1.4 }}>
+                <div style={{ fontSize: '12px', color: 'var(--status-warning-text)', background: 'var(--status-warning-bg)', border: '1px solid var(--status-warning-border)', padding: '10px 12px', borderRadius: '6px', lineHeight: 1.4 }}>
                   ⚠️ {createdInviteInfo.reason || 'Email service is not connected. Please provide the temporary password to the team member directly.'}
                 </div>
               )}
 
-              <p style={{ fontSize: '12px', color: '#64748b', margin: 0 }}>
+              <p style={{ fontSize: '12px', color: 'var(--ink-muted)', margin: 0 }}>
                 The user will be required to change their temporary password to their own permanent password on their first sign-in.
               </p>
             </div>

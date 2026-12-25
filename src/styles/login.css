@@ -19,7 +19,7 @@
   align-items: center;
   justify-content: center;
   padding: var(--spacing-2xl);
-  background-color: var(--color-white);
+  background-color: var(--surface-card);
 }
 
 .login-form-container {
@@ -30,7 +30,7 @@
 .brand-heading {
   font-size: 32px;
   font-weight: var(--font-weight-medium);
-  color: var(--color-black);
+  color: var(--ink-mono-black);
   margin-bottom: 48px;
   line-height: 1.2;
   text-transform: lowercase;
@@ -48,7 +48,7 @@
 .login-forgot-btn {
   background: none;
   border: none;
-  color: #64748b;
+  color: var(--ink-muted);
   font-size: 11.5px;
   cursor: pointer;
   padding: 0;
@@ -57,7 +57,7 @@
 }
 
 .login-forgot-btn:hover {
-  color: #0f172a;
+  color: var(--ink-primary);
 }
 
 .login-password-group {
@@ -142,7 +142,7 @@
 }
 
 .password-toggle-btn:focus-visible {
-  outline: 1px solid var(--color-black);
+  outline: 1px solid var(--border-mono-black);
   border-radius: var(--radius-sm);
 }
 
@@ -189,7 +189,7 @@
 }
 
 .submit-btn:focus-visible {
-  outline: 2px solid var(--color-black);
+  outline: 2px solid var(--border-mono-black);
   outline-offset: 2px;
 }
 
@@ -201,7 +201,7 @@
   margin-top: 32px;
   text-align: center;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--ink-subtle);
   letter-spacing: 0.04em;
   user-select: none;
 }
@@ -214,12 +214,12 @@
 .form-feedback-error {
   margin-top: 20px;
   padding: 12px 14px;
-  background-color: var(--color-gray-50);
-  border: 1px solid var(--color-gray-300);
+  background-color: var(--surface-gray-50-mono);
+  border: 1px solid var(--border-gray-300-mono);
   border-radius: var(--radius-standard);
   font-size: 13px;
   font-weight: var(--font-weight-regular);
-  color: var(--color-gray-900);
+  color: var(--ink-gray-900-mono);
   line-height: 1.4;
 }
 
@@ -231,7 +231,7 @@
   max-height: 100dvh;
   min-height: 100dvh;
   position: relative;
-  background-color: var(--color-gray-100);
+  background-color: var(--surface-gray-100-mono);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -254,7 +254,7 @@
     min-height: 100dvh;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    background-color: #ffffff;
+    background-color: var(--surface-card);
   }
 
   .login-visual-section {
@@ -284,7 +284,7 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
-    background-image: radial-gradient(rgba(15, 23, 42, 0.3) 1px, transparent 1px);
+    background-image: radial-gradient(var(--login-dot-pattern) 1px, transparent 1px);
     background-size: 22px 22px;
     -webkit-mask-image: linear-gradient(
       180deg,
@@ -343,7 +343,7 @@
     font-weight: var(--font-weight-regular);
     line-height: 1.3;
     letter-spacing: -0.01em;
-    color: #334155;
+    color: var(--ink-body);
     animation: welcomeFadeUp 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
   }
 
@@ -373,22 +373,22 @@
     font-family: var(--font-family);
     font-size: 12px;
     font-weight: var(--font-weight-medium);
-    color: #64748b;
+    color: var(--ink-muted);
   }
 
   .login-form .input-wrapper {
     padding: 0 16px;
-    background-color: #eff1f4;
-    border: 1px solid #d8dde4;
+    background-color: var(--surface-input-filled);
+    border: 1px solid var(--border-input-filled);
     border-radius: 14px;
-    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
+    box-shadow: var(--shadow-input-inset);
     transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
   }
 
   .login-form .input-wrapper:focus-within {
-    background-color: #ffffff;
-    border-color: #0f172a;
-    box-shadow: 0 0 0 4px rgba(15, 23, 42, 0.08);
+    background-color: var(--surface-input);
+    border-color: var(--accent-solid);
+    box-shadow: 0 0 0 4px var(--border-focus-ring);
   }
 
   .login-form .input-field {
@@ -399,7 +399,7 @@
 
   .login-form .input-field::placeholder {
     font-size: 14.5px;
-    color: #9ca3af;
+    color: var(--ink-placeholder-gray);
     font-weight: var(--font-weight-regular);
   }
 
@@ -422,12 +422,12 @@
   .login-forgot-btn {
     font-size: 12.5px;
     font-weight: var(--font-weight-medium);
-    color: #525252;
+    color: var(--ink-neutral-secondary);
     text-decoration: none;
   }
 
   .login-forgot-btn:active {
-    color: #0f172a;
+    color: var(--ink-primary);
     text-decoration: underline;
   }
 
@@ -436,20 +436,20 @@
     height: 54px;
     border-radius: 14px;
     font-size: 15px;
-    box-shadow: 0 14px 30px -16px rgba(15, 23, 42, 0.55);
+    box-shadow: var(--shadow-login-btn);
   }
 
   .form-feedback-error {
     margin-top: 16px;
     border-radius: 12px;
-    background-color: #ffffff;
-    border-color: #e2e8f0;
+    background-color: var(--surface-card);
+    border-color: var(--border-default);
   }
 
   .login-version-note {
     margin-top: 28px;
     font-size: 11px;
-    color: #a3a3a3;
+    color: var(--ink-gray-400-mono);
     letter-spacing: 0.08em;
   }
 
