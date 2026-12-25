@@ -6,6 +6,18 @@ import { processBackButton } from './backButton';
 
 const NativeAppUpdate = registerPlugin('NativeAppUpdate');
 
+export const openNativePlayStore = async (url) => {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
+    return false;
+  }
+  try {
+    const res = await NativeAppUpdate.openPlayStore({ url: url || '' });
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+};
+
 export const syncCapacitorStatusBar = async (effectiveTheme = 'light') => {
   if (!Capacitor.isNativePlatform()) {
     return;
@@ -47,10 +59,6 @@ export const initCapacitor = async () => {
     await SplashScreen.hide();
   } catch (err) {
     console.warn('SplashScreen hide skipped:', err);
-  }
-
-  if (Capacitor.getPlatform() === 'android') {
-    NativeAppUpdate.checkAndPrompt().catch(() => {});
   }
 
   try {

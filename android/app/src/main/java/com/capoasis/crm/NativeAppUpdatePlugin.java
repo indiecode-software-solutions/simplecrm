@@ -1,6 +1,9 @@
 package com.capoasis.crm;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.net.Uri;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -89,5 +92,54 @@ public class NativeAppUpdatePlugin extends Plugin {
                 res.put("available", false);
                 call.resolve(res);
             });
+    }
+
+    @PluginMethod
+    public void openPlayStore(PluginCall call) {
+        String rawUrl = call.getString("url", "");
+        String packageName = getContext() != null ? getContext().getPackageName() : "com.capoasis.crm";
+
+        try {
+            if (rawUrl != null && !rawUrl.isEmpty()) {
+                Uri parsed = Uri.parse(rawUrl);
+                String idParam = parsed.getQueryParameter("id");
+                if (idParam != null && !idParam.trim().isEmpty()) {
+                    packageName = idParam.trim();
+                }
+            }
+        } catch (Exception ignored) {
+            // Fall back to installed package name
+        }
+
+        String marketUri = "market://details?id=" + packageName;
+        String webUri = (rawUrl != null && rawUrl.startsWith("https://"))
+            ? rawUrl
+            : "https://play.google.com/store/apps/details?id=" + packageName;
+
+        try {
+            Intent marketIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(marketUri));
+            marketIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(marketIntent);
+        } catch (ActivityNotFoundException e) {
+            try {
+                Intent webIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(webUri));
+                webIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(webIntent);
+            } catch (Exception ignored) {
+                JSObject res = new JSObject();
+                res.put("opened", false);
+                call.resolve(res);
+                return;
+            }
+        } catch (Exception ignored) {
+            JSObject res = new JSObject();
+            res.put("opened", false);
+            call.resolve(res);
+            return;
+        }
+
+        JSObject res = new JSObject();
+        res.put("opened", true);
+        call.resolve(res);
     }
 }

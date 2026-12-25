@@ -264,3 +264,17 @@ export async function togglePlatformAdmin(token, adminId, isActive) {
     token
   );
 }
+
+export async function fetchAppReleaseConfig(token) {
+  return callMasterFunction({ action: 'get_app_release_config' }, token);
+}
+
+export async function updateAppReleaseConfig(token, payload) {
+  return callMasterFunction(
+    {
+      action: 'update_app_release_config',
+      ...payload,
+    },
+    token
+  );
+}

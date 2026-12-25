@@ -8,6 +8,7 @@ import PricingView from './components/landing/PricingView';
 import SecurityUpgradeModal from './components/common/SecurityUpgradeModal';
 import MemberTrialSurveyView from './components/billing/MemberTrialSurveyView';
 import MasterAdminRoot from './components/master/MasterAdminRoot';
+import AppUpdateGate from './components/common/AppUpdateGate';
 import { fetchAuthenticatedProfile, clearAuthSessionStorage, setActiveCompanyCache } from './lib/auth';
 import { attachSupabaseSession } from './lib/supabase';
 import { consumeSupportHandoff } from './lib/masterAdmin';
@@ -412,6 +413,7 @@ export default function App() {
             setShowSecurityUpgrade(false);
           }}
         />
+        <AppUpdateGate />
       </>
     );
   }
@@ -419,10 +421,13 @@ export default function App() {
   // 3. Unauthenticated Login Route (or native mobile app or direct portal domain)
   if (currentPath === '/login' || currentPath === '/login/' || isPortalMode) {
     return (
-      <LoginView
-        onLoginSuccess={handleLoginSuccess}
-        initialEmail={prefillLoginEmail}
-      />
+      <>
+        <LoginView
+          onLoginSuccess={handleLoginSuccess}
+          initialEmail={prefillLoginEmail}
+        />
+        <AppUpdateGate />
+      </>
     );
   }
 

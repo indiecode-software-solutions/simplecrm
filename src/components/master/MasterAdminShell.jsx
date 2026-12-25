@@ -3,6 +3,7 @@ import {
   Building2,
   ChevronDown,
   CreditCard,
+  Eye,
   History,
   Inbox,
   LifeBuoy,
@@ -14,6 +15,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Smartphone,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -24,10 +26,12 @@ import {
   fetchMasterOverview,
   provisionMasterEnrollment,
   togglePlatformAdmin,
+  updateAppReleaseConfig,
 } from '../../lib/masterAdmin';
 import WorkspaceDetailModal, { getWorkspaceStatusInfo } from './WorkspaceDetailModal';
 import CreateWorkspaceModal from './CreateWorkspaceModal';
 import TicketDetailModal from './TicketDetailModal';
+import AppUpdateGate from '../common/AppUpdateGate';
 import '../../styles/dashboard.css';
 import '../../styles/billing.css';
 import '../../styles/admin.css';
@@ -59,6 +63,7 @@ const SECTION_LABELS = {
   transactions: 'Transactions',
   feedback: 'Feedback',
   audit: 'Audit Log',
+  app_updates: 'App Updates',
   security: 'Security',
 };
 
@@ -97,6 +102,7 @@ export default function MasterAdminShell({ session, onLogout }) {
     trialEnrollments: [],
     globalSurveys: [],
     platformAdmins: [],
+    appReleaseConfigs: [],
   });
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -117,6 +123,54 @@ export default function MasterAdminShell({ session, onLogout }) {
   const [opPassword, setOpPassword] = useState('');
   const [securityFeedback, setSecurityFeedback] = useState({ type: '', text: '' });
   const [isSecuritySaving, setIsSecuritySaving] = useState(false);
+
+  // App Updates (Hard Gate + Soft Nudge) state
+  const [releaseMinCode, setReleaseMinCode] = useState('35');
+  const [releaseLatestCode, setReleaseLatestCode] = useState('35');
+  const [releaseLatestName, setReleaseLatestName] = useState('1.0.35');
+  const [releaseTitle, setReleaseTitle] = useState('Update to the latest version');
+  const [releaseMessage, setReleaseMessage] = useState(
+    'An update is required to continue using simplecrm. Please update to the latest version.'
+  );
+  const [releaseSoftTitle, setReleaseSoftTitle] = useState('Update available');
+  const [releaseSoftMessage, setReleaseSoftMessage] = useState(
+    'A newer version of simplecrm is available with the latest improvements and fixes.'
+  );
+  const [releaseStoreUrl, setReleaseStoreUrl] = useState(
+    'https://play.google.com/store/apps/details?id=com.capoasis.crm'
+  );
+  const [releaseUpdatedMeta, setReleaseUpdatedMeta] = useState({ by: '', at: null });
+  const [isReleaseSaving, setIsReleaseSaving] = useState(false);
+  const [releaseFeedback, setReleaseFeedback] = useState({ type: '', text: '' });
+  const [previewUpdateMode, setPreviewUpdateMode] = useState(null);
+
+  const hydrateReleaseForm = (cfg) => {
+    if (!cfg) return;
+    setReleaseMinCode(String(cfg.min_version_code ?? 35));
+    setReleaseLatestCode(String(cfg.latest_version_code ?? 35));
+    setReleaseLatestName(String(cfg.latest_version_name || '1.0.35'));
+    setReleaseTitle(String(cfg.title || 'Update to the latest version'));
+    setReleaseMessage(
+      String(
+        cfg.message ||
+          'An update is required to continue using simplecrm. Please update to the latest version.'
+      )
+    );
+    setReleaseSoftTitle(String(cfg.soft_title || 'Update available'));
+    setReleaseSoftMessage(
+      String(
+        cfg.soft_message ||
+          'A newer version of simplecrm is available with the latest improvements and fixes.'
+      )
+    );
+    setReleaseStoreUrl(
+      String(cfg.store_url || 'https://play.google.com/store/apps/details?id=com.capoasis.crm')
+    );
+    setReleaseUpdatedMeta({
+      by: String(cfg.updated_by || ''),
+      at: cfg.updated_at || null,
+    });
+  };
 
   const loadData = async () => {
     if (!token) return;
@@ -143,7 +197,12 @@ export default function MasterAdminShell({ session, onLogout }) {
       trialEnrollments: res.trialEnrollments || [],
       globalSurveys: res.globalSurveys || [],
       platformAdmins: res.platformAdmins || [],
+      appReleaseConfigs: res.appReleaseConfigs || [],
     }));
+    const androidCfg = (res.appReleaseConfigs || []).find((c) => c.platform === 'android');
+    if (androidCfg) {
+      hydrateReleaseForm(androidCfg);
+    }
     setIsLoading(false);
   };
 
@@ -433,6 +492,16 @@ export default function MasterAdminShell({ session, onLogout }) {
                 >
                   <History size={18} strokeWidth={1.7} />
                   <span>Audit Log</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  className={`nav-item-btn ${activeNav === 'app_updates' ? 'active' : ''}`}
+                  onClick={() => setActiveNav('app_updates')}
+                >
+                  <Smartphone size={18} strokeWidth={1.7} />
+                  <span>App Updates</span>
                 </button>
               </li>
             </ul>
@@ -1037,6 +1106,335 @@ export default function MasterAdminShell({ session, onLogout }) {
                     </div>
                   )}
                 </section>
+              ) : activeNav === 'app_updates' ? (
+                (() => {
+                  const minNum = Math.max(1, Math.floor(Number(releaseMinCode) || 1));
+                  const latestNum = Math.max(minNum, Math.floor(Number(releaseLatestCode) || minNum));
+                  const isSoftActive = latestNum > minNum;
+                  const savedCfg = (overview.appReleaseConfigs || []).find(
+                    (c) => c.platform === 'android'
+                  );
+                  const savedMin = Number(savedCfg?.min_version_code || 0);
+                  const savedLatest = Number(savedCfg?.latest_version_code || 0);
+                  const savedModeLabel =
+                    savedLatest > savedMin
+                      ? `Soft Nudge (${savedMin}–${savedLatest - 1} → ${savedLatest})`
+                      : savedMin > 0
+                        ? `Hard Gate (< ${savedMin} blocked)`
+                        : 'Not configured';
+
+                  const handleSaveRelease = async (e) => {
+                    e.preventDefault();
+                    setReleaseFeedback({ type: '', text: '' });
+                    const parsedMin = Math.floor(Number(releaseMinCode));
+                    const parsedLatest = Math.floor(Number(releaseLatestCode));
+                    if (!Number.isFinite(parsedMin) || parsedMin < 1) {
+                      setReleaseFeedback({
+                        type: 'error',
+                        text: 'Minimum required build must be a number >= 1.',
+                      });
+                      return;
+                    }
+                    if (!Number.isFinite(parsedLatest) || parsedLatest < 1) {
+                      setReleaseFeedback({
+                        type: 'error',
+                        text: 'Latest available build must be a number >= 1.',
+                      });
+                      return;
+                    }
+                    const effectiveLatest = Math.max(parsedMin, parsedLatest);
+                    if (!releaseLatestName.trim()) {
+                      setReleaseFeedback({
+                        type: 'error',
+                        text: 'Enter the version label (e.g. 1.0.36).',
+                      });
+                      return;
+                    }
+
+                    setIsReleaseSaving(true);
+                    const res = await updateAppReleaseConfig(token, {
+                      platform: 'android',
+                      min_version_code: parsedMin,
+                      latest_version_code: effectiveLatest,
+                      latest_version_name: releaseLatestName.trim(),
+                      title: releaseTitle.trim(),
+                      message: releaseMessage.trim(),
+                      soft_title: releaseSoftTitle.trim(),
+                      soft_message: releaseSoftMessage.trim(),
+                      store_url: releaseStoreUrl.trim(),
+                    });
+                    setIsReleaseSaving(false);
+
+                    if (!res?.success) {
+                      setReleaseFeedback({
+                        type: 'error',
+                        text: res?.error || 'Could not save release policy.',
+                      });
+                      return;
+                    }
+
+                    if (res.config) {
+                      hydrateReleaseForm(res.config);
+                      setOverview((prev) => {
+                        const rest = (prev.appReleaseConfigs || []).filter(
+                          (c) => c.platform !== 'android'
+                        );
+                        return { ...prev, appReleaseConfigs: [...rest, res.config] };
+                      });
+                    }
+                    setReleaseFeedback({
+                      type: 'success',
+                      text:
+                        effectiveLatest > parsedMin
+                          ? `Saved — builds ${parsedMin} to ${effectiveLatest - 1} will see a dismissible Soft Nudge; builds below ${parsedMin} are Hard-Gated.`
+                          : `Saved — all Android builds below ${parsedMin} will hit the full-screen Hard Gate.`,
+                    });
+                  };
+
+                  return (
+                    <form onSubmit={handleSaveRelease} className="master-release-stack">
+                      {releaseFeedback.text && (
+                        <div
+                          className={`billing-alert-box ${
+                            releaseFeedback.type === 'error' ? 'error' : 'success'
+                          }`}
+                        >
+                          <span>{releaseFeedback.text}</span>
+                        </div>
+                      )}
+
+                      <section className="billing-overview-card" aria-label="Android App Release Gate">
+                        <div className="billing-card-header-row">
+                          <div className="billing-card-title-group">
+                            <Smartphone size={18} strokeWidth={1.5} className="billing-card-icon" />
+                            <h2 className="billing-card-title">Android App Release Gate</h2>
+                          </div>
+                          <span className="master-release-status-pill">
+                            <span
+                              className={`master-status-dot ${
+                                savedLatest > savedMin ? 'trialing' : 'active'
+                              }`}
+                            />
+                            <span>{savedModeLabel}</span>
+                          </span>
+                        </div>
+
+                        <div className="master-release-summary-grid">
+                          <div className="master-release-summary-box">
+                            <span className="master-release-summary-label">Hard Gate (Blocked)</span>
+                            <strong className="master-release-summary-value">
+                              Build &lt; {minNum}
+                            </strong>
+                            <span className="master-workspace-sub">
+                              Cannot skip — full-screen blocker
+                            </span>
+                          </div>
+                          <div className="master-release-summary-box">
+                            <span className="master-release-summary-label">Soft Nudge (Optional)</span>
+                            <strong className="master-release-summary-value">
+                              {isSoftActive ? `Build ${minNum}–${latestNum - 1}` : 'Off'}
+                            </strong>
+                            <span className="master-workspace-sub">
+                              {isSoftActive
+                                ? `Dismissible Update / Later → Build ${latestNum}`
+                                : 'Only Hard Gate applies'}
+                            </span>
+                          </div>
+                          <div className="master-release-summary-box">
+                            <span className="master-release-summary-label">Last Updated</span>
+                            <strong className="master-release-summary-value" style={{ fontSize: '13.5px' }}>
+                              {releaseUpdatedMeta.at ? formatDateTime(releaseUpdatedMeta.at) : '—'}
+                            </strong>
+                            <span className="master-workspace-sub">
+                              {releaseUpdatedMeta.by || 'system_seed'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="master-divider" />
+
+                        <div className="master-section-block">
+                          <span className="master-section-label">Quick Mode Presets (for Build {latestNum})</span>
+                          <div className="master-release-preset-row">
+                            <button
+                              type="button"
+                              className={`master-release-preset-btn ${isSoftActive ? 'active' : ''}`}
+                              onClick={() => {
+                                const targetLatest = Math.max(2, Math.floor(Number(releaseLatestCode) || 35));
+                                setReleaseLatestCode(String(targetLatest));
+                                setReleaseMinCode(String(Math.max(1, targetLatest - 1)));
+                              }}
+                            >
+                              Soft Nudge Only
+                            </button>
+                            <button
+                              type="button"
+                              className={`master-release-preset-btn ${!isSoftActive ? 'active' : ''}`}
+                              onClick={() => {
+                                const targetLatest = Math.max(1, Math.floor(Number(releaseLatestCode) || 35));
+                                setReleaseLatestCode(String(targetLatest));
+                                setReleaseMinCode(String(targetLatest));
+                              }}
+                            >
+                              Hard Gate (Force All)
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="master-release-fields-grid">
+                          <div className="master-field">
+                            <label htmlFor="rel-min-code" className="master-field-label">
+                              Minimum Required Build (Hard Gate)
+                            </label>
+                            <input
+                              id="rel-min-code"
+                              type="number"
+                              min="1"
+                              step="1"
+                              className="master-inline-input"
+                              value={releaseMinCode}
+                              onChange={(e) => setReleaseMinCode(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div className="master-field">
+                            <label htmlFor="rel-latest-code" className="master-field-label">
+                              Latest Available Build (Soft Nudge)
+                            </label>
+                            <input
+                              id="rel-latest-code"
+                              type="number"
+                              min="1"
+                              step="1"
+                              className="master-inline-input"
+                              value={releaseLatestCode}
+                              onChange={(e) => setReleaseLatestCode(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div className="master-field">
+                            <label htmlFor="rel-version-name" className="master-field-label">
+                              Version Label
+                            </label>
+                            <input
+                              id="rel-version-name"
+                              type="text"
+                              className="master-inline-input"
+                              placeholder="1.0.36"
+                              value={releaseLatestName}
+                              onChange={(e) => setReleaseLatestName(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div className="master-field">
+                            <label htmlFor="rel-store-url" className="master-field-label">
+                              Play Store URL
+                            </label>
+                            <input
+                              id="rel-store-url"
+                              type="url"
+                              className="master-inline-input"
+                              value={releaseStoreUrl}
+                              onChange={(e) => setReleaseStoreUrl(e.target.value)}
+                              required
+                            />
+                          </div>
+                        </div>
+
+                        <div className="master-release-tip">
+                          Only raise build numbers after Google Play marks the new version Live — otherwise users will be sent to Play Store before the Update button appears.
+                        </div>
+                      </section>
+
+                      <section className="billing-overview-card" aria-label="Update Prompt Copy">
+                        <div className="billing-card-header-row">
+                          <div className="billing-card-title-group">
+                            <h2 className="billing-card-title">Prompt Copy</h2>
+                          </div>
+                        </div>
+
+                        <div className="master-release-fields-grid">
+                          <div className="master-field">
+                            <label htmlFor="rel-hard-title" className="master-field-label">
+                              Hard Gate Title
+                            </label>
+                            <input
+                              id="rel-hard-title"
+                              type="text"
+                              className="master-inline-input"
+                              value={releaseTitle}
+                              onChange={(e) => setReleaseTitle(e.target.value)}
+                            />
+                          </div>
+                          <div className="master-field">
+                            <label htmlFor="rel-soft-title" className="master-field-label">
+                              Soft Nudge Title
+                            </label>
+                            <input
+                              id="rel-soft-title"
+                              type="text"
+                              className="master-inline-input"
+                              value={releaseSoftTitle}
+                              onChange={(e) => setReleaseSoftTitle(e.target.value)}
+                            />
+                          </div>
+                          <div className="master-field">
+                            <label htmlFor="rel-hard-msg" className="master-field-label">
+                              Hard Gate Message
+                            </label>
+                            <textarea
+                              id="rel-hard-msg"
+                              rows={3}
+                              className="master-inline-input master-release-textarea"
+                              value={releaseMessage}
+                              onChange={(e) => setReleaseMessage(e.target.value)}
+                            />
+                          </div>
+                          <div className="master-field">
+                            <label htmlFor="rel-soft-msg" className="master-field-label">
+                              Soft Nudge Message
+                            </label>
+                            <textarea
+                              id="rel-soft-msg"
+                              rows={3}
+                              className="master-inline-input master-release-textarea"
+                              value={releaseSoftMessage}
+                              onChange={(e) => setReleaseSoftMessage(e.target.value)}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="master-price-row" style={{ marginTop: '4px' }}>
+                          <button
+                            type="submit"
+                            className="billing-header-cta-btn"
+                            disabled={isReleaseSaving}
+                          >
+                            {isReleaseSaving ? 'Saving…' : 'Save Release Policy'}
+                          </button>
+                          <button
+                            type="button"
+                            className="master-release-preset-btn"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '38px' }}
+                            onClick={() => setPreviewUpdateMode('hard')}
+                          >
+                            <Eye size={14} strokeWidth={1.8} />
+                            <span>Preview Hard Gate</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="master-release-preset-btn"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '38px' }}
+                            onClick={() => setPreviewUpdateMode('soft')}
+                          >
+                            <Eye size={14} strokeWidth={1.8} />
+                            <span>Preview Soft Nudge</span>
+                          </button>
+                        </div>
+                      </section>
+                    </form>
+                  );
+                })()
               ) : (
                 <>
                   {securityFeedback.text && (
@@ -1236,6 +1634,23 @@ export default function MasterAdminShell({ session, onLogout }) {
           token={token}
           onClose={() => setIsCreateOpen(false)}
           onCreated={() => loadData()}
+        />
+      )}
+
+      {previewUpdateMode && (
+        <AppUpdateGate
+          previewMode={previewUpdateMode}
+          previewConfig={{
+            min_version_code: Math.max(1, Math.floor(Number(releaseMinCode) || 35)),
+            latest_version_code: Math.max(1, Math.floor(Number(releaseLatestCode) || 36)),
+            latest_version_name: releaseLatestName.trim() || '1.0.36',
+            title: releaseTitle.trim(),
+            message: releaseMessage.trim(),
+            soft_title: releaseSoftTitle.trim(),
+            soft_message: releaseSoftMessage.trim(),
+            store_url: releaseStoreUrl.trim(),
+          }}
+          onClosePreview={() => setPreviewUpdateMode(null)}
         />
       )}
     </div>

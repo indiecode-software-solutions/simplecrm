@@ -320,6 +320,7 @@ Deno.serve(async (req) => {
         ticketsRes,
         enrollmentsRes,
         adminsRes,
+        releaseRes,
       ] = await Promise.all([
         adminClient
           .from("companies")
@@ -368,6 +369,10 @@ Deno.serve(async (req) => {
           .from("platform_admins")
           .select("id, email, name, is_active, last_login_at, created_at")
           .order("created_at", { ascending: true }),
+        adminClient
+          .from("app_release_config")
+          .select("*")
+          .order("platform", { ascending: true }),
       ]);
 
       const companies = companiesRes.data || [];
@@ -383,6 +388,7 @@ Deno.serve(async (req) => {
       const ticketRows = ticketsRes.data || [];
       const enrollmentRows = enrollmentsRes.data || [];
       const platformAdmins = adminsRes.data || [];
+      const appReleaseConfigs = releaseRes.data || [];
 
       const companyNameMap = new Map<string, string>();
       for (const c of companies) {
@@ -572,6 +578,7 @@ Deno.serve(async (req) => {
           company_name: s.company_id ? companyNameMap.get(s.company_id) || "Workspace" : "Workspace",
         })),
         platformAdmins,
+        appReleaseConfigs,
       });
     }
 
@@ -1518,6 +1525,110 @@ Deno.serve(async (req) => {
       });
 
       return masterJsonResponse({ success: true, admin: updated });
+    }
+
+    if (action === "get_app_release_config") {
+      const { data: configs, error: cfgErr } = await adminClient
+        .from("app_release_config")
+        .select("*")
+        .order("platform", { ascending: true });
+
+      if (cfgErr) {
+        return masterJsonResponse({ success: false, error: cfgErr.message }, 500);
+      }
+
+      return masterJsonResponse({ success: true, configs: configs || [] });
+    }
+
+    if (action === "update_app_release_config") {
+      const rawPlatform = String(body.platform || "android").trim().toLowerCase();
+      const platform = rawPlatform === "ios" ? "ios" : "android";
+
+      const minVersionCode = Math.floor(Number(body.min_version_code));
+      const rawLatestCode = Math.floor(Number(body.latest_version_code));
+      if (!Number.isFinite(minVersionCode) || minVersionCode < 1) {
+        return masterJsonResponse(
+          { success: false, error: "Minimum build code must be an integer >= 1." },
+          400
+        );
+      }
+      if (!Number.isFinite(rawLatestCode) || rawLatestCode < 1) {
+        return masterJsonResponse(
+          { success: false, error: "Latest build code must be an integer >= 1." },
+          400
+        );
+      }
+
+      const latestVersionCode = Math.max(rawLatestCode, minVersionCode);
+      const latestVersionName = String(body.latest_version_name || "").trim().slice(0, 32);
+      if (!latestVersionName) {
+        return masterJsonResponse(
+          { success: false, error: "Version label (e.g. 1.0.36) is required." },
+          400
+        );
+      }
+
+      const title =
+        String(body.title || "").trim().slice(0, 120) || "Update to the latest version";
+      const message =
+        String(body.message || "").trim().slice(0, 400) ||
+        "An update is required to continue using simplecrm. Please update to the latest version.";
+      const softTitle =
+        String(body.soft_title || "").trim().slice(0, 120) || "Update available";
+      const softMessage =
+        String(body.soft_message || "").trim().slice(0, 400) ||
+        "A newer version of simplecrm is available with the latest improvements and fixes.";
+      const storeUrl =
+        String(body.store_url || "").trim() ||
+        "https://play.google.com/store/apps/details?id=com.capoasis.crm";
+
+      if (!/^https:\/\//i.test(storeUrl) && !/^market:\/\//i.test(storeUrl)) {
+        return masterJsonResponse(
+          { success: false, error: "Store URL must start with https:// or market://." },
+          400
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data: updated, error: upsertErr } = await adminClient
+        .from("app_release_config")
+        .upsert(
+          {
+            platform,
+            min_version_code: minVersionCode,
+            latest_version_code: latestVersionCode,
+            latest_version_name: latestVersionName,
+            title,
+            message,
+            soft_title: softTitle,
+            soft_message: softMessage,
+            store_url: storeUrl,
+            updated_by: caller.email,
+            updated_at: nowIso,
+          },
+          { onConflict: "platform" }
+        )
+        .select("*")
+        .single();
+
+      if (upsertErr) {
+        return masterJsonResponse({ success: false, error: upsertErr.message }, 500);
+      }
+
+      await adminClient.from("platform_admin_audit_logs").insert({
+        admin_id: caller.id,
+        admin_email: caller.email,
+        company_id: null,
+        action: "master.update_app_release",
+        details: {
+          platform,
+          min_version_code: minVersionCode,
+          latest_version_code: latestVersionCode,
+          latest_version_name: latestVersionName,
+        },
+      });
+
+      return masterJsonResponse({ success: true, config: updated });
     }
 
     return masterJsonResponse({ success: false, error: "Unsupported action." }, 400);
