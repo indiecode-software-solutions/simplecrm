@@ -11,7 +11,31 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#f3f4f4" />
     <title>simplecrm</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('crm_theme_mode') || 'light';
+          var p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+          var lightOnly = { '/': 1, '/home': 1, '/landing': 1, '/pricing': 1, '/trial': 1, '/free-trial': 1, '/download': 1 };
+          var isNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+          var hasSession = !!localStorage.getItem('simplecrm_user_session');
+          var forceLight = !isNative && !hasSession && !!lightOnly[p];
+          var effective = forceLight
+            ? 'light'
+            : mode === 'dark'
+              ? 'dark'
+              : mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light';
+          document.documentElement.setAttribute('data-theme', effective);
+          document.documentElement.dataset.themeMode = mode;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', effective === 'dark' ? '#0c0d10' : '#f3f4f4');
+        } catch (e) {}
+      })();
+    </script>
     <!-- Meta Pixel Code -->
     <script>
       !function(f,b,e,v,n,t,s)

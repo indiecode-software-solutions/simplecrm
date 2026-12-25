@@ -614,20 +614,6 @@
   width: 100%;
   max-height: 260px;
   box-sizing: border-box;
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  box-shadow: var(--shadow-csv-menu);
-}
-
-.csv-mapping-select .pipeline-custom-select-option {
-  padding: 8px 12px;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--ink-heading);
-}
-
-.csv-mapping-select .pipeline-custom-select-option.selected {
-  font-weight: 500;
 }
 
 .csv-map-col-sample {

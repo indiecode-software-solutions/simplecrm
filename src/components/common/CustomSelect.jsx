@@ -125,7 +125,7 @@ export default function CustomSelect({
                     )}
                   </div>
                   {isSelected && (
-                    <Check size={15} strokeWidth={2.5} className="pipeline-custom-select-check" />
+                    <Check size={13} strokeWidth={2.5} className="pipeline-custom-select-check" />
                   )}
                 </div>
               );

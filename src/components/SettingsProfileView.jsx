@@ -624,19 +624,14 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                         {isTzOpen && (
                           <div
                             role="listbox"
+                            className="crm-dropdown-menu"
                             style={{
                               position: 'absolute',
-                              top: 'calc(100% + 10px)',
+                              top: '100%',
                               left: -8,
                               width: '100%',
                               maxWidth: 320,
                               maxHeight: 240,
-                              overflowY: 'auto',
-                              background: 'var(--surface-card)',
-                              border: '1px solid var(--border-default)',
-                              borderRadius: 10,
-                              boxShadow: 'var(--shadow-popover-menu)',
-                              padding: 4,
                               zIndex: 50,
                               boxSizing: 'border-box'
                             }}
@@ -666,33 +661,16 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                                   type="button"
                                   role="option"
                                   aria-selected={isSelected}
-                                  className="template-dropdown-item"
+                                  className={`crm-dropdown-item ${isSelected ? 'is-selected' : ''}`}
                                   onClick={() => {
                                     setTimezone(opt.value);
                                     setIsTzOpen(false);
-                                  }}
-                                  style={{
-                                    width: '100%',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    gap: 8,
-                                    padding: '8px 10px',
-                                    borderRadius: 7,
-                                    border: 'none',
-                                    background: isSelected ? 'var(--surface-subtle)' : 'transparent',
-                                    color: 'var(--ink-primary)',
-                                    fontSize: 13,
-                                    fontWeight: isSelected ? 500 : 400,
-                                    fontFamily: 'inherit',
-                                    cursor: 'pointer',
-                                    textAlign: 'left'
                                   }}
                                 >
                                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                     {opt.label}
                                   </span>
-                                  {isSelected && <Check size={14} style={{ flexShrink: 0, color: 'var(--ink-primary)' }} />}
+                                  {isSelected && <Check size={13} strokeWidth={2.5} style={{ flexShrink: 0, color: 'var(--dropdown-check)' }} />}
                                 </button>
                               );
                             })}
@@ -764,16 +742,13 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                         {isBgOpen && (
                           <div
                             role="listbox"
+                            className="crm-dropdown-menu"
                             style={{
                               position: 'absolute',
-                              top: 'calc(100% + 10px)',
+                              top: '100%',
                               left: -8,
                               width: 180,
-                              background: 'var(--surface-card)',
-                              border: '1px solid var(--border-default)',
-                              borderRadius: 10,
-                              boxShadow: 'var(--shadow-popover-menu)',
-                              padding: 4,
+                              maxHeight: 240,
                               zIndex: 50,
                               boxSizing: 'border-box'
                             }}
@@ -803,31 +778,14 @@ export default function SettingsProfileView({ currentUser, companyName }) {
                                   type="button"
                                   role="option"
                                   aria-selected={isSelected}
-                                  className="template-dropdown-item"
+                                  className={`crm-dropdown-item ${isSelected ? 'is-selected' : ''}`}
                                   onClick={() => {
                                     setBloodGroup(bg);
                                     setIsBgOpen(false);
                                   }}
-                                  style={{
-                                    width: '100%',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    gap: 8,
-                                    padding: '8px 10px',
-                                    borderRadius: 7,
-                                    border: 'none',
-                                    background: isSelected ? 'var(--surface-subtle)' : 'transparent',
-                                    color: 'var(--ink-primary)',
-                                    fontSize: 13,
-                                    fontWeight: isSelected ? 500 : 400,
-                                    fontFamily: 'inherit',
-                                    cursor: 'pointer',
-                                    textAlign: 'left'
-                                  }}
                                 >
                                   <span>{bg}</span>
-                                  {isSelected && <Check size={14} style={{ flexShrink: 0, color: 'var(--ink-primary)' }} />}
+                                  {isSelected && <Check size={13} strokeWidth={2.5} style={{ flexShrink: 0, color: 'var(--dropdown-check)' }} />}
                                 </button>
                               );
                             })}

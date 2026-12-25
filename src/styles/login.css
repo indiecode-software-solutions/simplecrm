@@ -278,6 +278,15 @@
       linear-gradient(180deg, #e9edf2 0%, #f6f8fa 46%, #ffffff 100%);
   }
 
+  [data-theme="dark"] .login-form-section {
+    background-color: #0d0e11;
+    background-image:
+      radial-gradient(75% 48% at 92% -4%, rgba(148, 163, 184, 0.14) 0%, rgba(148, 163, 184, 0) 72%),
+      radial-gradient(65% 42% at 0% 2%, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 72%),
+      radial-gradient(90% 58% at 50% 112%, rgba(148, 163, 184, 0.12) 0%, rgba(148, 163, 184, 0) 72%),
+      linear-gradient(180deg, #111318 0%, #0d0e11 46%, #0a0b0d 100%);
+  }
+
   /* Dot grid: darkest at top and bottom, fading out toward the center */
   .login-form-section::before {
     content: "";

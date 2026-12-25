@@ -279,40 +279,21 @@ export default function SettingsTemplatesView({ currentUser }) {
               {isNewMenuOpen && (
                 <div
                   role="menu"
-                  className="templates-new-menu"
+                  className="templates-new-menu crm-dropdown-menu"
                   style={{
                     position: 'absolute',
-                    top: 'calc(100% + 6px)',
+                    top: '100%',
                     right: 0,
                     minWidth: 210,
-                    background: 'var(--surface-card)',
-                    border: '1px solid var(--border-default)',
-                    borderRadius: 10,
-                    boxShadow: 'var(--shadow-popover-menu)',
-                    padding: 4,
                     zIndex: 50
                   }}
                 >
                   <button
                     type="button"
                     role="menuitem"
-                    className="template-dropdown-item"
+                    className="crm-dropdown-item"
                     onClick={() => openCreateModal('whatsapp')}
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 9,
-                      padding: '9px 11px',
-                      borderRadius: 7,
-                      border: 'none',
-                      background: 'transparent',
-                      color: 'var(--ink-primary)',
-                      fontSize: 13,
-                      fontWeight: 500,
-                      cursor: 'pointer',
-                      textAlign: 'left'
-                    }}
+                    style={{ justifyContent: 'flex-start' }}
                   >
                     <MessageSquare size={15} strokeWidth={1.85} style={{ color: 'var(--ink-secondary)' }} />
                     <span>WhatsApp template</span>
@@ -320,23 +301,9 @@ export default function SettingsTemplatesView({ currentUser }) {
                   <button
                     type="button"
                     role="menuitem"
-                    className="template-dropdown-item"
+                    className="crm-dropdown-item"
                     onClick={() => openCreateModal('email')}
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 9,
-                      padding: '9px 11px',
-                      borderRadius: 7,
-                      border: 'none',
-                      background: 'transparent',
-                      color: 'var(--ink-primary)',
-                      fontSize: 13,
-                      fontWeight: 500,
-                      cursor: 'pointer',
-                      textAlign: 'left'
-                    }}
+                    style={{ justifyContent: 'flex-start' }}
                   >
                     <Mail size={15} strokeWidth={1.85} style={{ color: 'var(--ink-secondary)' }} />
                     <span>Email template</span>

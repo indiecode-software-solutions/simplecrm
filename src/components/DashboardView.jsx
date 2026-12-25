@@ -52,13 +52,16 @@ import {
   QrCode,
   GraduationCap,
   Megaphone,
-  Trash2
+  Trash2,
+  Sun,
+  Moon
 } from 'lucide-react';
 import OperationsRootView, { OPERATIONS_SUBTABS } from './operations/OperationsRootView';
 import { checkAndRunDiscoveryAutopilot } from '../lib/coldDiscoveryScraper';
 import { supabase } from '../lib/supabase';
 import { getActiveCompany, getActiveCompanyId, tenantStorageKey, readTenantCache, writeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
 import { DEFAULT_BRANDING } from '../lib/branding';
+import { getThemeMode, resolveEffectiveTheme, saveThemeMode } from '../lib/themeSettings';
 import { getTrialDaysRemaining, isWithinRenewalGrace, getRenewalGraceDaysLeft } from '../lib/billing';
 import BillingSeatsView from './billing/BillingSeatsView';
 import '../styles/billing.css';
@@ -601,6 +604,23 @@ export default function DashboardView({
 
   const [dealFilter, setDealFilter] = useState('Today');
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [effectiveTheme, setEffectiveTheme] = useState(() => resolveEffectiveTheme(getThemeMode()));
+
+  useEffect(() => {
+    const syncTheme = (e) => {
+      if (e?.detail?.effective) {
+        setEffectiveTheme(e.detail.effective);
+      } else {
+        setEffectiveTheme(resolveEffectiveTheme(getThemeMode()));
+      }
+    };
+    window.addEventListener('themeModeChanged', syncTheme);
+    window.addEventListener('crm-preferences-hydrated', syncTheme);
+    return () => {
+      window.removeEventListener('themeModeChanged', syncTheme);
+      window.removeEventListener('crm-preferences-hydrated', syncTheme);
+    };
+  }, []);
   const [isMobileMoreOpen, setIsMobileMoreOpen] = useState(false);
   const [isMobileActivityOpen, setIsMobileActivityOpen] = useState(false);
   const userMenuRef = useRef(null);
@@ -2087,6 +2107,25 @@ export default function DashboardView({
               <div className="header-user-dropdown" role="menu">
                 <div className="dropdown-user-email">{user.email}</div>
                 <div className="dropdown-divider" />
+                <button
+                  type="button"
+                  className="dropdown-theme-btn"
+                  onClick={() => {
+                    const nextMode = effectiveTheme === 'dark' ? 'light' : 'dark';
+                    saveThemeMode(nextMode);
+                    setEffectiveTheme(nextMode);
+                    if (user?.id) pushUserPreferences(user.id);
+                    setShowUserMenu(false);
+                  }}
+                  role="menuitem"
+                >
+                  {effectiveTheme === 'dark' ? (
+                    <Sun size={14} strokeWidth={1.75} />
+                  ) : (
+                    <Moon size={14} strokeWidth={1.75} />
+                  )}
+                  <span>{effectiveTheme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
+                </button>
                 <button
                   type="button"
                   className="dropdown-signout-btn"

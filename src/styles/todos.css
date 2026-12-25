@@ -1009,7 +1009,7 @@
 
 .todo-card-stage-menu {
   position: absolute;
-  top: calc(100% + 4px);
+  top: 100%;
   bottom: auto;
   right: 0;
   min-width: 176px;
@@ -1017,10 +1017,10 @@
   max-width: 240px;
   max-height: 320px;
   overflow-y: auto;
-  background-color: var(--surface-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  box-shadow: var(--shadow-stage-menu);
+  background-color: var(--dropdown-bg);
+  border: 1px solid var(--dropdown-border);
+  border-radius: 0 0 10px 10px;
+  box-shadow: var(--dropdown-shadow);
   padding: 0;
   z-index: 9999;
   display: flex;
@@ -1046,7 +1046,8 @@
 
 .todo-card-stage-menu.drop-up {
   top: auto;
-  bottom: calc(100% + 4px);
+  bottom: 100%;
+  border-radius: 10px 10px 0 0;
   animation: todoStageMenuUpIn 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
@@ -1090,36 +1091,36 @@
   font-weight: 500;
   line-height: 1.4;
   letter-spacing: -0.01em;
-  color: var(--ink-body);
+  color: var(--dropdown-item-text);
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease;
   text-align: left;
 }
 
 .todo-card-stage-menu-item + .todo-card-stage-menu-item {
-  border-top: 1px solid var(--border-faint);
+  border-top: 1px solid var(--dropdown-divider);
 }
 
 .todo-card-stage-menu-item:hover,
 .todo-card-stage-menu-item:active {
-  background-color: var(--surface-hover-chrome);
-  color: var(--ink-primary);
+  background-color: var(--dropdown-item-hover-bg);
+  color: var(--dropdown-item-hover-text);
 }
 
 .todo-card-stage-menu-item.selected {
-  background-color: var(--surface-active-chrome);
-  color: var(--ink-primary);
+  background-color: var(--dropdown-item-selected-bg);
+  color: var(--dropdown-item-selected-text);
   font-weight: 600;
 }
 
 .todo-card-stage-menu-item.selected:hover,
 .todo-card-stage-menu-item.selected:active {
-  background-color: var(--surface-selected-active);
+  background-color: var(--dropdown-item-selected-hover-bg);
 }
 
 .todo-card-stage-check {
   flex-shrink: 0;
-  color: var(--ink-primary);
+  color: var(--dropdown-check);
 }
 
 .todo-card-footer-flag {

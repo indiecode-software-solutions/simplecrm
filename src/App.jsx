@@ -17,6 +17,7 @@ import { canUserManageBilling } from './lib/permissions';
 import { isDirectPortalDomain } from './lib/domainRouting';
 import { initMetaPixel, trackPageView } from './lib/metaPixel';
 import { clearActiveBranding } from './lib/branding';
+import { applyTheme, getThemeMode } from './lib/themeSettings';
 
 const SESSION_STORAGE_KEY = 'simplecrm_user_session';
 
@@ -149,6 +150,11 @@ export default function App() {
       !isPortalMode && !currentUser && publicMarketingPaths.has(currentPath);
 
     window.__CRM_PIXEL_ENABLED = isPublicMarketingPage;
+
+    const isLightOnlyRoute = isPublicMarketingPage || (
+      !isPortalMode && !currentUser && (currentPath === '/download' || currentPath === '/download/')
+    );
+    applyTheme(getThemeMode(), { forceLight: isLightOnlyRoute });
 
     if (isPublicMarketingPage && !document.getElementById('crm-website-pixel-script')) {
       const s = document.createElement('script');

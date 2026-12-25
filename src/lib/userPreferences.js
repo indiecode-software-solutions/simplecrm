@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { getHotLeadSettings, saveHotLeadSettings } from './hotLeadSettings';
 import { getReducedAnimations, saveReducedAnimations } from './motionSettings';
+import { getThemeMode, saveThemeMode } from './themeSettings';
 import { getGeneralSettings, saveGeneralSettings } from './generalSettings';
 import {
   getAppNotificationSettings,
@@ -90,6 +91,7 @@ export function collectLocalPreferences() {
     updatedAt: Date.now(),
     hotLead: getHotLeadSettings(),
     reducedAnimations: getReducedAnimations(),
+    themeMode: getThemeMode(),
     browserNotifications: getBrowserNotificationSettings(),
     appNotifications: getAppNotificationSettings(),
     general: getGeneralSettings(),
@@ -104,6 +106,9 @@ export function applyPreferencesSnapshot(snapshot) {
   }
   if (typeof snapshot.reducedAnimations === 'boolean') {
     saveReducedAnimations(snapshot.reducedAnimations);
+  }
+  if (snapshot.themeMode === 'light' || snapshot.themeMode === 'dark' || snapshot.themeMode === 'system') {
+    saveThemeMode(snapshot.themeMode);
   }
   if (snapshot.browserNotifications && typeof snapshot.browserNotifications === 'object') {
     saveBrowserNotificationSettings(snapshot.browserNotifications);
@@ -175,6 +180,7 @@ export async function hydrateUserPreferences(userId) {
           remote.hotLead ||
           remote.browserNotifications ||
           remote.appNotifications ||
+          remote.themeMode ||
           typeof remote.reducedAnimations === 'boolean')
     );
     const remoteUpdatedAt = Number(remote?.updatedAt) || 0;

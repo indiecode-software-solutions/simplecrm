@@ -108,8 +108,8 @@ function RemoveAssigneeMenu({
         width: `${rect.width}px`,
         maxHeight: `${maxHeight}px`,
         ...(openUpward
-          ? { bottom: `${window.innerHeight - rect.top + 6}px` }
-          : { top: `${rect.bottom + 6}px` })
+          ? { bottom: `${window.innerHeight - rect.top}px`, borderRadius: '10px 10px 0 0' }
+          : { top: `${rect.bottom}px`, borderRadius: '0 0 10px 10px' })
       });
     };
 

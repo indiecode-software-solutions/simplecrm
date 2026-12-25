@@ -564,6 +564,7 @@ export default function SettingsDailyReportView({ currentUser }) {
           scrollX: 0,
           scrollY: 0,
           onclone: (clonedDoc, clonedPage) => {
+            clonedDoc.documentElement.setAttribute('data-theme', 'light');
             Array.from(clonedDoc.body.children).forEach((el) => {
               el.style.display = 'none';
             });

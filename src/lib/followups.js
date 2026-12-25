@@ -37,19 +37,46 @@ export const getStoredFollowUps = () => {
 /**
  * Fetch all follow-ups from Supabase with fallback to local storage
  */
-export const fetchFollowUps = async () => {
+export const fetchFollowUps = async ({ includeLead = false } = {}) => {
   const local = getStoredFollowUps();
   const companyId = getActiveCompanyId();
   if (!companyId) return local;
   try {
-    const { data, error } = await supabase
-      .from('follow_ups')
-      .select('*')
-      .eq('company_id', companyId)
-      .order('due_date', { ascending: true });
+    let data = null;
+    let error = null;
+
+    if (includeLead) {
+      const joined = await supabase
+        .from('follow_ups')
+        .select('*, lead:leads(*)')
+        .eq('company_id', companyId)
+        .order('due_date', { ascending: true });
+      if (!joined.error && Array.isArray(joined.data)) {
+        data = joined.data;
+      } else {
+        const plain = await supabase
+          .from('follow_ups')
+          .select('*')
+          .eq('company_id', companyId)
+          .order('due_date', { ascending: true });
+        data = plain.data;
+        error = plain.error;
+      }
+    } else {
+      const plain = await supabase
+        .from('follow_ups')
+        .select('*')
+        .eq('company_id', companyId)
+        .order('due_date', { ascending: true });
+      data = plain.data;
+      error = plain.error;
+    }
 
     if (!error && Array.isArray(data)) {
-      writeTenantCache(FOLLOWUPS_STORAGE_KEY, data);
+      const cacheRows = includeLead
+        ? data.map(({ lead, ...rest }) => rest)
+        : data;
+      writeTenantCache(FOLLOWUPS_STORAGE_KEY, cacheRows);
       return data;
     }
   } catch (err) {

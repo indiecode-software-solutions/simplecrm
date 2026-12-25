@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Bell, Check, Flame, Smartphone, Zap } from 'lucide-react';
+import { Bell, Check, Flame, Monitor, Moon, Smartphone, Sun, Zap } from 'lucide-react';
 import { getHotLeadSettings, saveHotLeadSettings } from '../lib/hotLeadSettings';
 import { getReducedAnimations, saveReducedAnimations } from '../lib/motionSettings';
+import { getThemeMode, saveThemeMode } from '../lib/themeSettings';
 import { getGeneralSettings, saveGeneralSettings } from '../lib/generalSettings';
 import { pushUserPreferences } from '../lib/userPreferences';
 import {
@@ -71,6 +72,7 @@ export default function SettingsGeneralView({ currentUser }) {
   const isNative = Capacitor.isNativePlatform();
   const [settings, setSettings] = useState(() => getHotLeadSettings());
   const [reducedAnimations, setReducedAnimations] = useState(() => getReducedAnimations());
+  const [themeMode, setThemeMode] = useState(() => getThemeMode());
   const [generalSettings, setGeneralSettings] = useState(() => getGeneralSettings());
   const [notifSettings, setNotifSettings] = useState(() =>
     isNative ? getAppNotificationSettings() : getBrowserNotificationSettings()
@@ -87,12 +89,14 @@ export default function SettingsGeneralView({ currentUser }) {
     const refreshSettings = () => {
       setSettings(getHotLeadSettings());
       setReducedAnimations(getReducedAnimations());
+      setThemeMode(getThemeMode());
       setGeneralSettings(getGeneralSettings());
       setNotifSettings(isNative ? getAppNotificationSettings() : getBrowserNotificationSettings());
     };
     const events = [
       'hotLeadSettingsChanged',
       'reducedAnimationsChanged',
+      'themeModeChanged',
       'generalSettingsChanged',
       'browserNotificationSettingsChanged',
       'appNotificationSettingsChanged',
@@ -143,6 +147,13 @@ export default function SettingsGeneralView({ currentUser }) {
     const next = saveGeneralSettings({ ...generalSettings, ...patch });
     setGeneralSettings(next);
     flashSaved(section);
+    syncToProfile();
+  };
+
+  const handleSelectTheme = (mode) => {
+    const next = saveThemeMode(mode);
+    setThemeMode(next);
+    flashSaved('appearance');
     syncToProfile();
   };
 
@@ -218,6 +229,99 @@ export default function SettingsGeneralView({ currentUser }) {
   return (
     <div className="admin-view-container">
       <div className="admin-view-inner" style={{ maxWidth: 820 }}>
+        {/* Appearance Section */}
+        <div className="lead-admin-panel">
+          <div
+            className="lead-admin-list-head"
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+          >
+            <span className="lead-admin-list-head-cell" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {themeMode === 'dark' ? (
+                <Moon size={14} strokeWidth={2.2} style={{ color: 'var(--ink-primary)' }} />
+              ) : themeMode === 'system' ? (
+                <Monitor size={14} strokeWidth={2.2} style={{ color: 'var(--ink-primary)' }} />
+              ) : (
+                <Sun size={14} strokeWidth={2.2} style={{ color: 'var(--ink-primary)' }} />
+              )}
+              Appearance
+            </span>
+            <span
+              className="lead-admin-list-head-cell"
+              style={{
+                minWidth: 80,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'flex-end',
+                lineHeight: 1
+              }}
+            >
+              {savedSection === 'appearance' ? (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--status-success-text-green)', fontWeight: 600 }}>
+                  <Check size={13} strokeWidth={2.5} />
+                  Saved
+                </span>
+              ) : (
+                'Theme'
+              )}
+            </span>
+          </div>
+
+          <div className="lead-admin-rows profile-table-rows">
+            <div className="lead-admin-row">
+              <div className="lead-admin-field">Color Mode</div>
+              <div className="lead-admin-val" style={{ justifyContent: 'space-between', gap: 16 }}>
+                <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                  Choose how simplecrm looks across web and mobile
+                </span>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 2,
+                    padding: 3,
+                    borderRadius: 8,
+                    background: 'var(--surface-subtle)',
+                    border: '1px solid var(--border-default)',
+                    flexShrink: 0
+                  }}
+                >
+                  {[
+                    { key: 'light', label: 'Light', Icon: Sun },
+                    { key: 'dark', label: 'Dark', Icon: Moon },
+                    { key: 'system', label: 'System', Icon: Monitor }
+                  ].map(({ key, label, Icon }) => {
+                    const active = themeMode === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleSelectTheme(key)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '5px 10px',
+                          borderRadius: 6,
+                          border: 'none',
+                          fontSize: 12.5,
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          background: active ? 'var(--accent-solid)' : 'transparent',
+                          color: active ? 'var(--accent-on-solid)' : 'var(--ink-secondary)',
+                          transition: 'background-color 0.15s ease, color 0.15s ease'
+                        }}
+                      >
+                        <Icon size={13} strokeWidth={2} />
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* Lead Cards Section */}
         <div className="lead-admin-panel">
           <div

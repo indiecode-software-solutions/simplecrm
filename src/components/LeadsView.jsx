@@ -1060,7 +1060,8 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   const [isLoadingActivities, setIsLoadingActivities] = useState(false);
 
   // Follow-ups State
-  const [followUps, setFollowUps] = useState(() => getStoredFollowUps());
+  const [followUps, setFollowUps] = useState(() => (isFollowUpsView ? [] : getStoredFollowUps()));
+  const [isFollowUpsInitialLoading, setIsFollowUpsInitialLoading] = useState(() => isFollowUpsView);
   const [isScheduleFollowUpOpen, setIsScheduleFollowUpOpen] = useState(false);
   const [followUpTargetLead, setFollowUpTargetLead] = useState(null);
   const [isInlineFollowUpOpen, setIsInlineFollowUpOpen] = useState(false);
@@ -1451,7 +1452,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
           dueDate: inlineMeetDue,
           userName: currentUser?.name || 'Sales Rep'
         });
-        const updated = await fetchFollowUps();
+        const updated = await fetchFollowUps({ includeLead: isFollowUpsView });
         setFollowUps(updated);
       } else {
         recordActivity({
@@ -1494,7 +1495,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
         dueDate: inlineFollowUpDue,
         userName: currentUser?.name || 'Sales Rep'
       });
-      const updated = await fetchFollowUps();
+      const updated = await fetchFollowUps({ includeLead: isFollowUpsView });
       setFollowUps(updated);
       setInlineFollowUpTitle('');
       setInlineFollowUpDesc('');
@@ -1597,24 +1598,126 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     }
   }, [isActive, isModalOpen]);
 
-  useEffect(() => {
-    let isMounted = true;
-    fetchFollowUps().then((data) => {
-      if (isMounted) setFollowUps(data);
+  const hydrateFollowUpLeadsData = useCallback(async (fuList, companyId) => {
+    if (!companyId || !Array.isArray(fuList) || fuList.length === 0) return [];
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    const byId = new Map();
+    const missingIds = [];
+    const missingNames = [];
+    const seenMissingIds = new Set();
+    const seenMissingNames = new Set();
+
+    fuList.forEach((f) => {
+      if (f?.lead && f.lead.id) {
+        byId.set(f.lead.id, f.lead);
+        return;
+      }
+      const hasValidId = f?.lead_id && uuidRegex.test(f.lead_id);
+      if (hasValidId) {
+        if (!seenMissingIds.has(f.lead_id)) {
+          seenMissingIds.add(f.lead_id);
+          missingIds.push(f.lead_id);
+        }
+      } else {
+        const n = String(f?.lead_name || '').trim();
+        const key = n.toLowerCase();
+        if (n && !seenMissingNames.has(key)) {
+          seenMissingNames.add(key);
+          missingNames.push(n);
+        }
+      }
     });
 
-    const handleFollowUpsUpdated = (e) => {
-      if (e?.detail?.deleted && e?.detail?.id) {
-        setFollowUps((prev) => prev.filter((f) => f.id !== e.detail.id));
-      }
-      fetchFollowUps().then((data) => {
-        if (isMounted) {
-          const result = e?.detail?.deleted && e?.detail?.id
-            ? data.filter((f) => f.id !== e.detail.id)
-            : data;
-          setFollowUps(result);
+    const queries = [];
+    if (missingIds.length > 0) {
+      queries.push(
+        supabase
+          .from('leads')
+          .select('*')
+          .eq('company_id', companyId)
+          .in('id', missingIds.slice(0, 200))
+      );
+    }
+    if (missingNames.length > 0) {
+      queries.push(
+        supabase
+          .from('leads')
+          .select('*')
+          .eq('company_id', companyId)
+          .in('name', missingNames.slice(0, 100))
+      );
+    }
+
+    if (queries.length > 0) {
+      const results = await Promise.all(queries);
+      results.forEach(({ data, error }) => {
+        if (!error && Array.isArray(data)) {
+          data.forEach((row) => {
+            if (row?.id && !byId.has(row.id)) {
+              byId.set(row.id, row);
+            }
+          });
         }
       });
+    }
+
+    return Array.from(byId.values());
+  }, []);
+
+  const mergeHydratedLeads = useCallback((fetchedLeads) => {
+    if (!Array.isArray(fetchedLeads) || fetchedLeads.length === 0) return;
+    fetchedLeads.forEach((row) => {
+      if (row?.id) suppressEntranceRef.current?.add(row.id);
+    });
+    setLeads((prev) => {
+      const byId = new Map(prev.map((l) => [l.id, l]));
+      let changed = false;
+      fetchedLeads.forEach((row) => {
+        if (!row?.id) return;
+        const existing = byId.get(row.id);
+        if (!existing) {
+          byId.set(row.id, row);
+          changed = true;
+        } else if (existing !== row) {
+          byId.set(row.id, { ...existing, ...row });
+          changed = true;
+        }
+      });
+      return changed ? Array.from(byId.values()) : prev;
+    });
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadFollowUps = async (isInitial = false, deletedId = null) => {
+      try {
+        const data = await fetchFollowUps({ includeLead: isFollowUpsView });
+        if (!isMounted) return;
+        const filtered = deletedId ? data.filter((f) => f.id !== deletedId) : data;
+        if (isFollowUpsView) {
+          const hydratedLeads = await hydrateFollowUpLeadsData(filtered, activeCompanyId);
+          if (!isMounted) return;
+          mergeHydratedLeads(hydratedLeads);
+          setFollowUps(filtered);
+        } else {
+          setFollowUps(filtered);
+        }
+      } finally {
+        if (isMounted && isInitial && isFollowUpsView) {
+          setIsFollowUpsInitialLoading(false);
+        }
+      }
+    };
+
+    loadFollowUps(true);
+
+    const handleFollowUpsUpdated = (e) => {
+      const deletedId = e?.detail?.deleted && e?.detail?.id ? e.detail.id : null;
+      if (deletedId) {
+        setFollowUps((prev) => prev.filter((f) => f.id !== deletedId));
+      }
+      loadFollowUps(false, deletedId);
     };
 
     window.addEventListener('crm-followups-updated', handleFollowUpsUpdated);
@@ -1622,17 +1725,13 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
       if (!isActiveRef.current) return;
       setPullRefreshTick((t) => t + 1);
       setFollowUpNowTick((t) => t + 1);
-      fetchFollowUps().then((data) => {
-        if (isMounted) setFollowUps(data);
-      });
+      loadFollowUps(false);
     };
     window.addEventListener('crm-pull-refresh', handlePullRefresh);
 
     const handleLeadsRestored = () => {
       setPullRefreshTick((t) => t + 1);
-      fetchFollowUps().then((data) => {
-        if (isMounted) setFollowUps(data);
-      });
+      loadFollowUps(false);
     };
     window.addEventListener('crm-leads-restored', handleLeadsRestored);
 
@@ -1645,12 +1744,11 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
           'postgres_changes',
           { event: '*', schema: 'public', table: 'follow_ups', filter: `company_id=eq.${companyId}` },
           (payload) => {
-            if (payload.eventType === 'DELETE' && payload.old?.id) {
-              setFollowUps((prev) => prev.filter((f) => f.id !== payload.old.id));
+            const deletedId = payload.eventType === 'DELETE' && payload.old?.id ? payload.old.id : null;
+            if (deletedId) {
+              setFollowUps((prev) => prev.filter((f) => f.id !== deletedId));
             }
-            fetchFollowUps().then((data) => {
-              if (isMounted) setFollowUps(data);
-            });
+            loadFollowUps(false, deletedId);
           }
         )
         .subscribe()
@@ -1663,7 +1761,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
       window.removeEventListener('crm-leads-restored', handleLeadsRestored);
       if (fuChannel) supabase.removeChannel(fuChannel);
     };
-  }, [activeCompanyId]);
+  }, [activeCompanyId, isFollowUpsView, hydrateFollowUpLeadsData, mergeHydratedLeads]);
 
   // Keep follow-up urgency & Missed bucket fresh every 60s without requiring a refresh
   useEffect(() => {
@@ -1778,6 +1876,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
           ? leads.find((l) => l.name?.toLowerCase() === item.lead_name?.toLowerCase())
           : null;
       if (matched) return matched;
+      if (item.lead && item.lead.id) return item.lead;
       return {
         id: item.lead_id || item.id,
         name: item.lead_name || 'Prospect',
@@ -2172,6 +2271,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     }
     return [];
   });
+  const [pipelinesReady, setPipelinesReady] = useState(() => Array.isArray(pipelinesList) && pipelinesList.length > 0);
   const [activePipelineId, setActivePipelineId] = useState(() => readTenantString(activePipelineIdKey, null, activeCompanyId));
 
   // Sync saved custom field template labels when switching pipelines
@@ -2256,7 +2356,10 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   useEffect(() => {
     let isMounted = true;
     const companyId = activeCompanyId;
-    if (!companyId) return;
+    if (!companyId) {
+      setPipelinesReady(true);
+      return;
+    }
 
     const fetchPipelines = async () => {
       try {
@@ -2342,6 +2445,8 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
         }
       } catch (err) {
         console.warn('Error fetching dynamic pipelines:', err);
+      } finally {
+        if (isMounted) setPipelinesReady(true);
       }
     };
 
@@ -2800,7 +2905,10 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   useEffect(() => {
     let isMounted = true;
     const companyId = activeCompanyId;
-    if (!companyId) return;
+    if (!companyId) {
+      setPipelinesReady(true);
+      return;
+    }
     const fetchTeam = async () => {
       try {
         let { data, error } = await supabase
@@ -2978,7 +3086,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     adjustColumnPaginationCounts
   };
 
-  // Hydrate any follow-up linked leads that aren't in local leads state yet (by lead_id or lead_name)
+  // Fallback hydration for any optimistic follow-up without an embedded lead object
   useEffect(() => {
     if (!isFollowUpsView || !activeCompanyId || !Array.isArray(followUps) || followUps.length === 0) return;
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -2990,6 +3098,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     const missingIds = Array.from(
       new Set(
         followUps
+          .filter((f) => !(f?.lead && f.lead.id))
           .map((f) => f.lead_id)
           .filter((id) => id && uuidRegex.test(id) && !existingIds.has(id))
       )
@@ -2999,6 +3108,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
       new Set(
         followUps
           .filter((f) => {
+            if (f?.lead && f.lead.id) return false;
             const hasValidId = f.lead_id && uuidRegex.test(f.lead_id);
             if (hasValidId) return false;
             const n = String(f.lead_name || '').trim().toLowerCase();
@@ -3040,6 +3150,9 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
         }
       });
       if (fetched.length === 0) return;
+      fetched.forEach((l) => {
+        if (l?.id) suppressEntranceRef.current?.add(l.id);
+      });
       setLeads((prev) => {
         const seen = new Set(prev.map((l) => l.id));
         const additions = fetched.filter((l) => l?.id && !seen.has(l.id));
@@ -3199,35 +3312,6 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     debouncedSearchQuery,
     pullRefreshTick
   ]);
-
-  // Backfill any leads referenced by follow-ups if not already present in the 25-per-column snapshot
-  useEffect(() => {
-    if (filterType !== 'followups' || !activeCompanyId || !Array.isArray(followUps) || followUps.length === 0) return;
-    const loadedIds = new Set(leads.map((l) => l.id));
-    const missingIds = Array.from(
-      new Set(followUps.map((f) => f.lead_id).filter((id) => id && !loadedIds.has(id)))
-    );
-    if (missingIds.length === 0) return;
-
-    let isMounted = true;
-    supabase
-      .from('leads')
-      .select('*')
-      .eq('company_id', activeCompanyId)
-      .in('id', missingIds.slice(0, 100))
-      .then(({ data, error }) => {
-        if (!isMounted || error || !Array.isArray(data) || data.length === 0) return;
-        data.forEach((row) => suppressEntranceRef.current.add(row.id));
-        setLeads((prev) => {
-          const existing = new Set(prev.map((l) => l.id));
-          const additions = data.filter((row) => !existing.has(row.id));
-          return additions.length > 0 ? [...prev, ...additions] : prev;
-        });
-      });
-    return () => {
-      isMounted = false;
-    };
-  }, [filterType, activeCompanyId, followUps]);
 
   // Load next 25 leads for a column when scrolled near the bottom
   const loadMoreColumnLeads = useCallback(async (columnId) => {
@@ -3390,7 +3474,10 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   useEffect(() => {
     let isMounted = true;
     const companyId = activeCompanyId;
-    if (!companyId) return;
+    if (!companyId) {
+      setPipelinesReady(true);
+      return;
+    }
 
     const channel = supabase
       .channel(`leads-realtime-${pipelineType}-${viewMode}`)
@@ -3990,7 +4077,10 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     }
 
     const companyId = activeCompanyId;
-    if (!companyId) return;
+    if (!companyId) {
+      setPipelinesReady(true);
+      return;
+    }
 
     setIsSubmitting(true);
     const now = new Date();
@@ -5534,7 +5624,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                           onClick={() => handleSelectPipeline(pipe.id)}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <GitFork size={13} style={{ color: isSelected ? 'var(--accent-on-solid)' : 'var(--ink-muted)' }} />
+                            <GitFork size={13} style={{ color: isSelected ? 'var(--dropdown-item-selected-text)' : 'var(--ink-muted)' }} />
                             <span>{pipe.name}</span>
                           </div>
                           {isSelected && <Check size={13} strokeWidth={2.5} />}
@@ -5558,7 +5648,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                           onClick={() => handleSelectPipeline(pipe.id)}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <Compass size={13} style={{ color: isSelected ? 'var(--accent-on-solid)' : 'var(--ink-muted)' }} />
+                            <Compass size={13} style={{ color: isSelected ? 'var(--dropdown-item-selected-text)' : 'var(--ink-muted)' }} />
                             <span>{pipe.name}</span>
                           </div>
                           {isSelected && <Check size={13} strokeWidth={2.5} />}
@@ -6921,6 +7011,32 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
         >
           {filterType === 'followups' ? (
             (() => {
+              const isFollowUpsBoardLoading = isFollowUpsView && (isFollowUpsInitialLoading || !pipelinesReady);
+              if (isFollowUpsBoardLoading) {
+                return followUpColumns.map((col, colIdx) => (
+                  <div key={col.id} className="leads-column followups-column">
+                    <div className="leads-column-header">
+                      <div className="leads-col-title-group">
+                        <span className="leads-col-title">{col.label}</span>
+                      </div>
+                      <span className="leads-col-count">
+                        <Skeleton width="18px" height="15px" borderRadius="10px" />
+                      </span>
+                    </div>
+                    <div className="leads-column-cards">
+                      {Array.from({ length: skeletonCounts[colIdx] || 2 }, (_, i) => i + 1).map((i) => (
+                        <div key={i} className="lead-card-skeleton">
+                          <div style={{ marginBottom: '2px' }}>
+                            <Skeleton width="110px" height="14px" />
+                          </div>
+                          <Skeleton width="100%" height="150px" borderRadius="4px" />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ));
+              }
+
               const isFuSearching = Boolean(searchQuery.trim());
               const colsToShow = isFuSearching
                 ? followUpColumns.filter((c) => c.items.length > 0)
@@ -7601,7 +7717,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
           onRequestDeleteFollowUp={(payload) => setFollowUpToDelete(payload)}
           onOpenRescheduleModal={openRescheduleModal}
           onRefreshFollowUps={() => {
-            fetchFollowUps().then((data) => setFollowUps(data));
+            fetchFollowUps({ includeLead: isFollowUpsView }).then((data) => setFollowUps(data));
           }}
         />
 
@@ -7706,7 +7822,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
           availableLeads={leads}
           currentUser={currentUser}
           onSuccess={() => {
-            fetchFollowUps().then(setFollowUps);
+            fetchFollowUps({ includeLead: isFollowUpsView }).then(setFollowUps);
           }}
         />
 

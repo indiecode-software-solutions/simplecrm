@@ -295,54 +295,81 @@
 
 .analytics-pipe-menu-popover {
   position: absolute;
-  top: calc(100% + 6px);
+  top: 100%;
   right: 0;
   min-width: 210px;
   max-height: 280px;
   overflow-y: auto;
-  background: var(--surface-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  box-shadow: var(--shadow-popover-menu);
+  overflow-x: hidden;
+  padding: 0;
+  background: var(--dropdown-bg);
+  border: 1px solid var(--dropdown-border);
+  border-radius: 0 0 10px 10px;
+  box-shadow: var(--dropdown-shadow);
   z-index: 60;
+}
+
+.analytics-pipe-menu-popover::-webkit-scrollbar {
+  -webkit-appearance: none;
+  width: 3px;
+}
+
+.analytics-pipe-menu-popover::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.analytics-pipe-menu-popover::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-menu-thumb);
+  border-radius: 0;
 }
 
 .analytics-pipe-menu-item {
   width: 100%;
+  height: 38px;
+  min-height: 38px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 14px;
+  padding: 0 12px;
   border: none;
-  border-bottom: 1px solid var(--border-default);
-  background: var(--surface-elevated);
-  color: var(--ink-primary);
+  border-bottom: 1px solid var(--dropdown-divider);
+  background: transparent;
+  color: var(--dropdown-item-text);
   font-family: inherit;
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 500;
+  letter-spacing: -0.01em;
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color 0.12s ease;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 .analytics-pipe-menu-item:last-child {
   border-bottom: none;
 }
 
-.analytics-pipe-menu-item:hover {
-  background-color: var(--surface-subtle);
+.analytics-pipe-menu-item:hover,
+.analytics-pipe-menu-item:active {
+  background-color: var(--dropdown-item-hover-bg);
+  color: var(--dropdown-item-hover-text);
 }
 
 .analytics-pipe-menu-item.is-selected {
   font-weight: 600;
-  background-color: var(--surface-subtle);
+  background-color: var(--dropdown-item-selected-bg);
+  color: var(--dropdown-item-selected-text);
+}
+
+.analytics-pipe-menu-item.is-selected:hover,
+.analytics-pipe-menu-item.is-selected:active {
+  background-color: var(--dropdown-item-selected-hover-bg);
 }
 
 .analytics-pipe-menu-item-name {
-  color: var(--ink-primary);
+  color: inherit;
 }
 
 .analytics-pipe-menu-item-count {
