@@ -523,15 +523,15 @@ export default function EmailIntegrationView({ currentUser }) {
       <div className="fb-morph-stack">
         {/* Section 1: Email Account / Connection */}
         <div className="fb-panel">
-          <div className="fb-panel-head">
+          <div className={`fb-panel-head${isEmailConnected ? ' fb-panel-head--flush' : ''}`}>
             <span className="fb-panel-title">
               {isEmailConnected ? 'Email Account' : 'Email Connection'}
             </span>
             {isEmailConnected && (
-              <div className="fb-panel-head-actions">
+              <div className="fb-panel-head-actions fb-panel-head-actions--flush">
                 <button
                   type="button"
-                  className="fb-head-link fb-head-link-btn"
+                  className="fb-head-cell"
                   onClick={() => {
                     setTestFeedback(null);
                     setIsTestModalOpen(true);
@@ -586,16 +586,16 @@ export default function EmailIntegrationView({ currentUser }) {
 
         {/* Section 2: Credentials & Sender Profile */}
         <div className="fb-panel">
-          <div className="fb-panel-head">
+          <div className="fb-panel-head fb-panel-head--flush">
             <div className="fb-panel-head-left">
               <span className="fb-panel-title">API Credentials &amp; Sender Profile</span>
             </div>
-            <div className="fb-panel-head-actions">
+            <div className="fb-panel-head-actions fb-panel-head-actions--flush">
               <a
                 href="https://resend.com/api-keys"
                 target="_blank"
                 rel="noreferrer"
-                className="fb-head-link"
+                className="fb-head-cell"
               >
                 <span>Get Resend API Key</span>
                 <ExternalLink size={12} />
@@ -747,15 +747,15 @@ export default function EmailIntegrationView({ currentUser }) {
 
         {/* Section 3: Email Templates */}
         <div className="fb-panel">
-          <div className="fb-panel-head">
+          <div className="fb-panel-head fb-panel-head--flush">
             <div className="fb-panel-head-left">
               <span className="fb-panel-title">Email Templates</span>
               <span className="fb-panel-count">{templates.length}</span>
             </div>
-            <div className="fb-panel-head-actions">
+            <div className="fb-panel-head-actions fb-panel-head-actions--flush">
               <button
                 type="button"
-                className="fb-btn-primary fb-btn-sm"
+                className="fb-head-cell fb-head-cell--primary"
                 onClick={openCreateTemplate}
               >
                 <Plus size={13} />

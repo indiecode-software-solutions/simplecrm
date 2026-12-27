@@ -591,16 +591,16 @@ export default function WebsitePixelView() {
 
           {/* Live Activity Stream */}
           <div className="fb-panel website-stream-panel">
-            <div className="fb-panel-head">
+            <div className="fb-panel-head fb-panel-head--flush">
               <div className="fb-panel-head-left">
                 <span className="fb-panel-title">Live Activity Stream</span>
                 <span className="fb-panel-count">{events.length}</span>
               </div>
 
-              <div className="fb-panel-head-actions">
+              <div className="fb-panel-head-actions fb-panel-head-actions--flush">
                 <button
                   type="button"
-                  className="fb-head-link fb-head-link-btn"
+                  className="fb-head-cell"
                   onClick={fetchData}
                   title="Refresh stream"
                 >

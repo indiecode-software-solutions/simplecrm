@@ -2792,7 +2792,7 @@ export default function MetaIntegrationView({ currentUser }) {
             <div className="fb-panels-group">
             {/* Section 1: Account & Ad Spend Panel */}
             <div className="fb-panel fb-panel-overflow">
-              <div className="fb-panel-head">
+              <div className={`fb-panel-head${!isLoading && config.is_connected && config.ad_account_id ? ' fb-panel-head--flush' : ''}`}>
                 <span className="fb-panel-title">
                   {isLoading || config.is_connected ? 'Account & Ad Spend' : 'Facebook Connection'}
                 </span>
@@ -2802,19 +2802,19 @@ export default function MetaIntegrationView({ currentUser }) {
                     <Skeleton width="28px" height="28px" borderRadius="6px" />
                   </div>
                 ) : config.is_connected && config.ad_account_id ? (
-                  <div className="fb-panel-head-actions">
+                  <div className="fb-panel-head-actions fb-panel-head-actions--flush">
                     <a
                       href={`https://adsmanager.facebook.com/billing_hub/payment_settings?act=${config.ad_account_id.replace(/^act_/, '')}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="fb-head-link"
+                      className="fb-head-cell"
                     >
                       <span>Top Up</span>
                       <ArrowUpRight size={12} />
                     </a>
                     <button
                       type="button"
-                      className="fb-btn-ghost"
+                      className="fb-head-cell fb-head-cell--icon"
                       onClick={loadAdBudget}
                       disabled={isLoadingAdBudget || isSwitchingAccount}
                       title="Refresh live ad spend"
@@ -3049,7 +3049,7 @@ export default function MetaIntegrationView({ currentUser }) {
               </div>
             ) : (
               <div className="fb-panel fb-panel-overflow">
-                <div className="fb-panel-head">
+                <div className="fb-panel-head fb-panel-head--flush">
                   <div className="fb-panel-head-left">
                     <span className="fb-panel-title">Connected Lead Forms</span>
                     <span className="fb-panel-count">{forms.length}</span>
@@ -3082,12 +3082,12 @@ export default function MetaIntegrationView({ currentUser }) {
                       </button>
                     )}
                   </div>
-                  <div className="fb-panel-head-actions">
+                  <div className="fb-panel-head-actions fb-panel-head-actions--flush">
                     <a
                       href="https://developers.facebook.com/tools/lead-ads-testing"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="fb-head-link"
+                      className="fb-head-cell"
                       title="Open Meta Lead Ads Testing Tool"
                     >
                       <span>Test Form</span>
@@ -3096,7 +3096,7 @@ export default function MetaIntegrationView({ currentUser }) {
                     {forms.length > 0 && (
                       <button
                         type="button"
-                        className="fb-btn-secondary fb-btn-sm"
+                        className="fb-head-cell"
                         onClick={handleSyncAllFormsNow}
                         disabled={isSyncingLeads}
                         title="Fetch any missed leads from connected Meta forms (last 72h)"
@@ -3107,7 +3107,7 @@ export default function MetaIntegrationView({ currentUser }) {
                     )}
                     <button
                       type="button"
-                      className="fb-btn-primary fb-btn-sm"
+                      className="fb-head-cell fb-head-cell--primary"
                       onClick={handleOpenAssetModal}
                     >
                       <Plus size={13} />
@@ -3296,37 +3296,39 @@ export default function MetaIntegrationView({ currentUser }) {
               </div>
             ) : (
             <div className={`fb-panel ${capiEnabled ? 'fb-panel-overflow' : ''}`}>
-              <div className="fb-panel-head">
+              <div className="fb-panel-head fb-panel-head--flush">
                 <div className="fb-panel-head-left">
                   <span className="fb-panel-title">Conversions API (CAPI)</span>
                 </div>
-                <div className="fb-panel-head-actions">
+                <div className="fb-panel-head-actions fb-panel-head-actions--flush">
                   {capiEnabled && (
                     <button
                       type="button"
-                      className="fb-head-link fb-head-link-btn"
+                      className="fb-head-cell"
                       onClick={() => setShowCapiTestBox((v) => !v)}
                     >
                       <Send size={12} />
                       <span>Test Event</span>
                     </button>
                   )}
-                  <label className="fb-switch" title={capiEnabled ? 'Disable CAPI' : 'Enable CAPI'}>
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      aria-label="Enable Meta Conversions API"
-                      aria-checked={capiEnabled}
-                      checked={capiEnabled}
-                      onChange={() => {
-                        const next = !capiEnabled;
-                        setCapiEnabled(next);
-                        setCapiTestFeedback(null);
-                        handleSaveCapiSettings({ capi_enabled: next }, { silent: true });
-                      }}
-                    />
-                    <span className="fb-slider" />
-                  </label>
+                  <div className="fb-head-cell fb-head-cell--static">
+                    <label className="fb-switch" title={capiEnabled ? 'Disable CAPI' : 'Enable CAPI'}>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        aria-label="Enable Meta Conversions API"
+                        aria-checked={capiEnabled}
+                        checked={capiEnabled}
+                        onChange={() => {
+                          const next = !capiEnabled;
+                          setCapiEnabled(next);
+                          setCapiTestFeedback(null);
+                          handleSaveCapiSettings({ capi_enabled: next }, { silent: true });
+                        }}
+                      />
+                      <span className="fb-slider" />
+                    </label>
+                  </div>
                 </div>
               </div>
 
@@ -3567,7 +3569,7 @@ export default function MetaIntegrationView({ currentUser }) {
                     </div>
                     <button
                       type="button"
-                      className="fb-btn-ghost"
+                      className="fb-head-cell"
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -3781,7 +3783,7 @@ export default function MetaIntegrationView({ currentUser }) {
               <MorphCollapse isOpen={isLoading || waIsConnected} collapseMarginTop={24}>
                 <div className="fb-morph-collapse-inner">
                   <div className="fb-panel">
-                    <div className="fb-panel-head">
+                    <div className={`fb-panel-head${!isLoading ? ' fb-panel-head--flush' : ''}`}>
                       <div className="fb-panel-head-left">
                         <span className="fb-panel-title">Approved Message Templates</span>
                         {isLoading ? (
@@ -3797,10 +3799,10 @@ export default function MetaIntegrationView({ currentUser }) {
                           <Skeleton width="114px" height="32px" borderRadius="8px" />
                         </div>
                       ) : (
-                        <div className="fb-panel-head-actions">
+                        <div className="fb-panel-head-actions fb-panel-head-actions--flush">
                           <button
                             type="button"
-                            className="fb-head-link fb-head-link-btn"
+                            className="fb-head-cell"
                             onClick={handleOpenTestModal}
                             disabled={!waPhoneId.trim() || !waToken.trim()}
                           >
@@ -3810,7 +3812,7 @@ export default function MetaIntegrationView({ currentUser }) {
 
                           <button
                             type="button"
-                            className="fb-btn-primary fb-btn-sm"
+                            className="fb-head-cell fb-head-cell--primary"
                             onClick={handleSyncTemplates}
                             disabled={isSyncingWa || !waWabaId.trim() || !waToken.trim()}
                           >

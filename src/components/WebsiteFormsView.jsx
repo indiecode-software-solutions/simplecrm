@@ -537,12 +537,12 @@ export default function WebsiteFormsView() {
       <div className="fb-morph-stack">
         {/* Panel 1: Website Pixel */}
         <div className="fb-panel">
-          <div className="fb-panel-head">
+          <div className="fb-panel-head fb-panel-head--flush">
             <span className="fb-panel-title">Website Pixel</span>
-            <div className="fb-panel-head-actions">
+            <div className="fb-panel-head-actions fb-panel-head-actions--flush">
               <button
                 type="button"
-                className="fb-head-link fb-head-link-btn"
+                className="fb-head-cell"
                 onClick={handleCopyPixel}
                 disabled={!oneLinePixelSnippet}
               >
@@ -593,15 +593,15 @@ export default function WebsiteFormsView() {
 
         {/* Panel 2: Connected Forms */}
         <div className="fb-panel">
-          <div className="fb-panel-head">
+          <div className="fb-panel-head fb-panel-head--flush">
             <div className="fb-panel-head-left">
               <span className="fb-panel-title">Connected Forms</span>
               <span className="fb-panel-count">{forms.length}</span>
             </div>
-            <div className="fb-panel-head-actions">
+            <div className="fb-panel-head-actions fb-panel-head-actions--flush">
               <button
                 type="button"
-                className="fb-btn-secondary fb-btn-sm"
+                className="fb-head-cell"
                 onClick={() => {
                   setDetectFeedback(null);
                   setIsDetectModalOpen(true);
