@@ -4094,6 +4094,108 @@
   flex-wrap: wrap;
 }
 
+.fb-panel-head.fb-panel-head--flush {
+  padding: 0;
+  height: 44px;
+  min-height: 44px;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 0;
+}
+
+.fb-panel-head.fb-panel-head--flush > .fb-panel-title,
+.fb-panel-head.fb-panel-head--flush > .fb-panel-head-left {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 20px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fb-panel-head-actions.fb-panel-head-actions--flush {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  height: 100%;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.fb-head-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 16px;
+  border: none;
+  border-left: 1px solid var(--fb-hairline);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-gray-700);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.fb-head-cell:last-child {
+  border-top-right-radius: 13px;
+}
+
+.fb-head-cell:hover:not(:disabled) {
+  background-color: var(--surface-hover-chrome);
+  color: var(--ink-heading);
+}
+
+.fb-head-cell:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: -2px;
+}
+
+.fb-head-cell:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .fb-panel-head.fb-panel-head--flush {
+    height: auto;
+    flex-wrap: wrap;
+  }
+
+  .fb-panel-head.fb-panel-head--flush > .fb-panel-title,
+  .fb-panel-head.fb-panel-head--flush > .fb-panel-head-left {
+    width: 100%;
+    padding: 11px 16px;
+  }
+
+  .fb-panel-head-actions.fb-panel-head-actions--flush {
+    width: 100%;
+    height: 40px;
+    border-top: 1px solid var(--fb-hairline);
+  }
+
+  .fb-panel-head-actions.fb-panel-head-actions--flush .fb-head-cell {
+    flex: 1;
+    padding: 0 12px;
+  }
+
+  .fb-panel-head-actions.fb-panel-head-actions--flush .fb-head-cell:first-child {
+    border-left: none;
+  }
+
+  .fb-panel-head-actions.fb-panel-head-actions--flush .fb-head-cell:last-child {
+    border-top-right-radius: 0;
+  }
+}
+
 .fb-panel-title {
   font-size: 12px;
   font-weight: 500;

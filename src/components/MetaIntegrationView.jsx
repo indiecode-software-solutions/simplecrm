@@ -3683,15 +3683,29 @@ export default function MetaIntegrationView({ currentUser }) {
             <div className="fb-panels-group">
               {/* Section 1: WhatsApp Account / Connection Panel */}
               <div className="fb-panel">
-                <div className="fb-panel-head">
+                <div className={`fb-panel-head${!isLoading && waIsConnected ? ' fb-panel-head--flush' : ''}`}>
                   <span className="fb-panel-title">
                     {isLoading || waIsConnected ? 'WhatsApp Account' : 'WhatsApp Connection'}
                   </span>
                   {!isLoading && waIsConnected && (
-                    <div className="fb-panel-head-actions">
+                    <div className="fb-panel-head-actions fb-panel-head-actions--flush">
+                      <a
+                        href={
+                          waWabaId?.trim()
+                            ? `https://business.facebook.com/latest/whatsapp_manager/phone_numbers/?asset_id=${encodeURIComponent(waWabaId.trim())}`
+                            : 'https://business.facebook.com/latest/whatsapp_manager/phone_numbers/'
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="fb-head-cell"
+                        title="Open Meta WhatsApp Manager to manage this phone number"
+                      >
+                        <span>Manage in Meta</span>
+                        <ArrowUpRight size={13} />
+                      </a>
                       <button
                         type="button"
-                        className="fb-head-link fb-head-link-btn"
+                        className="fb-head-cell"
                         onClick={handleTestWhatsAppConnection}
                         disabled={isTestingWa}
                       >
