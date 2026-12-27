@@ -2120,7 +2120,7 @@ export default function MetaIntegrationView({ currentUser }) {
       // Subscribe WABA for inbound messages/status callbacks, then auto-sync templates.
       let webhookNote = '';
       try {
-        const subRes = await subscribeWhatsAppWebhook(account.wabaId, token);
+        const subRes = await subscribeWhatsAppWebhook(account.wabaId, token, config.app_id?.trim() || undefined);
         if (!subRes.ok && subRes.error) {
           webhookNote = ` Inbound webhook subscription failed: ${subRes.error}`;
         }
@@ -2229,7 +2229,7 @@ export default function MetaIntegrationView({ currentUser }) {
       let webhookNote = '';
       if (waWabaId.trim() && waToken.trim()) {
         try {
-          const subRes = await subscribeWhatsAppWebhook(waWabaId.trim(), waToken.trim());
+          const subRes = await subscribeWhatsAppWebhook(waWabaId.trim(), waToken.trim(), config.app_id?.trim() || undefined);
           if (!subRes.ok && subRes.error) {
             webhookNote = ` Inbound webhook subscription failed: ${subRes.error}`;
           }
@@ -2292,7 +2292,7 @@ export default function MetaIntegrationView({ currentUser }) {
     try {
       let webhookNote = '';
       try {
-        const subRes = await subscribeWhatsAppWebhook(waWabaId, waToken);
+        const subRes = await subscribeWhatsAppWebhook(waWabaId, waToken, config.app_id?.trim() || undefined);
         if (!subRes.ok && subRes.error) {
           webhookNote = ` Inbound webhook subscription failed: ${subRes.error}`;
         }

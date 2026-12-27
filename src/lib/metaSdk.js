@@ -402,23 +402,44 @@ export const subscribePageWebhook = async (pageId, pageAccessToken, userAccessTo
  * Subscribe the CRM Meta app to a WhatsApp Business Account so inbound
  * `messages` webhook events (replies + delivery statuses) are delivered.
  */
-export const subscribeWhatsAppWebhook = async (wabaId, accessToken) => {
+export const subscribeWhatsAppWebhook = async (wabaId, accessToken, appId = DEFAULT_APP_ID) => {
   const cleanWaba = String(wabaId || '').trim();
   const cleanToken = String(accessToken || '').trim();
+  const targetAppId = String(appId || DEFAULT_APP_ID).trim();
   if (!cleanWaba || !cleanToken) {
     return { ok: false, error: 'Missing WhatsApp Business Account ID or access token.' };
   }
+  const url = `https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(cleanWaba)}/subscribed_apps`;
   try {
-    const res = await fetch(
-      `https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(cleanWaba)}/subscribed_apps`,
-      {
-        method: 'POST',
+    // Check existing subscriptions first so already-subscribed WABAs don't
+    // trigger a spurious (#200) Permissions error on POST.
+    try {
+      const checkRes = await fetch(url, {
+        method: 'GET',
         headers: {
-          Authorization: `Bearer ${cleanToken}`,
-          'Content-Type': 'application/json'
+          Authorization: `Bearer ${cleanToken}`
+        }
+      });
+      const checkData = await checkRes.json().catch(() => ({}));
+      if (checkRes.ok && Array.isArray(checkData?.data)) {
+        const isAlreadySubscribed = checkData.data.some(
+          (entry) => String(entry?.whatsapp_business_api_data?.id || entry?.id || '').trim() === targetAppId
+        );
+        if (isAlreadySubscribed) {
+          return { ok: true, alreadySubscribed: true, error: null };
         }
       }
-    );
+    } catch {
+      // Fall through to POST if GET check fails.
+    }
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cleanToken}`,
+        'Content-Type': 'application/json'
+      }
+    });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.success !== false && !data?.error) {
       return { ok: true, error: null };
