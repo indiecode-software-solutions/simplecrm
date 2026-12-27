@@ -2112,36 +2112,54 @@ export default function DashboardView({
           </button>
 
           <div className="header-user-menu-wrapper" ref={userMenuRef}>
-            <button
-              type="button"
-              className="header-user-name-btn"
-              onClick={() => setShowUserMenu(!showUserMenu)}
-              aria-expanded={showUserMenu}
-              aria-haspopup="true"
-            >
-              <span className="user-display-name">{user.name}</span>
-              <ChevronDown size={14} strokeWidth={1.75} className={`user-chevron ${showUserMenu ? 'open' : ''}`} />
-            </button>
+            {(() => {
+              const rawName = String(user?.name || user?.email || '').trim();
+              const parts = rawName.split(/\s+/).filter(Boolean);
+              const userInitials =
+                parts.length >= 2
+                  ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+                  : (rawName.slice(0, 2) || 'U').toUpperCase();
+              return (
+                <>
+                  <button
+                    type="button"
+                    className="header-user-name-btn"
+                    aria-label={user.name || 'Account menu'}
+                    title={user.name || undefined}
+                    onClick={() => setShowUserMenu(!showUserMenu)}
+                    aria-expanded={showUserMenu}
+                    aria-haspopup="true"
+                  >
+                    <span className="user-display-name">{user.name}</span>
+                    <span className="user-display-initials" aria-hidden="true">{userInitials}</span>
+                    <ChevronDown size={14} strokeWidth={1.75} className={`user-chevron ${showUserMenu ? 'open' : ''}`} />
+                  </button>
 
-            {showUserMenu && (
-              <div className="header-user-dropdown" role="menu">
-                <div className="dropdown-user-email">{user.email}</div>
-                <div className="dropdown-divider" />
-                <button
-                  type="button"
-                  className="dropdown-signout-btn"
-                  onClick={async () => {
-                    setShowUserMenu(false);
-                    await unregisterMobilePushToken();
-                    onLogout();
-                  }}
-                  role="menuitem"
-                >
-                  <LogOut size={14} strokeWidth={1.75} />
-                  <span>Sign Out</span>
-                </button>
-              </div>
-            )}
+                  {showUserMenu && (
+                    <div className="header-user-dropdown" role="menu">
+                      <div className="dropdown-user-header">
+                        {user.name && <div className="dropdown-user-name">{user.name}</div>}
+                        <div className="dropdown-user-email">{user.email}</div>
+                      </div>
+                      <div className="dropdown-divider" />
+                      <button
+                        type="button"
+                        className="dropdown-signout-btn"
+                        onClick={async () => {
+                          setShowUserMenu(false);
+                          await unregisterMobilePushToken();
+                          onLogout();
+                        }}
+                        role="menuitem"
+                      >
+                        <LogOut size={14} strokeWidth={1.75} />
+                        <span>Sign Out</span>
+                      </button>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </div>
       </header>
@@ -3318,22 +3336,20 @@ export default function DashboardView({
         currentUser={user}
       />
 
-      {/* 3D Floating AI Assistant Widget (hidden on Messages so it doesn't overlap the composer) */}
-      {activeTab !== 'Messages' && (
-        <AiAssistantWidget
-          leads={leads}
-          deals={deals}
-          pipelinesList={pipelinesList}
-          usersList={usersList}
-          currentUser={user}
-          activities={activities}
-          activeTab={activeTab}
-          adminSubTab={adminSubTab}
-          adBudget={adBudget}
-          canViewAdBudget={canViewAdBudget}
-          onNavigate={navigateTo}
-        />
-      )}
+      {/* 3D Floating AI Assistant Widget (orb hidden on Messages inside widget; modal stays available) */}
+      <AiAssistantWidget
+        leads={leads}
+        deals={deals}
+        pipelinesList={pipelinesList}
+        usersList={usersList}
+        currentUser={user}
+        activities={activities}
+        activeTab={activeTab}
+        adminSubTab={adminSubTab}
+        adBudget={adBudget}
+        canViewAdBudget={canViewAdBudget}
+        onNavigate={navigateTo}
+      />
 
       {/* Mobile Activity Bottom Sheet (Up to 70% of screen) */}
       {isMobileActivityOpen && (

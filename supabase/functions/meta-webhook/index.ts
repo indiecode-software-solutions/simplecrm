@@ -1088,6 +1088,92 @@ Deno.serve(async (req) => {
         });
       }
 
+      // 2a-ii. Discover WhatsApp Business Accounts (WABAs) via debug_token granular_scopes
+      // Avoids requesting broad business_management scope in Live mode OAuth popups.
+      if (payload.action === "discover_whatsapp_wabas") {
+        const caller = await getAuthenticatedCrmCaller(req, adminClient);
+        if (!caller) {
+          return jsonResponse({ error: "Unauthorized" }, 401);
+        }
+
+        const userToken = String(payload.access_token || "").trim();
+        if (!userToken) {
+          return jsonResponse({ error: "Missing access_token." }, 400);
+        }
+
+        const companyId = caller.crmUser?.company_id || null;
+        const tenantCfg = companyId ? await getCompanyMetaConfig(companyId) : null;
+
+        const platformAppId = String(Deno.env.get("META_APP_ID") || "977193864751819").trim();
+        const platformAppSecret = String(Deno.env.get("META_APP_SECRET") || "").trim();
+        const effectiveAppId = String(
+          payload.app_id || tenantCfg?.app_id || platformAppId
+        ).trim();
+        const effectiveAppSecret =
+          effectiveAppId === platformAppId
+            ? platformAppSecret || String(tenantCfg?.app_secret || "").trim()
+            : String(tenantCfg?.app_secret || platformAppSecret || "").trim();
+
+        if (!effectiveAppSecret) {
+          return jsonResponse({ error: "META_APP_SECRET is not configured on the server." }, 400);
+        }
+
+        const appToken = `${effectiveAppId}|${effectiveAppSecret}`;
+        const debugRes = await fetch(
+          `https://graph.facebook.com/v20.0/debug_token?input_token=${encodeURIComponent(userToken)}&access_token=${encodeURIComponent(appToken)}`
+        );
+        const debugData = await debugRes.json().catch(() => ({}));
+        if (debugData?.error) {
+          return jsonResponse(
+            {
+              error: debugData.error?.message || "Meta rejected token inspection.",
+              code: debugData.error?.code || null,
+            },
+            400
+          );
+        }
+
+        const wabaIds = new Set<string>();
+        const granularScopes = Array.isArray(debugData?.data?.granular_scopes)
+          ? debugData.data.granular_scopes
+          : [];
+        for (const gs of granularScopes) {
+          if (
+            gs?.scope === "whatsapp_business_management" ||
+            gs?.scope === "whatsapp_business_messaging"
+          ) {
+            const targets = Array.isArray(gs?.target_ids) ? gs.target_ids : [];
+            for (const tid of targets) {
+              const clean = String(tid || "").trim();
+              if (clean) wabaIds.add(clean);
+            }
+          }
+        }
+
+        const wabaFields =
+          "id,name,phone_numbers{id,display_phone_number,verified_name,code_verification_status,quality_rating}";
+        const wabas: Record<string, unknown>[] = [];
+
+        for (const wabaId of wabaIds) {
+          try {
+            const wRes = await fetch(
+              `https://graph.facebook.com/v20.0/${encodeURIComponent(wabaId)}?fields=${wabaFields}&access_token=${encodeURIComponent(userToken)}`
+            );
+            const wData = await wRes.json().catch(() => ({}));
+            if (wData?.id && !wData?.error) {
+              wabas.push(wData);
+            }
+          } catch (err) {
+            console.warn(`Error fetching WABA ${wabaId}:`, err);
+          }
+        }
+
+        return jsonResponse({
+          wabas,
+          waba_ids: Array.from(wabaIds),
+        });
+      }
+
       // 2b. Background / On-demand Meta Form Lead Sync (bridges Development-mode webhook lock + permanent fallback)
       if (payload.action === "sync_recent_leads") {
         const isCronOrService =

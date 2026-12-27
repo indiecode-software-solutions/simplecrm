@@ -125,7 +125,7 @@ export const loadMetaSdk = (appId = DEFAULT_APP_ID) => {
 export const loginWithMeta = async (appId = DEFAULT_APP_ID) => {
   return openMetaOAuthPopup({
     appId,
-    scope: 'pages_show_list,pages_read_engagement,pages_manage_ads,leads_retrieval,pages_manage_metadata,ads_read,business_management'
+    scope: 'pages_show_list,pages_read_engagement,pages_manage_ads,leads_retrieval,pages_manage_metadata,ads_read'
   });
 };
 
@@ -706,9 +706,9 @@ export const exchangeForLongLivedUserToken = async (shortUserToken, appId = DEFA
 export const loginWithWhatsApp = async (appId = DEFAULT_APP_ID) => {
   const auth = await openMetaOAuthPopup({
     appId,
-    // business_management is required by /me/businesses; without it the
-    // WhatsApp number discovery below returns no accounts.
-    scope: 'whatsapp_business_management,whatsapp_business_messaging,business_management',
+    // WABA discovery uses debug_token granular_scopes server-side, so only
+    // approved WhatsApp scopes are needed in Live mode.
+    scope: 'whatsapp_business_management,whatsapp_business_messaging',
     // Force Meta to re-ask for permissions instead of reusing previous
     // settings (which can silently omit newly added scopes).
     forceReauth: true
@@ -743,7 +743,7 @@ const mapWabaPhones = (accounts, waba, business = null) => {
 /**
  * Fetch WhatsApp Business Accounts (WABAs) and phone numbers accessible by the authenticated user
  */
-export const fetchUserWhatsAppAccounts = async (userAccessToken) => {
+export const fetchUserWhatsAppAccounts = async (userAccessToken, appId = DEFAULT_APP_ID) => {
   const accounts = [];
   const seenPhoneIds = new Set();
   const addWaba = (waba, business = null) => {
@@ -760,43 +760,26 @@ export const fetchUserWhatsAppAccounts = async (userAccessToken) => {
     }
   };
 
-  // Query businesses the user belongs to, then pull both owned and client
-  // (shared) WhatsApp Business Accounts for each business.
+  // Primary: inspect debug_token granular_scopes via Edge Function (works with
+  // whatsapp_business_management alone — no business_management needed).
   try {
-    const bizRes = await fetch(
-      `https://graph.facebook.com/${API_VERSION}/me/businesses?fields=id,name&limit=50&access_token=${encodeURIComponent(userAccessToken)}`
-    );
-    const bizData = await bizRes.json();
-    if (bizData?.error) {
-      console.warn('Meta businesses lookup error:', bizData.error.message || bizData.error);
-    }
-
-    const businesses = Array.isArray(bizData?.data) ? bizData.data : [];
-    for (const biz of businesses) {
-      for (const edge of ['owned_whatsapp_business_accounts', 'client_whatsapp_business_accounts']) {
-        try {
-          const res = await fetch(
-            `https://graph.facebook.com/${API_VERSION}/${biz.id}/${edge}?fields=id,name,${WA_PHONE_FIELDS}&limit=50&access_token=${encodeURIComponent(userAccessToken)}`
-          );
-          const data = await res.json();
-          if (data?.error) {
-            // client_* edges may not be available for regular business users.
-            if (edge === 'owned_whatsapp_business_accounts') {
-              console.warn(`Meta ${edge} error:`, data.error.message || data.error);
-            }
-            continue;
-          }
-          (data?.data || []).forEach((waba) => addWaba(waba, biz));
-        } catch (err) {
-          console.warn(`Error querying ${edge} for business ${biz.id}:`, err);
-        }
+    const { data, error } = await supabase.functions.invoke('meta-webhook', {
+      body: {
+        action: 'discover_whatsapp_wabas',
+        access_token: userAccessToken,
+        app_id: appId || DEFAULT_APP_ID
       }
+    });
+    if (!error && Array.isArray(data?.wabas)) {
+      data.wabas.forEach((waba) => addWaba(waba));
+    } else if (error || data?.error) {
+      console.warn('Server WhatsApp WABA discovery notice:', error?.message || data?.error);
     }
   } catch (err) {
-    console.warn('Error querying businesses for WhatsApp accounts:', err);
+    console.warn('Error invoking server WhatsApp WABA discovery:', err);
   }
 
-  // Fallback: check WABAs shared directly with the user (partners / client accounts)
+  // Fallback 1: check WABAs shared directly with the user (partners / client accounts)
   if (accounts.length === 0) {
     try {
       const res = await fetch(
@@ -809,6 +792,33 @@ export const fetchUserWhatsAppAccounts = async (userAccessToken) => {
       (data?.data || []).forEach((waba) => addWaba(waba));
     } catch (err) {
       console.warn('Error querying client WhatsApp accounts:', err);
+    }
+  }
+
+  // Fallback 2: silent /me/businesses lookup (only returns results if account already has access)
+  if (accounts.length === 0) {
+    try {
+      const bizRes = await fetch(
+        `https://graph.facebook.com/${API_VERSION}/me/businesses?fields=id,name&limit=50&access_token=${encodeURIComponent(userAccessToken)}`
+      );
+      const bizData = await bizRes.json();
+      const businesses = Array.isArray(bizData?.data) ? bizData.data : [];
+      for (const biz of businesses) {
+        for (const edge of ['owned_whatsapp_business_accounts', 'client_whatsapp_business_accounts']) {
+          try {
+            const res = await fetch(
+              `https://graph.facebook.com/${API_VERSION}/${biz.id}/${edge}?fields=id,name,${WA_PHONE_FIELDS}&limit=50&access_token=${encodeURIComponent(userAccessToken)}`
+            );
+            const data = await res.json();
+            if (data?.error) continue;
+            (data?.data || []).forEach((waba) => addWaba(waba, biz));
+          } catch {
+            // Silent fallback
+          }
+        }
+      }
+    } catch {
+      // Silent fallback
     }
   }
 

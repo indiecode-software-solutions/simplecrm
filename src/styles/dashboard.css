@@ -135,6 +135,14 @@
   color: var(--text-primary);
 }
 
+.user-display-initials {
+  display: none;
+  font-size: 12.5px;
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+}
+
 .user-chevron {
   color: var(--text-muted);
   transition: transform var(--transition-fast);
@@ -162,15 +170,32 @@
   animation: dropdownFadeIn 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.dropdown-user-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  background-color: var(--dropdown-header-bg);
+  border-bottom: 1px solid var(--dropdown-divider);
+  user-select: none;
+}
+
+.dropdown-user-name {
+  font-size: 13px;
+  font-weight: var(--font-weight-semibold);
+  color: var(--dropdown-item-text);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .dropdown-user-email {
   font-size: 11.5px;
   font-weight: 500;
   color: var(--dropdown-header-text);
-  background-color: var(--dropdown-header-bg);
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--dropdown-divider);
+  line-height: 1.3;
   word-break: break-all;
-  user-select: none;
 }
 
 .dropdown-divider {
@@ -1893,10 +1918,13 @@
   }
 
   .user-display-name {
-    font-size: 12.5px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: none;
+  }
+
+  .user-display-initials {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .header-trial-chip {
@@ -3425,9 +3453,9 @@
   }
 
   .header-right-cluster .header-user-name-btn {
-    padding: 0 12px;
-    gap: 5px;
-    max-width: 140px;
+    padding: 0 10px 0 12px;
+    gap: 4px;
+    max-width: none;
   }
 
   .header-right-cluster .header-icon-badge {
@@ -3474,13 +3502,15 @@
   color: #8d95a4;
 }
 
-[data-theme="dark"] .header-right-cluster .header-user-name-btn .user-display-name {
+[data-theme="dark"] .header-right-cluster .header-user-name-btn .user-display-name,
+[data-theme="dark"] .header-right-cluster .header-user-name-btn .user-display-initials {
   color: #b4bcc9;
 }
 
 [data-theme="dark"] .header-right-cluster .header-icon-btn:hover,
 [data-theme="dark"] .header-right-cluster .header-user-name-btn:hover,
 [data-theme="dark"] .header-right-cluster .header-user-name-btn:hover .user-display-name,
+[data-theme="dark"] .header-right-cluster .header-user-name-btn:hover .user-display-initials,
 [data-theme="dark"] .header-right-cluster .header-trial-chip:hover {
   color: #e2e5ec;
 }

@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
 import {
   ChevronDown,
   ExternalLink,
@@ -172,459 +172,358 @@ function StagePipelineMenu({ value, total, options, onChange }) {
   );
 }
 
-function StageDistributionList({
+function SlidingHeaderTabs({ options = [], value, onChange }) {
+  const wrapRef = useRef(null);
+  const btnRefs = useRef({});
+  const [pill, setPill] = useState({ left: 0, width: 0, ready: false, animated: false });
+
+  const measure = (allowAnimate) => {
+    const btn = btnRefs.current[value];
+    if (!btn) return;
+    const left = btn.offsetLeft;
+    const width = btn.offsetWidth;
+    setPill((prev) => {
+      if (prev.ready && prev.left === left && prev.width === width) return prev;
+      return { left, width, ready: true, animated: allowAnimate && prev.ready };
+    });
+  };
+
+  useLayoutEffect(() => {
+    measure(true);
+  }, [value, options.length]);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => measure(false));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [value]);
+
+  return (
+    <div ref={wrapRef} className="analytics-range-switcher">
+      <span
+        className={`analytics-range-active-pill ${pill.animated ? 'is-animated' : ''}`}
+        aria-hidden="true"
+        style={{
+          transform: `translateX(${pill.left}px)`,
+          width: `${pill.width}px`,
+          opacity: pill.ready ? 1 : 0
+        }}
+      />
+      {options.map((opt) => {
+        const active = value === opt.id;
+        return (
+          <button
+            key={opt.id}
+            ref={(el) => {
+              btnRefs.current[opt.id] = el;
+            }}
+            type="button"
+            className={`analytics-range-btn ${active ? 'active' : ''}`}
+            onClick={() => onChange(opt.id)}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function describePieSlice(cx, cy, r, startDeg, endDeg) {
+  const span = endDeg - startDeg;
+  if (span <= 0.01) return '';
+  const startRad = (startDeg * Math.PI) / 180;
+  const endRad = (endDeg * Math.PI) / 180;
+  const x1 = cx + r * Math.cos(startRad);
+  const y1 = cy + r * Math.sin(startRad);
+  const x2 = cx + r * Math.cos(endRad);
+  const y2 = cy + r * Math.sin(endRad);
+  const largeArc = span > 180 ? 1 : 0;
+  return `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`;
+}
+
+function truncatePieLabel(label, maxLen) {
+  const s = String(label || '').trim();
+  if (s.length <= maxLen) return s;
+  return `${s.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function RadialPieChart({
   title,
-  data = { total: 0, stages: [] },
+  subtitle = '',
   headerAction = null,
-  emptyMessage = 'No leads in this pipeline yet'
+  headerMeta = null,
+  data = [],
+  showEmptyCount = false,
+  itemLabel = 'item',
+  itemLabelPlural = 'items',
+  emptyMessage = 'No records found'
 }) {
-  const stages = Array.isArray(data?.stages) ? data.stages : [];
-  const dataKey = useMemo(() => stages.map((s) => `${s.key}:${s.value}`).join(','), [stages]);
-  const [cardRef, , isRevealed] = useChartProgress(1200, dataKey);
+  const safeData = Array.isArray(data) ? data : [];
+  const activeItems = useMemo(
+    () =>
+      safeData
+        .filter((d) => (Number(d.value) || 0) > 0)
+        .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0)),
+    [safeData]
+  );
+  const total = useMemo(
+    () => activeItems.reduce((sum, d) => sum + (Number(d.value) || 0), 0),
+    [activeItems]
+  );
+  const emptyCount = Math.max(0, safeData.length - activeItems.length);
+  const dataKey = useMemo(
+    () => activeItems.map((d) => `${d.key || d.name}:${d.value}`).join(','),
+    [activeItems]
+  );
+
+  const [cardRef, progress, isRevealed] = useChartProgress(900, dataKey);
+  const [hoveredIdx, setHoveredIdx] = useState(null);
+  const [tooltip, setTooltip] = useState({ visible: false, x: 0, y: 0 });
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    setHoveredIdx(null);
+    setTooltip((prev) => ({ ...prev, visible: false }));
+  }, [dataKey]);
+
+  const size = 276;
+  const cx = size / 2;
+  const cy = size / 2;
+  const radius = 124;
+  const labelRadius = 76;
+
+  const slices = useMemo(() => {
+    const count = activeItems.length;
+    if (count === 0 || total <= 0) return [];
+    const minDeg = count <= 1 ? 360 : Math.min(18, Math.max(11, Math.floor(230 / count)));
+    const remainingDeg = Math.max(0, 360 - count * minDeg);
+
+    let cursor = 0;
+    return activeItems.map((item, idx) => {
+      const value = Number(item.value) || 0;
+      const pct = total > 0 ? (value / total) * 100 : 0;
+      const spanDeg = count === 1 ? 360 : minDeg + (value / total) * remainingDeg;
+      const startDeg = cursor;
+      const endDeg = cursor + spanDeg;
+      cursor = endDeg;
+      const shadeIdx = idx < 8 ? idx : 1 + ((idx - 8) % 6);
+      return {
+        key: item.key || `${item.name}-${idx}`,
+        name: item.name,
+        value,
+        formattedValue: item.formattedValue || String(value),
+        pct,
+        spanDeg,
+        startDeg,
+        endDeg,
+        shadeIdx
+      };
+    });
+  }, [activeItems, total]);
+
+  const updateTooltipPos = (idx, e) => {
+    setHoveredIdx((prev) => (prev === idx ? prev : idx));
+    if (!wrapRef.current || !e) return;
+    const rect = wrapRef.current.getBoundingClientRect();
+    const rawX = e.clientX - rect.left;
+    const rawY = e.clientY - rect.top;
+    setTooltip({
+      visible: true,
+      x: Math.max(70, Math.min(rect.width - 70, rawX)),
+      y: Math.max(14, rawY - 12)
+    });
+  };
+
+  const clearHover = () => {
+    setHoveredIdx(null);
+    setTooltip((prev) => ({ ...prev, visible: false }));
+  };
+
+  const hoveredSlice = hoveredIdx !== null && slices[hoveredIdx] ? slices[hoveredIdx] : null;
+  const topSlice = slices[0] || null;
+  const labelOpacity = progress >= 0.65 ? Math.min(1, (progress - 0.65) / 0.35) : 0;
 
   return (
     <div ref={cardRef} className={`analytics-visual-card analytics-reveal-card ${isRevealed ? 'revealed' : ''}`}>
       <div className="analytics-card-header">
         <div className="analytics-card-title-group">
           <h3 className="analytics-card-title">{title}</h3>
+          {subtitle && <span className="analytics-card-caption">{subtitle}</span>}
         </div>
-        {headerAction}
+        {headerAction || (headerMeta ? <span className="analytics-card-header-meta">{headerMeta}</span> : null)}
       </div>
 
-      {stages.length === 0 ? (
-        <div className="analytics-chart-empty">{emptyMessage}</div>
-      ) : (
-        <div className="analytics-stage-grid" aria-label={`${title} by stage`}>
-          {stages.map((stage) => {
-            const value = Number(stage.value) || 0;
-            const pct = Number(stage.pct) || 0;
-            const stageKey = stage.key || stage.name;
-            const isZero = value === 0;
-            return (
+      <div className="analytics-card-body">
+        {slices.length === 0 ? (
+          <div className="analytics-chart-empty">{emptyMessage}</div>
+        ) : (
+          <div
+            ref={wrapRef}
+            className="analytics-radial-pie-wrap"
+            onMouseLeave={clearHover}
+          >
+            {tooltip.visible && hoveredSlice && (
               <div
-                key={stageKey}
-                className={`analytics-stage-grid-item ${isZero ? 'is-zero' : ''}`}
+                className="analytics-floating-tooltip"
+                style={{ left: `${tooltip.x}px`, top: `${tooltip.y}px` }}
               >
-                <div className="analytics-stage-name-wrap">
-                  <span className="analytics-stage-dot" style={{ backgroundColor: stage.color }} />
-                  <span className="analytics-stage-name" title={stage.name}>{stage.name}</span>
-                </div>
-                <div className="analytics-stage-meta">
-                  <span className="analytics-stage-count">{stage.formattedValue || value}</span>
-                  <span className="analytics-stage-pct">{pct.toFixed(0)}%</span>
+                <div className="analytics-tooltip-title">{hoveredSlice.name}</div>
+                <div className="analytics-tooltip-val">
+                  {hoveredSlice.formattedValue}{' '}
+                  <span className="analytics-tooltip-pct">({hoveredSlice.pct.toFixed(1)}%)</span>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
+            )}
 
-function CalloutCircleChart({
-  title,
-  data = [],
-  isDonut = false,
-  width = 400,
-  height = 240,
-  outerRadius = 84,
-  innerRadius = 48,
-  headerAction = null,
-  showHoverLegendOnly = false,
-  emptyMessage = 'No records found'
-}) {
-  const dataKey = useMemo(() => data.map((d) => `${d.name}:${d.value}`).join(','), [data]);
-  const [cardRef, animProgress, isRevealed] = useChartProgress(1600, dataKey);
-  const [hoveredIndex, setHoveredIndex] = useState(null);
-  const [tooltip, setTooltip] = useState({ visible: false, x: 0, y: 0, title: '', value: '', pct: '' });
-  const containerRef = useRef(null);
-
-  const cx = width / 2;
-  const cy = height / 2;
-
-  const total = useMemo(() => {
-    return data.reduce((sum, item) => sum + (Number(item.value) || 0), 0);
-  }, [data]);
-
-  const ringR = isDonut ? (outerRadius + innerRadius) / 2 : outerRadius / 2;
-  const strokeWidth = isDonut ? outerRadius - innerRadius : outerRadius;
-  const circumference = 2 * Math.PI * ringR;
-
-  const slices = useMemo(() => {
-    if (total === 0 || data.length === 0) return [];
-
-    // Strictly 1 item in total dataset
-    if (data.length === 1) {
-      const item = data[0];
-      const isRight = true;
-      const p1 = { x: cx + outerRadius, y: cy };
-      const p2 = { x: cx + outerRadius + 14, y: cy };
-      const p3 = { x: p2.x + 18, y: p2.y };
-
-      const activeLength = circumference * animProgress;
-
-      return [
-        {
-          ...item,
-          startOffset: 0,
-          targetLength: circumference,
-          activeLength,
-          color: item.color || MONO_PALETTE[0],
-          p1,
-          p2,
-          p3,
-          labelX: p3.x + 4,
-          labelY: p3.y + 4,
-          textAnchor: 'start',
-          showLeader: animProgress >= 0.7,
-          leaderOpacity: animProgress >= 0.7 ? Math.min(1, (animProgress - 0.7) / 0.3) : 0,
-          pct: '100'
-        }
-      ];
-    }
-
-    // Multiple items: sequential drawing one segment after another
-    const zeroCount = data.filter((d) => (Number(d.value) || 0) === 0).length;
-    const reservedZeroFraction = zeroCount > 0 ? 0.015 * zeroCount : 0;
-    const remainingFraction = 1 - reservedZeroFraction;
-
-    const targetFractions = data.map((item) => {
-      const val = Number(item.value) || 0;
-      return val === 0 ? 0.015 : (val / total) * remainingFraction;
-    });
-
-    let cumulativeStartOffset = 0;
-    const drawnDistance = circumference * animProgress;
-
-    const rawSlices = data.map((item, index) => {
-      const val = Number(item.value) || 0;
-      const targetLength = targetFractions[index] * circumference;
-      const startOffset = cumulativeStartOffset;
-      cumulativeStartOffset += targetLength;
-
-      // Continuous, zero-bounce drawing:
-      // The pen traces seamlessly around the circle without stop-and-go hiccups
-      let activeLength = 0;
-      if (drawnDistance >= startOffset + targetLength) {
-        activeLength = targetLength;
-      } else if (drawnDistance > startOffset) {
-        activeLength = drawnDistance - startOffset;
-      } else {
-        activeLength = 0;
-      }
-
-      const segmentProgress = targetLength > 0 ? activeLength / targetLength : 0;
-
-      // Center angle of this segment (for angled pointer callout line)
-      const midAngle = -Math.PI / 2 + (startOffset + targetLength / 2) / ringR;
-      const p1 = {
-        x: cx + outerRadius * Math.cos(midAngle),
-        y: cy + outerRadius * Math.sin(midAngle)
-      };
-      const p2 = {
-        x: cx + (outerRadius + 14) * Math.cos(midAngle),
-        y: cy + (outerRadius + 14) * Math.sin(midAngle)
-      };
-      const isRight = Math.cos(midAngle) >= 0;
-      const p3 = {
-        x: p2.x + (isRight ? 16 : -16),
-        y: p2.y
-      };
-      const labelX = p3.x + (isRight ? 4 : -4);
-      const labelY = p3.y + 4;
-      const textAnchor = isRight ? 'start' : 'end';
-
-      const showLeader = segmentProgress >= 0.7;
-      const leaderOpacity = segmentProgress >= 0.7 ? Math.min(1, (segmentProgress - 0.7) / 0.3) : 0;
-
-      return {
-        ...item,
-        startOffset,
-        targetLength,
-        activeLength,
-        hidden: activeLength <= 0.01,
-        isRight,
-        p1,
-        p2,
-        p3,
-        labelX,
-        labelY,
-        textAnchor,
-        color: val === 0 ? 'var(--chart-mono-5)' : item.color || MONO_PALETTE[index % MONO_PALETTE.length],
-        showLeader,
-        leaderOpacity,
-        pct: total > 0 ? ((val / total) * 100).toFixed(1) : '0'
-      };
-    });
-
-    // Layout all callout labels on each side as one collision-free stack.
-    // Treating upper and lower labels separately let labels near 3 or 9 o'clock
-    // (on either side of cy) overlap, so resolve every label on a side together.
-    const MIN_LABEL_GAP = 16;
-    const MIN_Y = 12;
-    const MAX_Y = 228;
-    [true, false].forEach((sideRight) => {
-      const sideItems = rawSlices
-        .filter((s) => s.isRight === sideRight)
-        .sort((a, b) => a.p2.y - b.p2.y);
-
-      if (sideItems.length === 0) return;
-
-      const gap = sideItems.length > 1
-        ? Math.min(MIN_LABEL_GAP, (MAX_Y - MIN_Y) / (sideItems.length - 1))
-        : MIN_LABEL_GAP;
-
-      const ys = sideItems.map((s) => Math.max(MIN_Y, Math.min(MAX_Y, s.p2.y)));
-
-      // Push overlapping labels downward from the top.
-      for (let i = 1; i < ys.length; i++) {
-        ys[i] = Math.max(ys[i], ys[i - 1] + gap);
-      }
-
-      // If the stack overflows the bottom, anchor it at MAX_Y and compact upward.
-      if (ys[ys.length - 1] > MAX_Y) {
-        ys[ys.length - 1] = MAX_Y;
-        for (let i = ys.length - 2; i >= 0; i--) {
-          ys[i] = Math.min(ys[i], ys[i + 1] - gap);
-        }
-      }
-
-      sideItems.forEach((s, i) => {
-        s.p2.y = ys[i];
-        s.p3.y = ys[i];
-        s.labelY = ys[i] + 4;
-      });
-    });
-
-    return rawSlices;
-  }, [data, total, cx, cy, outerRadius, ringR, circumference, animProgress]);
-
-  const handleSliceHover = (index, slice, e) => {
-    setHoveredIndex(index);
-    if (containerRef.current) {
-      const rect = containerRef.current.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      setTooltip({
-        visible: true,
-        x,
-        y: Math.max(y - 12, 10),
-        title: slice.name,
-        value: slice.formattedValue || slice.value,
-        pct: slice.pct
-      });
-    }
-  };
-
-  const handleMouseMove = (e) => {
-    if (containerRef.current && hoveredIndex !== null) {
-      const rect = containerRef.current.getBoundingClientRect();
-      setTooltip((prev) => ({
-        ...prev,
-        x: e.clientX - rect.left,
-        y: Math.max(e.clientY - rect.top - 12, 10)
-      }));
-    }
-  };
-
-  const handleMouseLeave = () => {
-    setHoveredIndex(null);
-    setTooltip((prev) => ({ ...prev, visible: false }));
-  };
-
-  if (total === 0 || data.length === 0) {
-    return (
-      <div ref={cardRef} className={`analytics-visual-card analytics-reveal-card ${isRevealed ? 'revealed' : ''}`}>
-        <div className="analytics-card-header">
-          <h3 className="analytics-card-title">{title}</h3>
-          {headerAction}
-        </div>
-        <div className="analytics-chart-empty">{emptyMessage}</div>
-      </div>
-    );
-  }
-
-  return (
-    <div ref={cardRef} className={`analytics-visual-card analytics-reveal-card ${isRevealed ? 'revealed' : ''}`}>
-      <div className="analytics-card-header">
-        <h3 className="analytics-card-title">{title}</h3>
-        {headerAction}
-      </div>
-
-      <div
-        className="analytics-chart-svg-box"
-        ref={containerRef}
-        onMouseMove={handleMouseMove}
-        onMouseLeave={handleMouseLeave}
-      >
-        {/* Floating Tooltip */}
-        {tooltip.visible && (
-          <div
-            className="analytics-floating-tooltip"
-            style={{
-              left: `${tooltip.x}px`,
-              top: `${tooltip.y}px`
-            }}
-          >
-            <div className="analytics-tooltip-title">{tooltip.title}</div>
-            <div className="analytics-tooltip-val">
-              {tooltip.value} <span className="analytics-tooltip-pct">({tooltip.pct}%)</span>
-            </div>
-          </div>
-        )}
-
-        <svg
-          width={width}
-          height={height}
-          viewBox={`0 0 ${width} ${height}`}
-          className="analytics-circle-svg"
-        >
-          {/* Pie / Donut Slices drawn via native SVG circle strokes */}
-          <g transform={`rotate(-90 ${cx} ${cy})`}>
-            {slices.map((slice, i) => {
-              if (slice.hidden || slice.activeLength <= 0.01) return null;
-              const isHovered = hoveredIndex === i;
-              const opacity = hoveredIndex === null ? 1 : isHovered ? 1 : 0.4;
-              const transform = isHovered ? 'scale(1.03)' : 'none';
-
-              return (
-                <circle
-                  key={i}
-                  cx={cx}
-                  cy={cy}
-                  r={ringR}
-                  fill="none"
-                  stroke={slice.color}
-                  strokeWidth={strokeWidth}
-                  strokeDasharray={`${slice.activeLength} ${circumference}`}
-                  strokeDashoffset={-slice.startOffset}
-                  style={{
-                    cursor: 'pointer',
-                    transformOrigin: `${cx}px ${cy}px`,
-                    transform,
-                    opacity,
-                    transition: isHovered ? 'transform 0.15s ease' : 'opacity 0.2s ease'
-                  }}
-                  onMouseEnter={(e) => handleSliceHover(i, slice, e)}
-                />
-              );
-            })}
-          </g>
-
-          {/* Subtle White Radial Dividers between segments */}
-          {slices.length > 1 && (
-            <g style={{ pointerEvents: 'none' }}>
-              {slices.map((slice, i) => {
-                if (slice.hidden || slice.activeLength <= 0.01) return null;
-                if (i === 0 && animProgress < 0.999) return null;
-
-                const boundaryAngle = -Math.PI / 2 + slice.startOffset / ringR;
-                const innerR = isDonut ? innerRadius : 0;
-                const outerR = outerRadius;
-                const x1 = cx + innerR * Math.cos(boundaryAngle);
-                const y1 = cy + innerR * Math.sin(boundaryAngle);
-                const x2 = cx + outerR * Math.cos(boundaryAngle);
-                const y2 = cy + outerR * Math.sin(boundaryAngle);
-
-                return (
-                  <line
-                    key={`divider-${i}`}
-                    x1={x1}
-                    y1={y1}
-                    x2={x2}
-                    y2={y2}
+            <svg
+              width={size}
+              height={size}
+              viewBox={`0 0 ${size} ${size}`}
+              className="analytics-radial-pie-svg"
+              role="img"
+              aria-label={title}
+              onMouseLeave={clearHover}
+            >
+              {slices.length === 1 ? (
+                <g className="analytics-radial-slice">
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={radius * Math.max(0.05, progress)}
+                    fill={`var(--pie-fill-${slices[0].shadeIdx})`}
                     stroke="var(--surface-card)"
                     strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                );
-              })}
-            </g>
-          )}
-
-          {/* Angled Leader Lines and Callout Labels */}
-          <g>
-            {slices.map((slice, i) =>
-              slice.showLeader && slice.p1 ? (
-                <g
-                  key={`leader-${i}`}
-                  style={{
-                    cursor: 'pointer',
-                    transition: 'opacity 0.2s ease',
-                    opacity:
-                      (slice.leaderOpacity !== undefined ? slice.leaderOpacity : 1) *
-                      (hoveredIndex === null || hoveredIndex === i ? 1 : 0.4)
-                  }}
-                  onMouseEnter={(e) => handleSliceHover(i, slice, e)}
-                >
-                  <polyline
-                    points={`${slice.p1.x},${slice.p1.y} ${slice.p2.x},${slice.p2.y} ${slice.p3.x},${slice.p3.y}`}
-                    fill="none"
-                    stroke={hoveredIndex === i ? 'var(--chart-mono-1)' : 'var(--chart-mono-4)'}
-                    strokeWidth={hoveredIndex === i ? 1.5 : 1}
+                    onPointerEnter={(e) => updateTooltipPos(0, e)}
+                    onMouseMove={(e) => updateTooltipPos(0, e)}
+                    onClick={(e) => (hoveredIdx === 0 ? clearHover() : updateTooltipPos(0, e))}
                   />
                   <text
-                    x={slice.labelX}
-                    y={slice.labelY}
-                    textAnchor={slice.textAnchor}
-                    className="analytics-callout-text"
-                    fill={hoveredIndex === i ? 'var(--chart-mono-1)' : 'var(--chart-mono-2)'}
-                    fontWeight={hoveredIndex === i ? 700 : 600}
+                    x={cx}
+                    y={cy - 8}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    className="analytics-radial-label"
+                    fill={`var(--pie-ink-${slices[0].shadeIdx})`}
+                    style={{ opacity: labelOpacity, pointerEvents: 'none' }}
                   >
-                    {slice.formattedValue || slice.value}
+                    {truncatePieLabel(slices[0].name, 16)}
+                  </text>
+                  <text
+                    x={cx}
+                    y={cy + 10}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    className="analytics-radial-sublabel"
+                    fill={`var(--pie-ink-${slices[0].shadeIdx})`}
+                    style={{ opacity: labelOpacity * 0.8, pointerEvents: 'none' }}
+                  >
+                    {slices[0].formattedValue} · 100%
                   </text>
                 </g>
-              ) : null
-            )}
-          </g>
-        </svg>
+              ) : (
+                slices.map((slice, idx) => {
+                  const curStart = -90 + slice.startDeg * progress;
+                  const curEnd = -90 + slice.endDeg * progress;
+                  const midDeg = (curStart + curEnd) / 2;
+                  const midRad = (midDeg * Math.PI) / 180;
+                  const normDeg = ((midDeg % 360) + 360) % 360;
+                  const textRot = normDeg > 90 && normDeg < 270 ? midDeg + 180 : midDeg;
+                  const lx = cx + labelRadius * Math.cos(midRad);
+                  const ly = cy + labelRadius * Math.sin(midRad);
+                  const isHovered = hoveredIdx === idx;
+                  const isDimmed = hoveredIdx !== null && !isHovered;
+                  const nudge = isHovered ? 4 : 0;
+                  const nx = Math.cos(midRad) * nudge;
+                  const ny = Math.sin(midRad) * nudge;
+                  const maxLen = slice.spanDeg >= 36 ? 14 : 12;
+                  const showSub = slice.spanDeg >= 46;
+                  const fillVar = `var(--pie-fill-${slice.shadeIdx})`;
+                  const inkVar = `var(--pie-ink-${slice.shadeIdx})`;
+
+                  return (
+                    <g
+                      key={slice.key}
+                      className="analytics-radial-slice"
+                      style={{
+                        transform: `translate(${nx}px, ${ny}px)`,
+                        opacity: isDimmed ? 0.42 : 1
+                      }}
+                    >
+                      <path
+                        d={describePieSlice(cx, cy, radius, curStart, curEnd)}
+                        fill={fillVar}
+                        stroke="var(--surface-card)"
+                        strokeWidth="1.5"
+                        strokeLinejoin="round"
+                        onPointerEnter={(e) => updateTooltipPos(idx, e)}
+                        onMouseMove={(e) => updateTooltipPos(idx, e)}
+                        onClick={(e) => (hoveredIdx === idx ? clearHover() : updateTooltipPos(idx, e))}
+                      />
+                      <g
+                        transform={`rotate(${textRot} ${lx} ${ly})`}
+                        style={{ opacity: labelOpacity, transition: 'opacity 0.16s ease', pointerEvents: 'none' }}
+                      >
+                        <text
+                          x={lx}
+                          y={showSub ? ly - 6 : ly}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          className="analytics-radial-label"
+                          fill={inkVar}
+                          style={{ pointerEvents: 'none' }}
+                        >
+                          {truncatePieLabel(slice.name, maxLen)}
+                        </text>
+                        {showSub && (
+                          <text
+                            x={lx}
+                            y={ly + 8}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            className="analytics-radial-sublabel"
+                            fill={inkVar}
+                            style={{ pointerEvents: 'none' }}
+                          >
+                            {slice.formattedValue} · {Math.round(slice.pct)}%
+                          </text>
+                        )}
+                      </g>
+                    </g>
+                  );
+                })
+              )}
+            </svg>
+          </div>
+        )}
       </div>
 
-      {/* Clean Bottom Legend or Hover-Only Dynamic Bar */}
-      {showHoverLegendOnly ? (
-        <div className="analytics-hover-legend-bar">
-          {hoveredIndex !== null && slices[hoveredIndex] ? (
-            <div className="analytics-hover-legend-active">
-              <span
-                className="analytics-hover-legend-dot"
-                style={{ backgroundColor: slices[hoveredIndex].color }}
-              />
-              <span className="analytics-hover-legend-name">{slices[hoveredIndex].name}</span>
-              <span className="analytics-hover-legend-detail">
-                {slices[hoveredIndex].formattedValue || slices[hoveredIndex].value} leads ({slices[hoveredIndex].pct}%)
+      <div className="analytics-card-footer">
+        <span className="analytics-footer-group">
+          {slices.length > 0
+            ? showEmptyCount
+              ? `${activeItems.length} active${emptyCount > 0 ? ` · ${emptyCount} empty` : ''}`
+              : `${activeItems.length} ${activeItems.length === 1 ? itemLabel : itemLabelPlural}`
+            : 'No data yet'}
+        </span>
+        <span className="analytics-footer-group">
+          {hoveredSlice ? (
+            <>
+              <strong className="analytics-footer-strong">{hoveredSlice.name}</strong>
+              <span>
+                {hoveredSlice.formattedValue} ({hoveredSlice.pct.toFixed(1)}%)
               </span>
-            </div>
-          ) : (
-            <span className="analytics-hover-legend-hint">
-              Hover over slices to inspect stage breakdown
-            </span>
-          )}
-        </div>
-      ) : (
-        <div className="analytics-square-legend">
-          {data.map((item, idx) => {
-            const isHovered = hoveredIndex === idx;
-            const sliceInfo = slices[idx] || item;
-            return (
-              <div
-                key={idx}
-                className={`analytics-square-legend-item ${isHovered ? 'active' : ''}`}
-                onMouseEnter={(e) => handleSliceHover(idx, sliceInfo, e)}
-                onMouseLeave={handleMouseLeave}
-              >
-                <span
-                  className="analytics-square-legend-box"
-                  style={{
-                    backgroundColor: item.color || MONO_PALETTE[idx % MONO_PALETTE.length]
-                  }}
-                />
-                <span className="analytics-square-legend-label">{item.name}</span>
-              </div>
-            );
-          })}
-        </div>
-      )}
+            </>
+          ) : topSlice ? (
+            <>
+              Top: <strong className="analytics-footer-strong">{topSlice.name}</strong> (
+              {Math.round(topSlice.pct)}%)
+            </>
+          ) : null}
+        </span>
+      </div>
     </div>
   );
 }
@@ -649,7 +548,7 @@ function describeArc(x, y, radius, startAngle, endAngle) {
 
 /**
  * Pure SVG Circular Radial Gauge for Budget & Runway
- * Matches CalloutCircleChart aesthetic: 400x240 viewBox, angled callouts, bold metrics
+ * Matches RadialPieChart aesthetic: 400x240 viewBox, angled callouts, bold metrics
  */
 function RadialRunwayGauge({
   title = 'Budget & runway',
@@ -719,7 +618,9 @@ function RadialRunwayGauge({
   return (
     <div ref={cardRef} className={`analytics-visual-card analytics-reveal-card ${isRevealed ? 'revealed' : ''}`}>
       <div className="analytics-card-header">
-        <h3 className="analytics-card-title">{title}</h3>
+        <div className="analytics-card-title-group">
+          <h3 className="analytics-card-title">{title}</h3>
+        </div>
         {accountId && (
           <a
             href={`https://adsmanager.facebook.com/billing_hub/payment_settings?act=${accountId.replace(/^act_/, '')}`}
@@ -734,7 +635,8 @@ function RadialRunwayGauge({
         )}
       </div>
 
-      <div className="analytics-chart-svg-box">
+      <div className="analytics-card-body">
+        <div className="analytics-chart-svg-box">
         <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="analytics-circle-svg">
           {/* Background Arc Track */}
           <path
@@ -858,21 +760,24 @@ function RadialRunwayGauge({
             </text>
           </g>
         </svg>
+        </div>
       </div>
 
       {/* Clean bottom metadata footer */}
-      <div className="analytics-gauge-footer">
-        <span className="analytics-gauge-account-name">{accountName}</span>
-        <span className="analytics-gauge-dot">·</span>
-        <span className="analytics-gauge-account-id">{accountId}</span>
-        {totalSpent > 0 && (
-          <>
-            <span className="analytics-gauge-dot">·</span>
-            <span className="analytics-gauge-spent">
-              Spent: <strong>{formatCurrency ? formatCurrency(totalSpent) : totalSpent}</strong>
-            </span>
-          </>
-        )}
+      <div className="analytics-card-footer analytics-card-footer--center">
+        <div className="analytics-gauge-footer">
+          <span className="analytics-gauge-account-name">{accountName}</span>
+          <span className="analytics-gauge-dot">·</span>
+          <span className="analytics-gauge-account-id">{accountId}</span>
+          {totalSpent > 0 && (
+            <>
+              <span className="analytics-gauge-dot">·</span>
+              <span className="analytics-gauge-spent">
+                Spent: <strong>{formatCurrency ? formatCurrency(totalSpent) : totalSpent}</strong>
+              </span>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -885,11 +790,19 @@ function AnalyticsSkeleton({ isGlobal = true }) {
         {/* Area Graph Skeleton on Top */}
         <div className="analytics-visual-card">
           <div className="analytics-card-header">
-            <Skeleton width="170px" height="18px" />
-            <Skeleton width="85px" height="24px" borderRadius="4px" />
+            <div className="analytics-card-title-group">
+              <Skeleton width="170px" height="14px" />
+            </div>
+            <span className="analytics-card-header-meta">
+              <Skeleton width="76px" height="14px" />
+            </span>
           </div>
-          <div className="analytics-graph-container" style={{ padding: '10px 0' }}>
+          <div className="analytics-card-body analytics-card-body--block">
             <Skeleton width="100%" height="150px" borderRadius="6px" />
+          </div>
+          <div className="analytics-card-footer">
+            <Skeleton width="110px" height="12px" />
+            <Skeleton width="130px" height="12px" />
           </div>
         </div>
 
@@ -897,11 +810,15 @@ function AnalyticsSkeleton({ isGlobal = true }) {
         <div className="analytics-split-grid">
           {[1, 2].map((i) => (
             <div key={i} className="analytics-visual-card">
-              <Skeleton width="130px" height="18px" />
-              <div className="analytics-chart-svg-box" style={{ height: '240px' }}>
+              <div className="analytics-card-header">
+                <div className="analytics-card-title-group">
+                  <Skeleton width="130px" height="14px" />
+                </div>
+              </div>
+              <div className="analytics-card-body" style={{ height: '240px' }}>
                 <Skeleton circle height="168px" width="168px" borderRadius="50%" />
               </div>
-              <div className="analytics-square-legend" style={{ justifyContent: 'center' }}>
+              <div className="analytics-card-footer analytics-card-footer--center">
                 <Skeleton width="160px" height="12px" />
               </div>
             </div>
@@ -911,19 +828,29 @@ function AnalyticsSkeleton({ isGlobal = true }) {
         {/* Column Bar Graph Skeleton */}
         <div className="analytics-visual-card">
           <div className="analytics-card-header">
-            <Skeleton width="160px" height="18px" />
-            <Skeleton width="110px" height="30px" borderRadius="6px" />
+            <div className="analytics-card-title-group">
+              <Skeleton width="160px" height="14px" />
+            </div>
+            <span className="analytics-card-header-meta">
+              <Skeleton width="84px" height="14px" />
+            </span>
           </div>
-          <div className="analytics-columns-chart-container">
-            {[40, 75, 55, 90, 65, 30, 20].map((h, i) => (
-              <div key={i} className="analytics-bar-col">
-                <Skeleton width="20px" height="12px" />
-                <div className="analytics-bar-track">
-                  <Skeleton width="100%" height={`${h}%`} borderRadius="3px 3px 0 0" />
+          <div className="analytics-card-body analytics-card-body--block">
+            <div className="analytics-columns-chart-container">
+              {[40, 75, 55, 90, 65, 30, 20].map((h, i) => (
+                <div key={i} className="analytics-bar-col">
+                  <Skeleton width="20px" height="12px" />
+                  <div className="analytics-bar-track">
+                    <Skeleton width="100%" height={`${h}%`} borderRadius="3px 3px 0 0" />
+                  </div>
+                  <Skeleton width="24px" height="12px" />
                 </div>
-                <Skeleton width="24px" height="12px" />
-              </div>
-            ))}
+              ))}
+            </div>
+          </div>
+          <div className="analytics-card-footer">
+            <Skeleton width="110px" height="12px" />
+            <Skeleton width="140px" height="12px" />
           </div>
         </div>
       </div>
@@ -946,11 +873,15 @@ function AnalyticsSkeleton({ isGlobal = true }) {
       <div className="analytics-split-grid">
         {[1, 2].map((i) => (
           <div key={i} className="analytics-visual-card">
-            <Skeleton width="130px" height="18px" />
-            <div className="analytics-chart-svg-box" style={{ height: '240px' }}>
+            <div className="analytics-card-header">
+              <div className="analytics-card-title-group">
+                <Skeleton width="130px" height="14px" />
+              </div>
+            </div>
+            <div className="analytics-card-body" style={{ height: '240px' }}>
               <Skeleton circle height="168px" width="168px" borderRadius="50%" />
             </div>
-            <div className="analytics-square-legend" style={{ justifyContent: 'center' }}>
+            <div className="analytics-card-footer analytics-card-footer--center">
               <Skeleton width="160px" height="12px" />
             </div>
           </div>
@@ -960,11 +891,15 @@ function AnalyticsSkeleton({ isGlobal = true }) {
       <div className="analytics-split-grid">
         {[3, 4].map((i) => (
           <div key={i} className="analytics-visual-card">
-            <Skeleton width="140px" height="18px" />
-            <div className="analytics-chart-svg-box" style={{ height: '240px' }}>
+            <div className="analytics-card-header">
+              <div className="analytics-card-title-group">
+                <Skeleton width="140px" height="14px" />
+              </div>
+            </div>
+            <div className="analytics-card-body" style={{ height: '240px' }}>
               <Skeleton circle height="168px" width="168px" borderRadius="50%" />
             </div>
-            <div className="analytics-square-legend" style={{ justifyContent: 'center' }}>
+            <div className="analytics-card-footer analytics-card-footer--center">
               <Skeleton width="170px" height="12px" />
             </div>
           </div>
@@ -974,30 +909,48 @@ function AnalyticsSkeleton({ isGlobal = true }) {
       {/* Area Graph Skeleton */}
       <div className="analytics-visual-card">
         <div className="analytics-card-header">
-          <Skeleton width="170px" height="18px" />
-          <Skeleton width="85px" height="24px" borderRadius="4px" />
+          <div className="analytics-card-title-group">
+            <Skeleton width="170px" height="14px" />
+          </div>
+          <span className="analytics-card-header-meta">
+            <Skeleton width="76px" height="14px" />
+          </span>
         </div>
-        <div className="analytics-graph-container" style={{ padding: '10px 0' }}>
+        <div className="analytics-card-body analytics-card-body--block">
           <Skeleton width="100%" height="150px" borderRadius="6px" />
+        </div>
+        <div className="analytics-card-footer">
+          <Skeleton width="110px" height="12px" />
+          <Skeleton width="130px" height="12px" />
         </div>
       </div>
 
       {/* Column Bar Graph Skeleton */}
       <div className="analytics-visual-card">
         <div className="analytics-card-header">
-          <Skeleton width="160px" height="18px" />
-          <Skeleton width="110px" height="30px" borderRadius="6px" />
+          <div className="analytics-card-title-group">
+            <Skeleton width="160px" height="14px" />
+          </div>
+          <span className="analytics-card-header-meta">
+            <Skeleton width="84px" height="14px" />
+          </span>
         </div>
-        <div className="analytics-columns-chart-container">
-          {[40, 75, 55, 90, 65, 30, 20].map((h, i) => (
-            <div key={i} className="analytics-bar-col">
-              <Skeleton width="20px" height="12px" />
-              <div className="analytics-bar-track">
-                <Skeleton width="100%" height={`${h}%`} borderRadius="3px 3px 0 0" />
+        <div className="analytics-card-body analytics-card-body--block">
+          <div className="analytics-columns-chart-container">
+            {[40, 75, 55, 90, 65, 30, 20].map((h, i) => (
+              <div key={i} className="analytics-bar-col">
+                <Skeleton width="20px" height="12px" />
+                <div className="analytics-bar-track">
+                  <Skeleton width="100%" height={`${h}%`} borderRadius="3px 3px 0 0" />
+                </div>
+                <Skeleton width="24px" height="12px" />
               </div>
-              <Skeleton width="24px" height="12px" />
-            </div>
-          ))}
+            ))}
+          </div>
+        </div>
+        <div className="analytics-card-footer">
+          <Skeleton width="110px" height="12px" />
+          <Skeleton width="140px" height="12px" />
         </div>
       </div>
     </div>
@@ -1924,40 +1877,31 @@ export default function AnalyticsView({
   }, [spendSvgPathLine, points, chartHeight]);
 
   // Lead Acquisition Area Graph Section
+  const areaPeriodLeads = points.reduce((sum, pt) => sum + (Number(pt.count) || 0), 0);
+  const areaPeakPoint = points.reduce(
+    (best, pt) => (!best || (Number(pt.count) || 0) > (Number(best.count) || 0) ? pt : best),
+    null
+  );
   const areaGraphSection = (
     <div ref={areaCardRef} className={`analytics-visual-card analytics-reveal-card ${isAreaRevealed ? 'revealed' : ''}`}>
       <div className="analytics-card-header">
         <div className="analytics-card-title-group">
           <h3 className="analytics-card-title">Lead acquisition volume</h3>
-          {isGlobal && adBudget && (
-            <div className="analytics-trend-legend">
-              <span className="analytics-trend-legend-item">
-                <span className="analytics-trend-legend-dot leads" />
-                Leads
-              </span>
-              <span className="analytics-trend-legend-item">
-                <span className="analytics-trend-legend-line spend" />
-                Ad Spend (₹)
-              </span>
-            </div>
-          )}
         </div>
 
-        <div className="analytics-range-switcher">
-          {['7d', '14d', '30d'].map((rng) => (
-            <button
-              key={rng}
-              type="button"
-              className={`analytics-range-btn ${timeRange === rng ? 'active' : ''}`}
-              onClick={() => setTimeRange(rng)}
-            >
-              {rng.toUpperCase()}
-            </button>
-          ))}
-        </div>
+        <SlidingHeaderTabs
+          value={timeRange}
+          onChange={setTimeRange}
+          options={[
+            { id: '7d', label: '7D' },
+            { id: '14d', label: '14D' },
+            { id: '30d', label: '30D' }
+          ]}
+        />
       </div>
 
-      <div ref={graphContainerRef} className="analytics-graph-container" style={{ position: 'relative' }}>
+      <div className="analytics-card-body analytics-card-body--block">
+        <div ref={graphContainerRef} className="analytics-graph-container" style={{ position: 'relative' }}>
         {/* Floating Tooltip for Dual-Metric Trend Point */}
         {hoveredPoint && (() => {
           const minY = Math.min(hoveredPoint.y, isGlobal && adBudget ? hoveredPoint.spendY : hoveredPoint.y);
@@ -2162,10 +2106,48 @@ export default function AnalyticsView({
           })}
         </div>
       </div>
+      </div>
+
+      <div className="analytics-card-footer">
+        <div className="analytics-footer-group">
+          {isGlobal && adBudget ? (
+            <div className="analytics-trend-legend">
+              <span className="analytics-trend-legend-item">
+                <span className="analytics-trend-legend-dot leads" />
+                Leads
+              </span>
+              <span className="analytics-trend-legend-item">
+                <span className="analytics-trend-legend-line spend" />
+                Ad Spend (₹)
+              </span>
+            </div>
+          ) : (
+            <span>Daily new leads</span>
+          )}
+        </div>
+        <div className="analytics-footer-group">
+          <span>
+            <strong className="analytics-footer-strong">{areaPeriodLeads}</strong> leads
+          </span>
+          {areaPeriodLeads > 0 && areaPeakPoint && (
+            <>
+              <span className="analytics-footer-sep">·</span>
+              <span>
+                Peak: <strong className="analytics-footer-strong">{areaPeakPoint.label}</strong> ({areaPeakPoint.count})
+              </span>
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 
   // Day of Week Column Chart Section
+  const busiestDay = dayOfWeekData.days.reduce(
+    (best, d) => (!best || (Number(d.count) || 0) > (Number(best.count) || 0) ? d : best),
+    null
+  );
+
   const dayOfWeekSection = (
     <div ref={dayOfWeekCardRef} className={`analytics-visual-card analytics-reveal-card ${isDayOfWeekRevealed ? 'revealed' : ''}`}>
       <div className="analytics-card-header">
@@ -2190,7 +2172,8 @@ export default function AnalyticsView({
         </div>
       </div>
 
-      <div className="analytics-columns-chart-container">
+      <div className="analytics-card-body analytics-card-body--block">
+        <div className="analytics-columns-chart-container">
         {dayOfWeekData.days.map((item, colIdx) => {
           const isHovered = hoveredDay === item.day;
 
@@ -2259,6 +2242,18 @@ export default function AnalyticsView({
             </div>
           );
         })}
+        </div>
+      </div>
+
+      <div className="analytics-card-footer">
+        <span className="analytics-footer-group">
+          <strong className="analytics-footer-strong">{dayOfWeekData.totalInflow}</strong> leads analyzed
+        </span>
+        {dayOfWeekData.totalInflow > 0 && busiestDay && (
+          <span className="analytics-footer-group">
+            Busiest: <strong className="analytics-footer-strong">{busiestDay.fullDay}</strong> · {busiestDay.count} ({busiestDay.sharePct}%)
+          </span>
+        )}
       </div>
     </div>
   );
@@ -2409,13 +2404,20 @@ export default function AnalyticsView({
   }, [leads, deals, activities, salesRepUserNames]);
 
   // Clean Rep Performance Section matching simplecrm Visual Language with Column Cascade
+  const repTotalAssigned = repPerformanceData.reduce((sum, r) => sum + (Number(r.totalAssigned) || 0), 0);
+  const repTotalWon = repPerformanceData.reduce((sum, r) => sum + (Number(r.wonCount) || 0), 0);
+
   const repPerformanceSection = (
     <div className="analytics-visual-card" ref={repCardRef}>
-      <div className="analytics-card-header" style={{ alignItems: 'center' }}>
-        <h3 className="analytics-card-title">Rep performance</h3>
+      <div className="analytics-card-header">
+        <div className="analytics-card-title-group">
+          <h3 className="analytics-card-title">Rep performance</h3>
+        </div>
+        <span className="analytics-card-header-meta">{repPerformanceData.length} {repPerformanceData.length === 1 ? 'rep' : 'reps'}</span>
       </div>
 
-      <div className="analytics-leaderboard-table-wrap">
+      <div className="analytics-card-body analytics-card-body--table">
+        <div className="analytics-leaderboard-table-wrap">
         <table className={`analytics-leaderboard-table ${isRepInView ? 'is-in-view' : ''}`}>
           <thead>
             <tr>
@@ -2470,6 +2472,16 @@ export default function AnalyticsView({
             )}
           </tbody>
         </table>
+        </div>
+      </div>
+
+      <div className="analytics-card-footer">
+        <span className="analytics-footer-group">Ranked by deals won &amp; volume</span>
+        <span className="analytics-footer-group">
+          <span><strong className="analytics-footer-strong">{repTotalAssigned}</strong> assigned</span>
+          <span className="analytics-footer-sep">·</span>
+          <span><strong className="analytics-footer-strong">{repTotalWon}</strong> won</span>
+        </span>
       </div>
     </div>
   );
@@ -2487,16 +2499,19 @@ export default function AnalyticsView({
 
         {/* Row 2: Clean 2-card row (Leads generated & Pipeline distribution) */}
         <div className="analytics-split-grid">
-          <CalloutCircleChart
+          <RadialPieChart
             title="Leads generated"
+            headerMeta={`${leadsGeneratedData.reduce((s, d) => s + (Number(d.value) || 0), 0)} total`}
             data={leadsGeneratedData}
-            isDonut={false}
+            itemLabel="pipeline"
+            itemLabelPlural="pipelines"
           />
 
-          <StageDistributionList
+          <RadialPieChart
             title="Pipeline distribution"
-            data={pipelineDistributionData}
+            data={pipelineDistributionData.stages}
             headerAction={stagePipelineSelect}
+            showEmptyCount={true}
             emptyMessage="No leads in this pipeline yet"
           />
         </div>
@@ -2536,34 +2551,41 @@ export default function AnalyticsView({
         </div>
       </div>
 
-      {/* Row 1 of Visual Charts: Leads Generated (Solid Pie) & Revenue Share (Donut Ring) */}
+      {/* Row 1 of Visual Charts: Leads Generated & Revenue Share */}
       <div className="analytics-split-grid">
-        <CalloutCircleChart
+        <RadialPieChart
           title="Leads generated"
+          headerMeta={`${leadsGeneratedData.reduce((s, d) => s + (Number(d.value) || 0), 0)} total`}
           data={leadsGeneratedData}
-          isDonut={false}
+          itemLabel="pipeline"
+          itemLabelPlural="pipelines"
         />
 
-        <CalloutCircleChart
+        <RadialPieChart
           title="Revenue share"
+          headerMeta={formatCurrency(revenueShareData.reduce((s, d) => s + (Number(d.value) || 0), 0))}
           data={revenueShareData}
-          isDonut={true}
+          itemLabel="stage"
+          itemLabelPlural="stages"
         />
       </div>
 
-      {/* Row 2 of Visual Charts: Pipeline Distribution & Team Allocation (Donut) */}
+      {/* Row 2 of Visual Charts: Pipeline Distribution & Team Allocation */}
       <div className="analytics-split-grid">
-        <StageDistributionList
+        <RadialPieChart
           title="Pipeline distribution"
-          data={pipelineDistributionData}
+          data={pipelineDistributionData.stages}
           headerAction={stagePipelineSelect}
+          showEmptyCount={true}
           emptyMessage="No leads in this pipeline yet"
         />
 
-        <CalloutCircleChart
+        <RadialPieChart
           title="Team allocation"
+          headerMeta={`${teamAllocationData.length} ${teamAllocationData.length === 1 ? 'rep' : 'reps'}`}
           data={teamAllocationData}
-          isDonut={true}
+          itemLabel="rep"
+          itemLabelPlural="reps"
         />
       </div>
 
@@ -2584,11 +2606,12 @@ export default function AnalyticsView({
           />
 
           {/* Card B: Campaign Spend Allocation */}
-          <CalloutCircleChart
+          <RadialPieChart
             title="Campaign spend"
+            headerMeta={formatCurrency(campaignSpendData.reduce((s, d) => s + (Number(d.value) || 0), 0))}
             data={campaignSpendData}
-            isDonut={true}
-            showHoverLegendOnly={true}
+            itemLabel="campaign"
+            itemLabelPlural="campaigns"
             emptyMessage="No campaign spends recorded yet"
           />
         </div>
@@ -2605,113 +2628,91 @@ export default function AnalyticsView({
 
       {/* Row 7: Closed Revenue & Rep Incentives (only shown when at least one pipeline tracks revenue) */}
       {incentiveSummary.hasRevenuePipelines && (
-        <div
-          className="analytics-chart-card"
-          style={{
-            background: 'var(--surface-card)',
-            border: '1px solid var(--border-default)',
-            borderRadius: 14,
-            padding: 20,
-            marginTop: 18
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600, color: 'var(--chart-mono-1)' }}>
-                Revenue &amp; Incentives
-              </h3>
-              <p style={{ margin: '2px 0 0', fontSize: 12.5, color: 'var(--chart-mono-3)' }}>
-                Calculated from won deals by close date using each rep&apos;s snapshotted commission rate.
-              </p>
+        <div className="analytics-visual-card">
+          <div className="analytics-card-header analytics-card-header--wrap-mobile">
+            <div className="analytics-card-title-group">
+              <h3 className="analytics-card-title">Revenue &amp; Incentives</h3>
             </div>
-            <div style={{ display: 'inline-flex', background: 'var(--surface-muted)', padding: 3, borderRadius: 8, gap: 2 }}>
-              {[
+            <SlidingHeaderTabs
+              value={incentivePeriod}
+              onChange={setIncentivePeriod}
+              options={[
                 { id: 'this_month', label: 'This Month' },
                 { id: 'last_month', label: 'Last Month' },
                 { id: 'this_quarter', label: 'Quarter' },
                 { id: 'all_time', label: 'All Time' }
-              ].map((opt) => {
-                const active = incentivePeriod === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setIncentivePeriod(opt.id)}
-                    style={{
-                      padding: '5px 10px',
-                      fontSize: 12,
-                      fontWeight: active ? 600 : 500,
-                      borderRadius: 6,
-                      border: 'none',
-                      background: active ? 'var(--chart-mono-1)' : 'transparent',
-                      color: active ? 'var(--accent-on-solid)' : 'var(--ink-secondary)',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+              ]}
+            />
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginBottom: 16 }}>
-            <div style={{ padding: '12px 14px', borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border-default)' }}>
-              <div style={{ fontSize: 11.5, color: 'var(--chart-mono-3)' }}>Closed Revenue</div>
-              <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--chart-mono-1)', marginTop: 2 }}>
-                {formatMoney(incentiveSummary.totalClosedRevenue, activeCurrency)}
+          <div className="analytics-card-body analytics-card-body--block">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginBottom: 16 }}>
+              <div style={{ padding: '12px 14px', borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border-default)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--chart-mono-3)' }}>Closed Revenue</div>
+                <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--chart-mono-1)', marginTop: 2 }}>
+                  {formatMoney(incentiveSummary.totalClosedRevenue, activeCurrency)}
+                </div>
+              </div>
+              <div style={{ padding: '12px 14px', borderRadius: 10, background: 'var(--status-wa-bg)', border: '1px solid var(--status-wa-border)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--status-success-text-dark)' }}>Total Incentives</div>
+                <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--status-success-text-green)', marginTop: 2 }}>
+                  {formatMoney(incentiveSummary.totalIncentivePayout, activeCurrency)}
+                </div>
+              </div>
+              <div style={{ padding: '12px 14px', borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border-default)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--chart-mono-3)' }}>Won Deals</div>
+                <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--chart-mono-1)', marginTop: 2 }}>
+                  {incentiveSummary.totalDeals}
+                </div>
               </div>
             </div>
-            <div style={{ padding: '12px 14px', borderRadius: 10, background: 'var(--status-wa-bg)', border: '1px solid var(--status-wa-border)' }}>
-              <div style={{ fontSize: 11.5, color: 'var(--status-success-text-dark)' }}>Total Incentives</div>
-              <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--status-success-text-green)', marginTop: 2 }}>
-                {formatMoney(incentiveSummary.totalIncentivePayout, activeCurrency)}
-              </div>
-            </div>
-            <div style={{ padding: '12px 14px', borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border-default)' }}>
-              <div style={{ fontSize: 11.5, color: 'var(--chart-mono-3)' }}>Won Deals</div>
-              <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--chart-mono-1)', marginTop: 2 }}>
-                {incentiveSummary.totalDeals}
-              </div>
-            </div>
-          </div>
 
-          {incentiveSummary.rows.length === 0 ? (
-            <div style={{ padding: '20px 12px', textAlign: 'center', fontSize: 13, color: 'var(--chart-mono-4)' }}>
-              No closed revenue deals in this period yet.
-            </div>
-          ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <thead>
-                  <tr style={{ borderBottom: '1px solid var(--border-default)', textAlign: 'left', color: 'var(--chart-mono-3)', fontSize: 11.5 }}>
-                    <th style={{ padding: '8px 10px' }}>Rep</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Won Deals</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Closed Revenue</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Rate</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Incentive Payout</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {incentiveSummary.rows.map((row) => (
-                    <tr key={row.key} style={{ borderBottom: '1px solid var(--border-faint)' }}>
-                      <td style={{ padding: '10px', fontWeight: 500, color: 'var(--chart-mono-1)' }}>{row.name}</td>
-                      <td style={{ padding: '10px', textAlign: 'right', color: 'var(--chart-mono-2)' }}>{row.dealsWon}</td>
-                      <td style={{ padding: '10px', textAlign: 'right', fontWeight: 500, color: 'var(--chart-mono-1)' }}>
-                        {formatMoney(row.closedRevenue, activeCurrency)}
-                      </td>
-                      <td style={{ padding: '10px', textAlign: 'right', color: 'var(--chart-mono-3)' }}>
-                        {Array.from(row.rates).map((r) => `${r}%`).join(', ')}
-                      </td>
-                      <td style={{ padding: '10px', textAlign: 'right', fontWeight: 600, color: 'var(--status-success-text-green)' }}>
-                        {formatMoney(row.incentivePayout, activeCurrency)}
-                      </td>
+            {incentiveSummary.rows.length === 0 ? (
+              <div style={{ padding: '20px 12px', textAlign: 'center', fontSize: 13, color: 'var(--chart-mono-4)' }}>
+                No closed revenue deals in this period yet.
+              </div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-default)', textAlign: 'left', color: 'var(--chart-mono-3)', fontSize: 11.5 }}>
+                      <th style={{ padding: '8px 10px' }}>Rep</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Won Deals</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Closed Revenue</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Rate</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Incentive Payout</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                  </thead>
+                  <tbody>
+                    {incentiveSummary.rows.map((row) => (
+                      <tr key={row.key} style={{ borderBottom: '1px solid var(--border-faint)' }}>
+                        <td style={{ padding: '10px', fontWeight: 500, color: 'var(--chart-mono-1)' }}>{row.name}</td>
+                        <td style={{ padding: '10px', textAlign: 'right', color: 'var(--chart-mono-2)' }}>{row.dealsWon}</td>
+                        <td style={{ padding: '10px', textAlign: 'right', fontWeight: 500, color: 'var(--chart-mono-1)' }}>
+                          {formatMoney(row.closedRevenue, activeCurrency)}
+                        </td>
+                        <td style={{ padding: '10px', textAlign: 'right', color: 'var(--chart-mono-3)' }}>
+                          {Array.from(row.rates).map((r) => `${r}%`).join(', ')}
+                        </td>
+                        <td style={{ padding: '10px', textAlign: 'right', fontWeight: 600, color: 'var(--status-success-text-green)' }}>
+                          {formatMoney(row.incentivePayout, activeCurrency)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="analytics-card-footer">
+            <span className="analytics-footer-group">
+              <strong className="analytics-footer-strong">{incentiveSummary.totalDeals}</strong> won {incentiveSummary.totalDeals === 1 ? 'deal' : 'deals'}
+            </span>
+            <span className="analytics-footer-group">
+              Payout: <strong className="analytics-footer-strong">{formatMoney(incentiveSummary.totalIncentivePayout, activeCurrency)}</strong>
+            </span>
+          </div>
         </div>
       )}
     </div>

@@ -4,7 +4,7 @@ import { supabase } from './supabase';
 import { openNativePlayStore } from './capacitor';
 
 const SOFT_DISMISS_STORAGE_KEY = 'crm_soft_update_dismissed';
-const SOFT_DISMISS_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const SOFT_DISMISS_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const FETCH_TIMEOUT_MS = 6000;
 
 export function isSoftNudgeDismissed(versionCode) {
