@@ -6,7 +6,6 @@ import {
 } from "../_shared/authBridge.ts";
 import {
   getRazorpayCredentialsForPartner,
-  hasBillingAccess,
   updateRazorpaySubscriptionQuantity,
 } from "../_shared/billing.ts";
 
@@ -30,14 +29,11 @@ Deno.serve(async (req) => {
       return jsonResponse({ success: false, error: "Authentication required." }, 401);
     }
 
-    const body = await req.json().catch(() => ({}));
-    const targetCompanyId = body.companyId || caller.crmUser.company_id;
+    await req.json().catch(() => ({}));
+    const targetCompanyId = caller.crmUser.company_id;
 
-    if (!targetCompanyId || targetCompanyId !== caller.crmUser.company_id) {
-      const canManage = await hasBillingAccess(adminClient, caller.crmUser);
-      if (!canManage) {
-        return jsonResponse({ success: false, error: "Access denied." }, 403);
-      }
+    if (!targetCompanyId) {
+      return jsonResponse({ success: false, error: "Access denied." }, 403);
     }
 
     // 1. Fetch company and active user count

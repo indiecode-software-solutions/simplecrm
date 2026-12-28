@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache } from '../lib/tenant';
+import { sanitizeHtml } from '../lib/sanitizeHtml';
 import {
   fetchWhatsAppMessages,
   getWhatsAppConfig,
@@ -1949,9 +1950,21 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
                                     className="messages-email-body"
                                     onClick={(e) => e.stopPropagation()}
                                     dangerouslySetInnerHTML={{
-                                      __html: msg.body.startsWith('<')
-                                        ? msg.body
-                                        : msg.body.split('\n\n').map(p => `<p>${p.replace(/\n/g, '<br/>')}</p>`).join('')
+                                      __html: sanitizeHtml(
+                                        msg.body.startsWith('<')
+                                          ? msg.body
+                                          : msg.body
+                                              .split('\n\n')
+                                              .map(
+                                                (p) =>
+                                                  `<p>${p
+                                                    .replace(/&/g, '&amp;')
+                                                    .replace(/</g, '&lt;')
+                                                    .replace(/>/g, '&gt;')
+                                                    .replace(/\n/g, '<br/>')}</p>`
+                                              )
+                                              .join('')
+                                      )
                                     }}
                                   />
                                 )}

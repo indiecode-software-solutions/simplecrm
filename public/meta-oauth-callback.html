@@ -60,9 +60,20 @@
           } catch (e2) {}
         }
 
-        var targetOrigin = state && typeof state.origin === 'string' && /^https?:\/\/.+/.test(state.origin)
-          ? state.origin
-          : '*';
+        var allowedOrigins = [
+          window.location.origin,
+          'https://crm.indiecode.in',
+          'https://simplecrm.capoasis.com',
+          'https://crm.salado.in'
+        ];
+
+        function isAllowedOrigin(origin) {
+          if (!origin || typeof origin !== 'string') return false;
+          if (allowedOrigins.indexOf(origin) !== -1) return true;
+          return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+        }
+
+        var targetOrigin = state && typeof state.origin === 'string' ? state.origin : '';
 
         var payload = {
           type: 'META_OAUTH_RESULT',
@@ -73,7 +84,9 @@
           errorDescription: queryParams.error_description || hashParams.error_description || null
         };
 
-        if (window.opener && !window.opener.closed) {
+        if (!isAllowedOrigin(targetOrigin)) {
+          document.getElementById('status').textContent = 'Blocked: untrusted callback origin.';
+        } else if (window.opener && !window.opener.closed) {
           window.opener.postMessage(payload, targetOrigin);
           window.close();
         } else {

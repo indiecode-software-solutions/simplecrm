@@ -28,6 +28,7 @@ import {
   htmlToPlainText,
   plainTextToHtml
 } from '../lib/email';
+import { sanitizeHtml } from '../lib/sanitizeHtml';
 import Skeleton from './common/Skeleton';
 import '../styles/meta.css';
 import '../styles/email.css';
@@ -1064,7 +1065,9 @@ export default function EmailIntegrationView({ currentUser }) {
                       <div
                         className="email-preview-body-container"
                         dangerouslySetInnerHTML={{
-                          __html: getPreviewHtml() || '<p style="color: var(--ink-subtle); font-style: italic; margin: 0;">(Email body is empty)</p>'
+                          __html: sanitizeHtml(
+                            getPreviewHtml() || '<p style="color: var(--ink-subtle); font-style: italic; margin: 0;">(Email body is empty)</p>'
+                          )
                         }}
                       />
 

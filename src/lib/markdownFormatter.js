@@ -10,6 +10,8 @@
  * - Safe HTML escaping to prevent XSS
  */
 
+import { sanitizeHtml } from './sanitizeHtml';
+
 function escapeHtml(str) {
   if (!str) return '';
   return str
@@ -46,7 +48,7 @@ function renderStageBadge(stageText) {
 
 function formatInline(text) {
   if (!text) return '';
-  return text
+  return escapeHtml(String(text))
     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(.*?)\*/g, '<em>$1</em>')
     .replace(/`([^`]+)`/g, '<code class="crm-ai-inline-code">$1</code>');
@@ -246,5 +248,5 @@ export function formatAssistantMarkdown(rawText) {
     flushTable();
   }
 
-  return result.join('');
+  return sanitizeHtml(result.join(''));
 }

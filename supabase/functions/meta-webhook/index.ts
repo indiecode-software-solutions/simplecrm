@@ -382,8 +382,15 @@ async function handleWhatsAppWebhook({
     });
   }
 
-  // Verify X-Hub-Signature-256 against the platform app secret or a tenant secret.
-  if (signatureHeader) {
+  // Verify X-Hub-Signature-256 whenever a platform or tenant app secret is configured.
+  const hasAnyWhatsAppSecret =
+    Boolean(platformAppSecret) ||
+    candidateConfigs.some((cfg) => Boolean(cfg?.app_secret && String(cfg.app_secret).trim()));
+  if (hasAnyWhatsAppSecret) {
+    if (!signatureHeader) {
+      console.warn("[Meta Webhook] Missing X-Hub-Signature-256 for WhatsApp event");
+      return jsonResponse({ error: "Invalid webhook signature." }, 403);
+    }
     let sigValid = platformAppSecret
       ? await verifyMetaSignature(rawBody, signatureHeader, platformAppSecret)
       : false;
@@ -1494,17 +1501,24 @@ Deno.serve(async (req) => {
             tenantMetaConfig = await getCompanyMetaConfig(companyId);
           }
 
-          // Verify X-Hub-Signature-256 whenever header is present
-          if (signatureHeader && !platformSignatureValid) {
-            const tenantAppSecret = tenantMetaConfig?.app_secret
-              ? String(tenantMetaConfig.app_secret).trim()
-              : "";
-            const tenantSigValid = tenantAppSecret
-              ? await verifyMetaSignature(rawBody, signatureHeader, tenantAppSecret)
-              : false;
-            if (!tenantSigValid) {
-              console.warn(`[Meta Webhook] Invalid X-Hub-Signature-256 for company=${companyId}`);
+          // Verify X-Hub-Signature-256 whenever a platform or tenant app secret is configured
+          const tenantAppSecret = tenantMetaConfig?.app_secret
+            ? String(tenantMetaConfig.app_secret).trim()
+            : "";
+          const hasAnyLeadgenSecret = Boolean(platformAppSecret || tenantAppSecret);
+          if (hasAnyLeadgenSecret) {
+            if (!signatureHeader) {
+              console.warn(`[Meta Webhook] Missing X-Hub-Signature-256 for company=${companyId}`);
               return jsonResponse({ error: "Invalid webhook signature." }, 403);
+            }
+            if (!platformSignatureValid) {
+              const tenantSigValid = tenantAppSecret
+                ? await verifyMetaSignature(rawBody, signatureHeader, tenantAppSecret)
+                : false;
+              if (!tenantSigValid) {
+                console.warn(`[Meta Webhook] Invalid X-Hub-Signature-256 for company=${companyId}`);
+                return jsonResponse({ error: "Invalid webhook signature." }, 403);
+              }
             }
           }
 
