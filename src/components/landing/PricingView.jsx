@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { parseEdgeFunctionResult } from '../../lib/billing';
+import { getCommercialChannel } from '../../lib/domainRouting';
 import { useScrollReveal, useSpotlightSurface } from '../../hooks/useKineticMotion';
 import {
   trackStartTrialClick,
@@ -28,6 +29,7 @@ const CURRENT_YEAR = new Date().getFullYear();
 export default function PricingView({ onGoToHome, onGoToLogin }) {
   const pageRef = useRef(null);
   const ctaRef = useRef(null);
+  const channel = getCommercialChannel();
   const [teamSize, setTeamSize] = useState(5);
   const [seatsInput, setSeatsInput] = useState('5');
   const [openFaq, setOpenFaq] = useState(0);
@@ -160,6 +162,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
           requestedSeats: teamSize > 25 ? 26 : Math.max(1, teamSize || 5),
           requestedEnterprise: teamSize > 25,
           loginUrl,
+          partnerKey: channel.key,
           utmParams: Object.keys(utmObj).length > 0 ? utmObj : undefined
         }
       });
@@ -944,7 +947,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
             <span className="pricing-brand-text">simplecrm</span>
           </a>
           <p className="pricing-footer-copy">
-            &copy; {CURRENT_YEAR} simplecrm. All rights reserved.
+            &copy; {CURRENT_YEAR} simplecrm by {channel.brandBy}. All rights reserved.
           </p>
         </div>
       </footer>

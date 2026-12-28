@@ -6,6 +6,7 @@ import {
 } from "../_shared/authBridge.ts";
 import {
   finalizePaidBillingTransaction,
+  getRazorpayCredentialsForPartner,
   hasBillingAccess,
   verifyRazorpayPaymentSignature,
   verifyRazorpaySubscriptionSignature,
@@ -39,13 +40,19 @@ Deno.serve(async (req) => {
       );
     }
 
-    const keySecret = (Deno.env.get("RAZORPAY_KEY_SECRET") ?? "").trim();
+    const { data: compRow } = await adminClient
+      .from("companies")
+      .select("partner_key")
+      .eq("id", caller.crmUser.company_id)
+      .maybeSingle();
+
+    const { keyId, keySecret } = getRazorpayCredentialsForPartner(compRow?.partner_key);
     if (!keySecret) {
       return jsonResponse(
         {
           success: false,
           code: "RAZORPAY_NOT_CONFIGURED",
-          error: "Razorpay secret key is not configured.",
+          error: "Online checkout is not configured for this workspace channel yet.",
         },
         503
       );
@@ -128,7 +135,6 @@ Deno.serve(async (req) => {
     }
 
     // Capture recurring mandate token for subsequent variable debits
-    const keyId = (Deno.env.get("RAZORPAY_KEY_ID") ?? "").trim();
     if (keyId && keySecret && paymentId) {
       const basicAuth = btoa(`${keyId}:${keySecret}`);
       const tokenInfo = await fetchRazorpayPaymentToken(basicAuth, paymentId);

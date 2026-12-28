@@ -6,6 +6,7 @@ import {
 import ConversionJourney from './ConversionJourney';
 import { useScrollReveal, useSpotlightSurface } from '../../hooks/useKineticMotion';
 import { trackPricingClick, trackStartTrialClick } from '../../lib/metaPixel';
+import { getCommercialChannel } from '../../lib/domainRouting';
 import '../../styles/kinetic-motion.css';
 import '../../styles/landing.css';
 
@@ -14,6 +15,7 @@ const CURRENT_YEAR = new Date().getFullYear();
 export default function LandingView({ onGoToLogin, onGoToDownload, currentUser, onGoToDashboard, onGoToPricing, onGoToTrial }) {
   const pageRef = useRef(null);
   const ctaRef = useRef(null);
+  const channel = getCommercialChannel();
 
   useScrollReveal(pageRef);
   useSpotlightSurface(ctaRef);
@@ -286,7 +288,7 @@ export default function LandingView({ onGoToLogin, onGoToDownload, currentUser, 
 
           <div className="lp-footer-bottom">
             <span className="lp-footer-copy">
-              &copy; {CURRENT_YEAR} simplecrm by IndieCode. All rights reserved.
+              &copy; {CURRENT_YEAR} simplecrm by {channel.brandBy}. All rights reserved.
             </span>
             <span className="lp-footer-note">Web &amp; Native Android</span>
           </div>

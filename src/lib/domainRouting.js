@@ -1,11 +1,48 @@
 /**
  * Domain Routing & Multi-Deployment Gateway
- * 
- * Determines whether the current deployment host acts as:
- * 1. The Primary Marketing & Commercial Site (e.g. indiecode domains) with landing page & pricing.
- * 2. A Direct Portal / Custom Domain (e.g. simplecrm.capoasis.com) that skips the homepage/landing
- *    and directly starts with either /login or /dashboard.
+ *
+ * Determines the active commercial channel and whether the current host acts as:
+ * 1. A Primary Marketing & Commercial Site (e.g. indiecode domains, simplecrm.capoasis.com) with landing & pricing.
+ * 2. A Direct Portal / Custom Domain (e.g. other custom domains) that skips landing and starts at /login or /dashboard.
  */
+
+export function getCommercialChannel() {
+  if (typeof window === 'undefined') {
+    return { key: 'indiecode', brandBy: 'IndieCode', isMarketing: true };
+  }
+
+  // Query param override for local previewing (?channel=capoasis or ?channel=indiecode)
+  let queryChannel = '';
+  try {
+    const searchParams = new URLSearchParams(window.location.search);
+    const raw = (searchParams.get('channel') || '').trim().toLowerCase();
+    if (raw === 'capoasis' || raw === 'indiecode') queryChannel = raw;
+  } catch {}
+
+  const hostname = (window.location.hostname || '').toLowerCase();
+
+  if (queryChannel === 'capoasis') {
+    return { key: 'capoasis', brandBy: 'CapOasis', isMarketing: true };
+  }
+  if (queryChannel === 'indiecode') {
+    return { key: 'indiecode', brandBy: 'IndieCode', isMarketing: true };
+  }
+
+  if (hostname === 'simplecrm.capoasis.com') {
+    return { key: 'capoasis', brandBy: 'CapOasis', isMarketing: true };
+  }
+  if (hostname.includes('indiecode')) {
+    return { key: 'indiecode', brandBy: 'IndieCode', isMarketing: true };
+  }
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.local')) {
+    return { key: 'indiecode', brandBy: 'IndieCode', isMarketing: true };
+  }
+  if (hostname.endsWith('.capoasis.com') || hostname === 'capoasis.com') {
+    return { key: 'capoasis', brandBy: 'CapOasis', isMarketing: false };
+  }
+
+  return { key: 'indiecode', brandBy: 'IndieCode', isMarketing: false };
+}
 
 export function isDirectPortalDomain() {
   if (typeof window === 'undefined') return false;
@@ -50,14 +87,6 @@ export function isDirectPortalDomain() {
     return !matchesMarketing;
   }
 
-  // 5. Default auto-detection:
-  // - indiecode domains (indiecode.in, *.indiecode.*, or Vercel projects matching indiecode)
-  //   are the primary business that owns and markets simplecrm -> show landing page.
-  if (hostname.includes('indiecode')) {
-    return false;
-  }
-
-  // - Any other custom domain (e.g. simplecrm.capoasis.com, capoasisdev Vercel deployments,
-  //   or future customer domains) directly starts in portal mode without landing page.
-  return true;
+  // 5. Default host-aware commercial channel routing
+  return !getCommercialChannel().isMarketing;
 }

@@ -8,6 +8,7 @@ export default function CreateWorkspaceModal({ token, onClose, onCreated }) {
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPhone, setAdminPhone] = useState('');
   const [trialDays, setTrialDays] = useState('14');
+  const [partnerKey, setPartnerKey] = useState('indiecode');
   const [isBillingExempt, setIsBillingExempt] = useState(false);
   const [sendWelcomeEmail, setSendWelcomeEmail] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -30,9 +31,15 @@ export default function CreateWorkspaceModal({ token, onClose, onCreated }) {
       adminEmail: adminEmail.trim().toLowerCase(),
       adminPhone: adminPhone.trim() || null,
       trialDays: Math.max(1, Number(trialDays || 14)),
+      partnerKey,
       isBillingExempt,
       sendWelcomeEmail,
-      loginUrl: typeof window !== 'undefined' ? `${window.location.origin}/login` : null,
+      loginUrl:
+        partnerKey === 'capoasis'
+          ? 'https://simplecrm.capoasis.com/login'
+          : typeof window !== 'undefined'
+            ? `${window.location.origin}/login`
+            : null,
     });
     setIsSubmitting(false);
 
@@ -173,6 +180,21 @@ export default function CreateWorkspaceModal({ token, onClose, onCreated }) {
                     value={trialDays}
                     onChange={(e) => setTrialDays(e.target.value)}
                   />
+                </div>
+
+                <div className="master-field full">
+                  <label htmlFor="cw-partner-key" className="master-field-label">
+                    Channel / Revenue Account
+                  </label>
+                  <select
+                    id="cw-partner-key"
+                    className="master-inline-input"
+                    value={partnerKey}
+                    onChange={(e) => setPartnerKey(e.target.value)}
+                  >
+                    <option value="indiecode">IndieCode (Direct)</option>
+                    <option value="capoasis">CapOasis (Partner)</option>
+                  </select>
                 </div>
               </div>
 

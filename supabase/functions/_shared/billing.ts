@@ -1,10 +1,53 @@
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { constantTimeEqual } from "./authBridge.ts";
 
+export type PartnerKey = "indiecode" | "capoasis";
+
+export function normalizePartnerKey(raw: unknown): PartnerKey {
+  return String(raw || "").trim().toLowerCase() === "capoasis" ? "capoasis" : "indiecode";
+}
+
+export function resolvePartnerKeyFromUrl(rawUrl: unknown): PartnerKey | null {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
+  try {
+    const host = new URL(rawUrl.trim()).hostname.toLowerCase();
+    if (host === "simplecrm.capoasis.com") return "capoasis";
+    if (host.includes("indiecode")) return "indiecode";
+  } catch {
+    // ignore malformed URL
+  }
+  return null;
+}
+
+export function getRazorpayCredentialsForPartner(partnerKey: unknown): {
+  partnerKey: PartnerKey;
+  keyId: string;
+  keySecret: string;
+  webhookSecret: string;
+} {
+  const key = normalizePartnerKey(partnerKey);
+  if (key === "capoasis") {
+    // Fail closed: NEVER fall back to IndieCode's Razorpay credentials for CapOasis workspaces
+    return {
+      partnerKey: key,
+      keyId: (Deno.env.get("RAZORPAY_CAPOASIS_KEY_ID") ?? "").trim(),
+      keySecret: (Deno.env.get("RAZORPAY_CAPOASIS_KEY_SECRET") ?? "").trim(),
+      webhookSecret: (Deno.env.get("RAZORPAY_CAPOASIS_WEBHOOK_SECRET") ?? "").trim(),
+    };
+  }
+  return {
+    partnerKey: key,
+    keyId: (Deno.env.get("RAZORPAY_KEY_ID") ?? "").trim(),
+    keySecret: (Deno.env.get("RAZORPAY_KEY_SECRET") ?? "").trim(),
+    webhookSecret: (Deno.env.get("RAZORPAY_WEBHOOK_SECRET") ?? "").trim(),
+  };
+}
+
 export interface CompanyBillingRecord {
   id: string;
   name?: string;
   slug?: string;
+  partner_key?: string | null;
   subscription_status?: string | null;
   trial_starts_at?: string | null;
   trial_ends_at?: string | null;
@@ -158,6 +201,7 @@ export async function createRazorpaySubscription(
     quantity: number;
     companyId: string;
     companyName: string;
+    partnerKey?: string;
     userEmail?: string;
     totalCount?: number;
   }
@@ -177,6 +221,7 @@ export async function createRazorpaySubscription(
         notes: {
           company_id: params.companyId,
           company_name: params.companyName,
+          partner_key: params.partnerKey || "indiecode",
           initiated_by: params.userEmail || "",
         },
       }),

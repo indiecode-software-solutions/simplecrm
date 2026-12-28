@@ -107,6 +107,7 @@ export default function MasterAdminShell({ session, onLogout }) {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [partnerFilter, setPartnerFilter] = useState('all');
   const [ticketFilter, setTicketFilter] = useState('open');
   const [selectedCompany, setSelectedCompany] = useState(null);
   const [deletingCompanyId, setDeletingCompanyId] = useState(null);
@@ -242,6 +243,7 @@ export default function MasterAdminShell({ session, onLogout }) {
     const q = searchQuery.trim().toLowerCase();
     return (overview.companies || []).filter((c) => {
       const info = getWorkspaceStatusInfo(c);
+      if (partnerFilter !== 'all' && (c.partner_key || 'indiecode') !== partnerFilter) return false;
       if (statusFilter === 'active' && info.tone !== 'active') return false;
       if (statusFilter === 'trial' && info.tone !== 'trialing') return false;
       if (statusFilter === 'expired' && info.tone !== 'expired') return false;
@@ -253,7 +255,7 @@ export default function MasterAdminShell({ session, onLogout }) {
         String(c.owner_email || '').toLowerCase().includes(q)
       );
     });
-  }, [overview.companies, searchQuery, statusFilter]);
+  }, [overview.companies, searchQuery, statusFilter, partnerFilter]);
 
   const filteredTickets = useMemo(() => {
     return (overview.supportTickets || []).filter((t) => {
@@ -607,6 +609,23 @@ export default function MasterAdminShell({ session, onLogout }) {
                           />
                         </div>
 
+                        <div className="master-filter-group" role="group" aria-label="Filter channel">
+                          {[
+                            { id: 'all', label: 'All Channels' },
+                            { id: 'indiecode', label: 'IndieCode' },
+                            { id: 'capoasis', label: 'CapOasis' },
+                          ].map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              className={`master-filter-btn ${partnerFilter === f.id ? 'active' : ''}`}
+                              onClick={() => setPartnerFilter(f.id)}
+                            >
+                              {f.label}
+                            </button>
+                          ))}
+                        </div>
+
                         <div className="master-filter-group" role="group" aria-label="Filter status">
                           {[
                             { id: 'all', label: 'All' },
@@ -655,7 +674,27 @@ export default function MasterAdminShell({ session, onLogout }) {
                                 <tr key={comp.id}>
                                   <td>
                                     <div className="master-workspace-cell">
-                                      <span className="master-workspace-name">{comp.name}</span>
+                                      <span className="master-workspace-name">
+                                        {comp.name}
+                                        <span
+                                          style={{
+                                            marginLeft: '8px',
+                                            fontSize: '10.5px',
+                                            fontWeight: 500,
+                                            padding: '1px 6px',
+                                            borderRadius: '999px',
+                                            border: '1px solid var(--border-gray-200-mono)',
+                                            backgroundColor:
+                                              (comp.partner_key || 'indiecode') === 'capoasis'
+                                                ? 'var(--surface-gray-100-mono)'
+                                                : 'transparent',
+                                            color: 'var(--text-secondary)',
+                                            verticalAlign: 'middle',
+                                          }}
+                                        >
+                                          {(comp.partner_key || 'indiecode') === 'capoasis' ? 'CapOasis' : 'IndieCode'}
+                                        </span>
+                                      </span>
                                       <span className="master-workspace-sub">
                                         {comp.owner_email || comp.slug}
                                       </span>

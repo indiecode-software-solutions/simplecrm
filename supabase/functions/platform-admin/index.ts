@@ -8,6 +8,7 @@ import {
   verifyPbkdf2,
 } from "../_shared/authBridge.ts";
 import { provisionCompany } from "../_shared/companyProvisioner.ts";
+import { normalizePartnerKey } from "../_shared/billing.ts";
 
 const MASTER_CORS_HEADERS = {
   ...corsHeaders,
@@ -325,14 +326,14 @@ Deno.serve(async (req) => {
         adminClient
           .from("companies")
           .select(
-            "id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, created_at"
+            "id, name, slug, partner_key, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, created_at"
           )
           .order("created_at", { ascending: false }),
         adminClient.from("crm_users").select("id, company_id, name, email"),
         adminClient
           .from("billing_transactions")
           .select(
-            "id, company_id, razorpay_order_id, razorpay_payment_id, transaction_type, seats_delta, amount_inr, status, metadata, created_at"
+            "id, company_id, partner_key, razorpay_order_id, razorpay_payment_id, transaction_type, seats_delta, amount_inr, status, metadata, created_at"
           )
           .order("created_at", { ascending: false })
           .limit(200),
@@ -362,7 +363,7 @@ Deno.serve(async (req) => {
           .limit(150),
         adminClient
           .from("trial_enrollments")
-          .select("id, full_name, company_name, work_email, phone, requested_seats, status, provisioned_company_id, notes, created_at")
+          .select("id, full_name, company_name, work_email, phone, requested_seats, status, partner_key, provisioned_company_id, notes, created_at")
           .order("created_at", { ascending: false })
           .limit(150),
         adminClient
@@ -507,6 +508,7 @@ Deno.serve(async (req) => {
         const metaInfo = metaByCompany.get(c.id) || { meta: false, whatsapp: false };
         return {
           ...c,
+          partner_key: c.partner_key || "indiecode",
           active_users_count: activeUsers,
           leads_count: leadsByCompany.get(c.id) || 0,
           forms_count: formsByCompany.get(c.id) || 0,
@@ -997,6 +999,7 @@ Deno.serve(async (req) => {
       const trialDays = Math.max(1, Math.min(365, Number(body.trialDays || 14)));
       const isBillingExempt = Boolean(body.isBillingExempt);
       const sendWelcomeEmail = body.sendWelcomeEmail !== false;
+      const partnerKey = normalizePartnerKey(body.partnerKey);
 
       if (!adminName || !adminEmail) {
         return masterJsonResponse(
@@ -1012,7 +1015,8 @@ Deno.serve(async (req) => {
         adminPhone,
         trialDays,
         isBillingExempt,
-        loginUrl: body.loginUrl || null,
+        partnerKey,
+        loginUrl: partnerKey === "capoasis" ? "https://simplecrm.capoasis.com/login" : (body.loginUrl || null),
         sendWelcomeEmail,
       });
 
@@ -1032,6 +1036,7 @@ Deno.serve(async (req) => {
         details: {
           company_name: res.company?.name,
           admin_email: adminEmail,
+          partner_key: partnerKey,
           trial_days: trialDays,
           is_billing_exempt: isBillingExempt,
         },
@@ -1197,6 +1202,7 @@ Deno.serve(async (req) => {
         return masterJsonResponse({ success: true, enrollment: updated });
       }
 
+      const enrollmentPartnerKey = normalizePartnerKey(enrollment.partner_key);
       const res = await provisionCompany(adminClient, {
         companyName: enrollment.company_name || null,
         adminName: enrollment.full_name,
@@ -1205,7 +1211,8 @@ Deno.serve(async (req) => {
         trialDays: Math.max(1, Math.min(365, Number(body.trialDays || 14))),
         isBillingExempt: Boolean(body.isBillingExempt),
         trialEnrollmentId: enrollment.id,
-        loginUrl: body.loginUrl || null,
+        partnerKey: enrollmentPartnerKey,
+        loginUrl: enrollmentPartnerKey === "capoasis" ? "https://simplecrm.capoasis.com/login" : (body.loginUrl || null),
         sendWelcomeEmail: body.sendWelcomeEmail !== false,
       });
 

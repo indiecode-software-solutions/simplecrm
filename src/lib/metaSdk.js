@@ -10,8 +10,18 @@ const API_VERSION = 'v20.0';
 const OAUTH_BROKER_ORIGIN = import.meta.env.VITE_META_OAUTH_ORIGIN || 'https://crm.indiecode.in';
 
 const getOAuthBrokerOrigin = () => {
-  if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-    return window.location.origin;
+  if (import.meta.env.VITE_META_OAUTH_ORIGIN) {
+    return import.meta.env.VITE_META_OAUTH_ORIGIN;
+  }
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const host = (window.location.hostname || '').toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === 'simplecrm.capoasis.com'
+    ) {
+      return window.location.origin;
+    }
   }
   return OAUTH_BROKER_ORIGIN;
 };

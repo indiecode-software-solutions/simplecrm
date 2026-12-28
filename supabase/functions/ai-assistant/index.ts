@@ -6,11 +6,11 @@ import {
 } from "../_shared/authBridge.ts";
 
 const OPENROUTER_MODELS = [
-  "google/gemini-2.5-flash",
+  "google/gemini-3.5-flash-lite",
   "openai/gpt-4o-mini",
-  "google/gemini-2.0-flash-exp:free",
-  "meta-llama/llama-3.3-70b-instruct:free",
-  "minimax/minimax-m3.1-flash:free",
+  "google/gemini-3.8-flash",
+  "google/gemma-4-31b-it:free",
+  "openrouter/free",
 ];
 
 async function callWithTimeout(
@@ -112,7 +112,7 @@ Deno.serve(async (req: Request) => {
               headers: {
                 Authorization: `Bearer ${openRouterKey}`,
                 "Content-Type": "application/json",
-                "HTTP-Referer": "https://crm.indiecode.in",
+                "HTTP-Referer": "https://simplecrm.capoasis.com",
                 "X-Title": "simplecrm AI Co-Pilot",
               },
               body: JSON.stringify({

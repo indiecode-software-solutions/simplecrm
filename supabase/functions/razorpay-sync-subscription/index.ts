@@ -5,6 +5,7 @@ import {
   jsonResponse,
 } from "../_shared/authBridge.ts";
 import {
+  getRazorpayCredentialsForPartner,
   hasBillingAccess,
   updateRazorpaySubscriptionQuantity,
 } from "../_shared/billing.ts";
@@ -43,7 +44,7 @@ Deno.serve(async (req) => {
     const [{ data: company, error: compErr }, { count: activeUserCount }] = await Promise.all([
       adminClient
         .from("companies")
-        .select("id, name, razorpay_subscription_id, seat_limit, subscription_status")
+        .select("id, name, partner_key, razorpay_subscription_id, seat_limit, subscription_status")
         .eq("id", targetCompanyId)
         .single(),
       adminClient
@@ -60,8 +61,7 @@ Deno.serve(async (req) => {
 
     // 2. If an active Razorpay subscription exists, update quantity on Razorpay
     const subId = company.razorpay_subscription_id;
-    const keyId = (Deno.env.get("RAZORPAY_KEY_ID") ?? "").trim();
-    const keySecret = (Deno.env.get("RAZORPAY_KEY_SECRET") ?? "").trim();
+    const { keyId, keySecret } = getRazorpayCredentialsForPartner(company.partner_key);
 
     let razorpaySynced = false;
     let rzpError: string | null = null;

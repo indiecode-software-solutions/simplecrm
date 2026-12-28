@@ -5,6 +5,8 @@ import {
 } from "../_shared/authBridge.ts";
 import {
   finalizePaidBillingTransaction,
+  getRazorpayCredentialsForPartner,
+  normalizePartnerKey,
   verifyRazorpayWebhookSignature,
 } from "../_shared/billing.ts";
 
@@ -28,9 +30,11 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const webhookSecret = (Deno.env.get("RAZORPAY_WEBHOOK_SECRET") ?? "").trim();
+    const reqUrl = new URL(req.url);
+    const webhookPartner = normalizePartnerKey(reqUrl.searchParams.get("partner"));
+    const { webhookSecret } = getRazorpayCredentialsForPartner(webhookPartner);
     if (!webhookSecret) {
-      return jsonResponse({ error: "RAZORPAY_WEBHOOK_SECRET not configured." }, 503);
+      return jsonResponse({ error: "Webhook secret is not configured for this channel." }, 503);
     }
 
     const signature = (req.headers.get("x-razorpay-signature") ?? "").trim();
@@ -68,14 +72,14 @@ Deno.serve(async (req) => {
       const companyId = subscriptionEntity?.notes?.company_id;
       let companyQuery = adminClient
         .from("companies")
-        .select("id, seat_limit, price_per_seat_inr")
+        .select("id, partner_key, seat_limit, price_per_seat_inr")
         .eq("razorpay_subscription_id", subscriptionId);
 
       let { data: company } = await companyQuery.maybeSingle();
       if (!company && companyId) {
         const { data: compById } = await adminClient
           .from("companies")
-          .select("id, seat_limit, price_per_seat_inr")
+          .select("id, partner_key, seat_limit, price_per_seat_inr")
           .eq("id", companyId)
           .maybeSingle();
         company = compById;
@@ -83,6 +87,9 @@ Deno.serve(async (req) => {
 
       if (!company) {
         return jsonResponse({ received: true, skipped: "company_not_found_for_subscription" });
+      }
+      if (company.partner_key && normalizePartnerKey(company.partner_key) !== webhookPartner) {
+        return jsonResponse({ received: true, skipped: "partner_mismatch" });
       }
 
       const endSeconds = Number(subscriptionEntity.current_end || 0);
@@ -136,6 +143,7 @@ Deno.serve(async (req) => {
           } else {
             await adminClient.from("billing_transactions").insert([{
               company_id: company.id,
+              partner_key: webhookPartner,
               transaction_type: "renewal",
               seats_delta: newSeats,
               amount_inr: amountInr || (newSeats * Number(company.price_per_seat_inr || 999)),
@@ -169,7 +177,8 @@ Deno.serve(async (req) => {
               razorpay_subscription_id: subscriptionId,
               updated_at: new Date().toISOString(),
             })
-            .eq("id", companyId);
+            .eq("id", companyId)
+            .eq("partner_key", webhookPartner);
         }
       }
       return jsonResponse({ received: true, event: eventName });
@@ -184,7 +193,8 @@ Deno.serve(async (req) => {
             subscription_status: "past_due",
             updated_at: new Date().toISOString(),
           })
-          .eq("razorpay_subscription_id", subscriptionId);
+          .eq("razorpay_subscription_id", subscriptionId)
+          .eq("partner_key", webhookPartner);
       }
       return jsonResponse({ received: true, event: eventName });
     }
@@ -198,7 +208,8 @@ Deno.serve(async (req) => {
             subscription_status: "cancelled",
             updated_at: new Date().toISOString(),
           })
-          .eq("razorpay_subscription_id", subscriptionId);
+          .eq("razorpay_subscription_id", subscriptionId)
+          .eq("partner_key", webhookPartner);
       }
       return jsonResponse({ received: true, event: eventName });
     }
@@ -207,6 +218,16 @@ Deno.serve(async (req) => {
     if (eventName === "payment.captured" || eventName === "order.paid") {
       if (!orderId) {
         return jsonResponse({ received: true, skipped: "missing_order_id" });
+      }
+
+      const { data: txRow } = await adminClient
+        .from("billing_transactions")
+        .select("id, partner_key")
+        .eq("razorpay_order_id", orderId)
+        .maybeSingle();
+
+      if (txRow?.partner_key && normalizePartnerKey(txRow.partner_key) !== webhookPartner) {
+        return jsonResponse({ received: true, skipped: "partner_mismatch" });
       }
 
       const res = await finalizePaidBillingTransaction(adminClient, {
@@ -238,6 +259,7 @@ Deno.serve(async (req) => {
           },
         })
         .eq("razorpay_order_id", orderId)
+        .eq("partner_key", webhookPartner)
         .eq("status", "created");
 
       return jsonResponse({ received: true, event: eventName });

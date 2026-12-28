@@ -30,9 +30,10 @@ import {
 const OPENROUTER_STORAGE_KEY = 'crm_openrouter_api_key';
 
 export const OPENROUTER_MODELS = [
-  'google/gemini-2.0-flash-exp:free',
-  'meta-llama/llama-3.3-70b-instruct:free',
-  'minimax/minimax-m3.1-flash:free'
+  'google/gemini-3.5-flash-lite',
+  'openai/gpt-4o-mini',
+  'google/gemma-4-31b-it:free',
+  'openrouter/free'
 ];
 
 export function getOpenRouterApiKey() {
@@ -1815,7 +1816,7 @@ async function callClientOpenRouter({ systemPrompt, messages }) {
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
-          'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://crm.indiecode.in',
+          'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://simplecrm.capoasis.com',
           'X-Title': 'simplecrm AI Co-Pilot'
         },
         body: JSON.stringify({

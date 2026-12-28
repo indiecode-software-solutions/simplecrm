@@ -3,10 +3,14 @@ import {
   createServiceClients,
   jsonResponse,
 } from "../_shared/authBridge.ts";
+import { normalizePartnerKey, resolvePartnerKeyFromUrl } from "../_shared/billing.ts";
 import { provisionCompany } from "../_shared/companyProvisioner.ts";
 
-function sanitizeLoginUrl(rawUrl: unknown): string {
-  const defaultUrl = "https://simplecrm.capoasis.com/login";
+function sanitizeLoginUrl(rawUrl: unknown, partnerKey: string): string {
+  const defaultUrl =
+    partnerKey === "capoasis"
+      ? "https://simplecrm.capoasis.com/login"
+      : "https://crm.indiecode.in/login";
   if (typeof rawUrl !== "string" || !rawUrl.trim()) return defaultUrl;
   try {
     const parsed = new URL(rawUrl.trim());
@@ -49,7 +53,12 @@ Deno.serve(async (req) => {
       1,
       Math.min(500, Math.round(Number.isFinite(rawSeats) ? rawSeats : 5))
     );
-    const loginUrl = sanitizeLoginUrl(body.loginUrl);
+    const partnerKey =
+      resolvePartnerKeyFromUrl(req.headers.get("origin")) ||
+      resolvePartnerKeyFromUrl(req.headers.get("referer")) ||
+      resolvePartnerKeyFromUrl(body.loginUrl) ||
+      normalizePartnerKey(body.partnerKey);
+    const loginUrl = sanitizeLoginUrl(body.loginUrl, partnerKey);
 
     if (!fullName) {
       return jsonResponse({ success: false, error: "Please enter your name." }, 400);
@@ -126,6 +135,7 @@ Deno.serve(async (req) => {
         requested_seats: requestedSeats,
         status: "pending",
         notes: enrollmentNotes,
+        partner_key: partnerKey,
       }])
       .select("id, full_name, company_name, work_email, requested_seats, status, created_at")
       .single();
@@ -161,6 +171,7 @@ Deno.serve(async (req) => {
       trialEnrollmentId: enrollment.id,
       loginUrl,
       sendWelcomeEmail: true,
+      partnerKey,
     });
 
     if (!provisionRes.ok) {

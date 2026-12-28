@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { hashPbkdf2, sanitizeCrmUser, sendSystemResendEmail } from "./authBridge.ts";
+import { normalizePartnerKey } from "./billing.ts";
 
 export const DEFAULT_ADMIN_PERMISSIONS = {
   leads: { scope: "all", view: true, edit: true, delete: true },
@@ -103,6 +104,7 @@ export interface ProvisionCompanyParams {
   trialEnrollmentId?: string | null;
   loginUrl?: string | null;
   sendWelcomeEmail?: boolean;
+  partnerKey?: string | null;
 }
 
 export async function provisionCompany(
@@ -125,8 +127,11 @@ export async function provisionCompany(
   const seatLimit = Math.max(1, Math.min(500, Math.round(Number(params.requestedSeats) || 5)));
   const trialDays = Math.max(1, Math.min(365, Math.round(Number(params.trialDays) || 14)));
   const isBillingExempt = Boolean(params.isBillingExempt);
+  const partnerKey = normalizePartnerKey(params.partnerKey);
   const companyName = deriveCompanyName(params.companyName, adminName, adminEmail);
-  const loginUrl = String(params.loginUrl || "https://simplecrm.capoasis.com/login").trim();
+  const loginUrl = String(
+    params.loginUrl || (partnerKey === "capoasis" ? "https://simplecrm.capoasis.com/login" : "https://crm.indiecode.in/login")
+  ).trim();
   const shouldSendEmail = params.sendWelcomeEmail !== false;
 
   if (!adminName) {
@@ -178,6 +183,7 @@ export async function provisionCompany(
         is_billing_exempt: isBillingExempt,
         owner_email: adminEmail,
         owner_phone: adminPhone,
+        partner_key: partnerKey,
       }])
       .select("*")
       .single();

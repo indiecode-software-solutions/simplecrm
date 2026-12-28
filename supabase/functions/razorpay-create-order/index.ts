@@ -9,6 +9,7 @@ import {
   isCompanySubscriptionActive,
   createOrFetchRazorpayPlan,
   createRazorpaySubscription,
+  getRazorpayCredentialsForPartner,
 } from "../_shared/billing.ts";
 
 Deno.serve(async (req) => {
@@ -65,7 +66,7 @@ Deno.serve(async (req) => {
     const [{ data: company, error: compErr }, { count: activeUserCount }] = await Promise.all([
       adminClient
         .from("companies")
-        .select("id, name, slug, seat_limit, price_per_seat_inr, is_billing_exempt, subscription_status, trial_ends_at, owner_email")
+        .select("id, name, slug, partner_key, seat_limit, price_per_seat_inr, is_billing_exempt, subscription_status, trial_ends_at, owner_email")
         .eq("id", companyId)
         .single(),
       adminClient
@@ -121,16 +122,14 @@ Deno.serve(async (req) => {
     const amountInr = seatsToBill * unitPriceInr;
     const amountPaise = Math.round(amountInr * 100);
 
-    const keyId = (Deno.env.get("RAZORPAY_KEY_ID") ?? "").trim();
-    const keySecret = (Deno.env.get("RAZORPAY_KEY_SECRET") ?? "").trim();
+    const { partnerKey, keyId, keySecret } = getRazorpayCredentialsForPartner(company.partner_key);
 
     if (!keyId || !keySecret) {
       return jsonResponse(
         {
           success: false,
           code: "RAZORPAY_NOT_CONFIGURED",
-          error:
-            "Online Razorpay checkout keys are not configured yet. Configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Supabase Secrets to enable payments.",
+          error: "Online checkout is not configured for this workspace channel yet.",
           summary: {
             transactionType,
             seatsRequested: seatsToBill,
@@ -164,6 +163,7 @@ Deno.serve(async (req) => {
           quantity: seatsToBill,
           companyId: company.id,
           companyName: company.name,
+          partnerKey,
           userEmail: caller.crmUser.email,
         });
       }
@@ -185,6 +185,7 @@ Deno.serve(async (req) => {
           notes: {
             company_id: company.id,
             company_name: company.name,
+            partner_key: partnerKey,
             transaction_type: transactionType,
             seats_delta: String(seatsToBill),
             unit_price_inr: String(unitPriceInr),
@@ -221,9 +222,11 @@ Deno.serve(async (req) => {
         unit_price_inr: unitPriceInr,
         currency: "INR",
         razorpay_order_id: effectiveCheckoutId,
+        partner_key: partnerKey,
         status: "created",
         metadata: {
           receipt,
+          partner_key: partnerKey,
           mode: isSubscriptionMode ? "subscription" : "order",
           razorpay_subscription_id: subscriptionData?.id || null,
           razorpay_plan_id: planId,
