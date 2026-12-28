@@ -54,7 +54,8 @@ import {
   Megaphone,
   Trash2,
   Sun,
-  Moon
+  Moon,
+  Inbox
 } from 'lucide-react';
 import OperationsRootView, { OPERATIONS_SUBTABS } from './operations/OperationsRootView';
 import { checkAndRunDiscoveryAutopilot } from '../lib/coldDiscoveryScraper';
@@ -65,9 +66,10 @@ import { getThemeMode, resolveEffectiveTheme, switchThemeWithBlinds } from '../l
 import { getTrialDaysRemaining, isWithinRenewalGrace, getRenewalGraceDaysLeft } from '../lib/billing';
 import BillingSeatsView from './billing/BillingSeatsView';
 import '../styles/billing.css';
-import { hasPermission, getDashboardScope, getAnalyticsScope, canUserManageBilling, getFollowUpScope, isLeadAssignedToUser, isUserInSalesLeaderboard } from '../lib/permissions';
+import { hasPermission, getDashboardScope, getAnalyticsScope, canUserManageBilling, getFollowUpScope, getMessagesScope, isLeadAssignedToUser, isUserInSalesLeaderboard } from '../lib/permissions';
 import { getStoredActivities } from '../lib/activities';
 import { fetchFollowUps, getStoredFollowUps, getFollowUpUrgency } from '../lib/followups';
+import { fetchWhatsAppMessages, getStoredWhatsAppMessages } from '../lib/whatsapp';
 import { isRewindLiveWindow, shouldAutoOpenRewind, getRewindSeenStorageKey } from '../lib/wrappedStats';
 import {
   doesPipelineTrackRevenue,
@@ -95,6 +97,7 @@ import NotificationDrawer from './NotificationDrawer';
 import SupportDrawer from './SupportDrawer';
 import AiAssistantWidget from './AiAssistantWidget';
 import WrappedModal from './WrappedModal';
+import CalendarView from './CalendarView';
 import PullToRefresh from './common/PullToRefresh';
 import {
   getStoredNotifications,
@@ -159,6 +162,7 @@ export default function DashboardView({
   const canViewFollowUps = hasPermission(user, 'followups', 'view');
   const followUpScope = getFollowUpScope(user);
   const canViewMessages = hasPermission(user, 'messages', 'view');
+  const canViewAllMessages = getMessagesScope(user) === 'all';
   const canViewPipelines = hasPermission(user, 'pipeline', 'view');
   const canManageUsers = hasPermission(user, 'admin', 'manage_users');
   const canManageRouting = hasPermission(user, 'admin', 'manage_routing');
@@ -177,6 +181,7 @@ export default function DashboardView({
     leads: 'Leads',
     followups: 'FollowUps',
     'follow-ups': 'FollowUps',
+    calendar: 'Calendar',
     prospecting: 'Leads',
     coldleads: 'Leads',
     discovery: 'Leads',
@@ -213,6 +218,9 @@ export default function DashboardView({
     }
     if (tab === 'FollowUps') {
       return '/follow-ups';
+    }
+    if (tab === 'Calendar') {
+      return '/calendar';
     }
     if (tab === 'Dashboard') {
       return '/dashboard';
@@ -800,6 +808,8 @@ export default function DashboardView({
       }
       if (actionTab === 'followups') {
         navigateTo('FollowUps');
+      } else if (actionTab === 'calendar') {
+        navigateTo('Calendar');
       } else if (actionTab === 'meta') {
         navigateTo('Admin', 'integrations');
       } else {
@@ -859,6 +869,8 @@ export default function DashboardView({
     return Array.isArray(parsed) && parsed.length > 0 ? parsed : [];
   });
   const [activities, setActivities] = useState(() => getStoredActivities());
+  const [dashboardWaMessages, setDashboardWaMessages] = useState(() => getStoredWhatsAppMessages());
+  const [waReadMap, setWaReadMap] = useState(() => readTenantCache('simplecrm_wa_read_map', {}));
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [isDealModalOpen, setIsDealModalOpen] = useState(false);
   const [isSubmittingDeal, setIsSubmittingDeal] = useState(false);
@@ -1266,6 +1278,58 @@ export default function DashboardView({
     };
   }, [activeCompanyId]);
 
+  // Load WhatsApp messages & keep unread state live on Dashboard
+  useEffect(() => {
+    if (!canViewMessages || !activeCompanyId) return;
+    let isMounted = true;
+
+    const refreshReadMap = () => {
+      const stored = readTenantCache('simplecrm_wa_read_map', {}, activeCompanyId);
+      if (isMounted) setWaReadMap(stored && typeof stored === 'object' ? stored : {});
+    };
+
+    if (activeTab === 'Dashboard') {
+      refreshReadMap();
+    }
+
+    (async () => {
+      const fetched = await fetchWhatsAppMessages();
+      if (isMounted && Array.isArray(fetched)) {
+        setDashboardWaMessages(fetched);
+      }
+    })();
+
+    const handleReadMapUpdated = (e) => {
+      if (!isMounted) return;
+      if (e?.detail && typeof e.detail === 'object') {
+        setWaReadMap(e.detail);
+      } else {
+        refreshReadMap();
+      }
+    };
+    window.addEventListener('crm-wa-read-map-updated', handleReadMapUpdated);
+
+    const waChannel = supabase
+      .channel(`dashboard-wa-${activeCompanyId}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'whatsapp_messages', filter: `company_id=eq.${activeCompanyId}` },
+        (payload) => {
+          if (!isMounted || !payload?.new) return;
+          setDashboardWaMessages((prev) =>
+            prev.some((m) => m.id === payload.new.id) ? prev : [payload.new, ...prev]
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      isMounted = false;
+      window.removeEventListener('crm-wa-read-map-updated', handleReadMapUpdated);
+      supabase.removeChannel(waChannel);
+    };
+  }, [canViewMessages, activeCompanyId, activeTab]);
+
   // Background Meta Lead Sync bridge (delivers new leads every 2 min while App Review / webhook queue is pending)
   useEffect(() => {
     if (isConversionMode || !activeCompanyId) return;
@@ -1649,6 +1713,166 @@ export default function DashboardView({
     return items.sort((a, b) => b.sortTime - a.sortTime).slice(0, 6);
   }, [scopedLeads, scopedDeals, activities, isDashboardGlobal, user]);
 
+  // Lead source label matching AnalyticsView categorization
+  const getLeadSourceLabel = useCallback((lead) => {
+    const src = (lead?.source || '').toLowerCase();
+    const form = (lead?.form_name || '').toLowerCase();
+    const ch = (lead?.channel || '').toLowerCase();
+    if (
+      lead?.form_id ||
+      /meta|facebook|fb|instagram|ig|ad/i.test(src) ||
+      /meta|facebook|instagram/i.test(ch) ||
+      (form && !form.includes('csv') && !form.includes('web'))
+    ) {
+      return 'Meta Ads';
+    }
+    if (/whatsapp|wa/i.test(src) || /whatsapp|wa/i.test(ch)) return 'WhatsApp';
+    if (/web|site|form/i.test(src) || /web/i.test(ch)) return 'Website';
+    if (/csv|bulk|import/i.test(src) || form.includes('csv')) return 'CSV Import';
+    return 'Direct';
+  }, []);
+
+  // Live list of leads created today within the user's dashboard scope
+  const incomingLeadsToday = useMemo(() => {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const startMs = startOfToday.getTime();
+    const endMs = startMs + 86400000;
+    const todayStr = `${startOfToday.getFullYear()}-${String(startOfToday.getMonth() + 1).padStart(2, '0')}-${String(startOfToday.getDate()).padStart(2, '0')}`;
+
+    return (scopedLeads || [])
+      .filter((l) => {
+        if (l.created_at) {
+          const ts = new Date(l.created_at).getTime();
+          return Number.isFinite(ts) && ts >= startMs && ts < endMs;
+        }
+        if (l.date) {
+          return String(l.date).slice(0, 10) === todayStr;
+        }
+        return false;
+      })
+      .sort((a, b) => new Date(b.created_at || b.date || 0).getTime() - new Date(a.created_at || a.date || 0).getTime());
+  }, [scopedLeads]);
+
+  // Live unread inbound WhatsApp conversations matching MessagesView read tracking
+  const unreadMessageData = useMemo(() => {
+    if (!canViewMessages) return { threads: [], totalUnread: 0 };
+
+    const byId = new Map();
+    const byPhone = new Map();
+    const byEmail = new Map();
+    const emailToPhone = new Map();
+
+    (leads || []).forEach((l) => {
+      if (l.id) byId.set(String(l.id), l);
+      const cleanP = l.phone ? String(l.phone).replace(/\D/g, '') : '';
+      const pKey = cleanP.length >= 10 ? cleanP.slice(-10) : cleanP;
+      if (pKey && !byPhone.has(pKey)) byPhone.set(pKey, l);
+      const cleanE = l.email ? String(l.email).toLowerCase().trim() : '';
+      if (cleanE) {
+        if (!byEmail.has(cleanE)) byEmail.set(cleanE, l);
+        if (pKey && !emailToPhone.has(cleanE)) emailToPhone.set(cleanE, pKey);
+      }
+    });
+
+    const userId = user?.id || user?.email || 'anon';
+    const groups = new Map();
+
+    (dashboardWaMessages || []).forEach((msg) => {
+      if (String(msg?.direction || '').toLowerCase() !== 'inbound') return;
+
+      let lead = null;
+      if (msg.lead_id && byId.has(String(msg.lead_id))) {
+        lead = byId.get(String(msg.lead_id));
+      } else if (msg.phone) {
+        const cleanP = String(msg.phone).replace(/\D/g, '');
+        const pKey = cleanP.length >= 10 ? cleanP.slice(-10) : cleanP;
+        if (pKey && byPhone.has(pKey)) lead = byPhone.get(pKey);
+      } else if (msg.email) {
+        const cleanE = String(msg.email).toLowerCase().trim();
+        if (cleanE && byEmail.has(cleanE)) lead = byEmail.get(cleanE);
+      }
+
+      if (!canViewAllMessages) {
+        if (!lead || !isLeadAssignedToUser(lead, user)) return;
+      }
+
+      const rawPhone = lead?.phone || msg.phone;
+      const cleanPhoneDigits = rawPhone ? String(rawPhone).replace(/\D/g, '') : '';
+      let phoneKey = cleanPhoneDigits.length >= 10 ? cleanPhoneDigits.slice(-10) : cleanPhoneDigits;
+
+      const rawEmail = lead?.email || msg.email;
+      const emailKey = rawEmail ? String(rawEmail).toLowerCase().trim() : '';
+      if (!phoneKey && emailKey && emailToPhone.has(emailKey)) {
+        phoneKey = emailToPhone.get(emailKey);
+      }
+
+      let groupKey = '';
+      if (phoneKey) {
+        groupKey = `phone_${phoneKey}`;
+      } else if (emailKey) {
+        groupKey = `email_${emailKey}`;
+      } else if (lead?.id || msg.lead_id) {
+        groupKey = `lead_${lead?.id || msg.lead_id}`;
+      } else {
+        groupKey = `msg_${msg.id}`;
+      }
+
+      const readAtKey = waReadMap?.[`${userId}:${groupKey}`];
+      const readAtMs = readAtKey ? new Date(readAtKey).getTime() : 0;
+      const ts = new Date(msg.created_at || 0).getTime();
+      if (!Number.isFinite(ts) || ts <= (Number.isFinite(readAtMs) ? readAtMs : 0)) return;
+
+      const existing = groups.get(groupKey);
+      const previewText = String(msg.message_body || msg.body || 'New message').trim();
+      if (!existing) {
+        groups.set(groupKey, {
+          id: groupKey,
+          leadId: lead?.id || msg.lead_id || null,
+          leadName: lead?.name || msg.lead_name || msg.phone || 'Contact',
+          phone: lead?.phone || msg.phone || '',
+          unreadCount: 1,
+          latestText: previewText,
+          latestAt: msg.created_at || null,
+          latestTs: ts
+        });
+      } else {
+        existing.unreadCount += 1;
+        if (ts >= existing.latestTs) {
+          existing.latestTs = ts;
+          existing.latestAt = msg.created_at || existing.latestAt;
+          existing.latestText = previewText;
+        }
+      }
+    });
+
+    const threads = Array.from(groups.values()).sort((a, b) => b.latestTs - a.latestTs);
+    const totalUnread = threads.reduce((sum, t) => sum + t.unreadCount, 0);
+    return { threads, totalUnread };
+  }, [canViewMessages, canViewAllMessages, dashboardWaMessages, leads, waReadMap, user]);
+
+  const handleOpenLeadFromDashboard = (leadId) => {
+    if (!leadId) return;
+    navigateTo('Leads');
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('crm-open-lead-detail', { detail: { leadId } }));
+    }, 90);
+  };
+
+  const handleOpenMessageFromDashboard = (thread) => {
+    if (!thread) return;
+    const focusPayload = { leadId: thread.leadId || null, phone: thread.phone || '' };
+    try {
+      localStorage.setItem('crm_pending_message_focus', JSON.stringify(focusPayload));
+    } catch (e) {
+      // ignore storage errors
+    }
+    navigateTo('Messages');
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('crm-open-whatsapp-conversation', { detail: focusPayload }));
+    }, 60);
+  };
+
   // Create new deal in Supabase
   const handleCreateDeal = async (e) => {
     e.preventDefault();
@@ -1833,10 +2057,6 @@ export default function DashboardView({
     }
   }, [canViewAdBudget, user?.company_id]);
 
-  // October 2026 starts on Thursday (index 4) and has 31 days
-  const calendarDays = Array.from({ length: 31 }, (_, i) => i + 1);
-  const leadingBlanks = [null, null, null, null]; // Sun, Mon, Tue, Wed are blank before Oct 1 (Thu)
-
   const renewalGraceCompany = activeCompanyProp || getActiveCompany();
   const showRenewalGraceBanner =
     (user?.role === 'admin' || canManageBilling) &&
@@ -1892,6 +2112,13 @@ export default function DashboardView({
       icon: MessageSquare,
       active: activeTab === 'Messages',
       onSelect: () => navigateTo('Messages')
+    },
+    {
+      key: 'calendar',
+      label: 'Calendar',
+      icon: Calendar,
+      active: activeTab === 'Calendar',
+      onSelect: () => navigateTo('Calendar')
     },
     ...toolsList.map((tool) => ({
       key: `tool-${tool.name}`,
@@ -2197,6 +2424,7 @@ export default function DashboardView({
                     badgeCount: dueFollowUpsCount,
                     badgeUrgent: overdueFollowUpsCount > 0
                   },
+                  { name: 'Calendar', label: 'Calendar', icon: Calendar },
                   canViewMessages && { name: 'Messages', label: 'Messages', icon: MessageSquare },
                   { name: 'Todos', label: "To-Do's", icon: ListTodo },
                   { name: 'Settings', label: 'Settings', icon: Settings }
@@ -2412,10 +2640,10 @@ export default function DashboardView({
                 <div className="dashboard-with-activity">
                   <div className="dashboard-main-scroll">
                 <div className="dashboard-columns-container">
-                  {/* Left Column (Pipeline Overview, Recent Deals, Tasks Overview) */}
+                  {/* Left Column (Pipeline Overview, Lead Conversion, Incoming Leads Today) */}
                   <div className="dashboard-column">
                     {/* Card 1: Pipeline Overview (Dynamic) */}
-                    <section className="dashboard-card" aria-label="Pipeline Overview">
+                    <section className="dashboard-card dash-card-pipeline" aria-label="Pipeline Overview">
                       <div className="card-header-row">
                         <div className="card-title-group">
                           <IndianRupee size={18} strokeWidth={1.5} />
@@ -2476,9 +2704,105 @@ export default function DashboardView({
                       </div>
                     </section>
 
-                    {/* Card 2: Meta Ad Account Budget & Health */}
+                    {/* Card 2: Lead Conversion (Dynamic from Supabase leads) */}
+                    <section className="dashboard-card dash-card-conversion" aria-label="Lead Conversion">
+                      <div className="card-header-row">
+                        <div className="card-title-group">
+                          <UserCheck size={18} strokeWidth={1.5} />
+                          <h2 className="card-title">Lead Conversion</h2>
+                        </div>
+                        <button type="button" className="card-action-link">
+                          {isDashboardGlobal ? 'Company wide' : 'Assigned to me'}
+                        </button>
+                      </div>
+
+                      <div className="conversion-tiles-grid">
+                        {conversionMetrics.map((item) => (
+                          <div key={item.label} className="conversion-tile">
+                            <span className="conversion-tile-lbl">{item.label}</span>
+                            <span className="conversion-tile-val">
+                              {isLoadingData ? (
+                                <Skeleton width="32px" height="20px" />
+                              ) : (
+                                <span className="fade-in-value">{item.count}</span>
+                              )}
+                            </span>
+                            <span className="conversion-tile-sub">{item.sub}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+
+                    {/* Card 3: Incoming Leads Today (Live) */}
+                    {canViewLeads && (
+                      <section className="dashboard-card dash-card-incoming" aria-label="Incoming Leads Today">
+                        <div className="card-header-row">
+                          <div className="card-title-group">
+                            <Inbox size={18} strokeWidth={1.5} />
+                            <h2 className="card-title">Incoming Leads Today</h2>
+                          </div>
+                          <span className={`dash-card-count-pill ${incomingLeadsToday.length > 0 ? 'is-accent' : ''}`}>
+                            {isLoadingData ? '—' : incomingLeadsToday.length}
+                          </span>
+                        </div>
+
+                        <div className="deals-list dash-incoming-leads-list">
+                          {isLoadingData ? (
+                            [1, 2, 3].map((i) => (
+                              <div key={i} className="deal-row-skeleton">
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                  <Skeleton width="130px" height="15px" />
+                                  <Skeleton width="75px" height="11px" />
+                                </div>
+                                <Skeleton width="52px" height="14px" borderRadius="6px" />
+                              </div>
+                            ))
+                          ) : incomingLeadsToday.length > 0 ? (
+                            <>
+                              {incomingLeadsToday.slice(0, 3).map((lead) => (
+                                <button
+                                  key={lead.id}
+                                  type="button"
+                                  className="dash-live-row fade-in-row"
+                                  onClick={() => handleOpenLeadFromDashboard(lead.id)}
+                                >
+                                  <div className="dash-live-row-main">
+                                    <div className="deal-company">{lead.name || 'Unnamed Lead'}</div>
+                                    <div className="deal-stage">{getLeadSourceLabel(lead)}</div>
+                                  </div>
+                                  <div className="dash-live-row-right">
+                                    <span className="dash-live-time">
+                                      {lead.created_at ? formatRelativeTime(lead.created_at) : 'Today'}
+                                    </span>
+                                    <ChevronRight size={14} className="dash-live-chevron" />
+                                  </div>
+                                </button>
+                              ))}
+                              {incomingLeadsToday.length > 3 && (
+                                <button
+                                  type="button"
+                                  className="dash-more-link"
+                                  onClick={() => navigateTo('Leads')}
+                                >
+                                  +{incomingLeadsToday.length - 3} more today
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <div className="deals-empty-state dash-incoming-leads-empty">
+                              No new leads today
+                            </div>
+                          )}
+                        </div>
+                      </section>
+                    )}
+                  </div>
+
+                  {/* Right Column (Meta Ad Budget, Unread Messages, Recent Deals) */}
+                  <div className="dashboard-column">
+                    {/* Card 1: Meta Ad Account Budget & Health */}
                     {canViewAdBudget && (
-                      <section className="dashboard-card" aria-label="Meta Ad Budget & Status">
+                      <section className="dashboard-card dash-card-budget" aria-label="Meta Ad Budget & Status">
                         <div className="card-header-row">
                           <div className="card-title-group" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="#1877F2">
@@ -2637,9 +2961,73 @@ export default function DashboardView({
                       </section>
                     )}
 
+                    {/* Card 2: Unread Messages (Live) */}
+                    {canViewMessages && (
+                      <section className="dashboard-card dash-card-unread" aria-label="Unread Messages">
+                        <div className="card-header-row">
+                          <div className="card-title-group">
+                            <MessageSquare size={18} strokeWidth={1.5} />
+                            <h2 className="card-title">Unread Messages</h2>
+                          </div>
+                          <span className={`dash-card-count-pill ${unreadMessageData.totalUnread > 0 ? 'is-accent' : ''}`}>
+                            {unreadMessageData.totalUnread}
+                          </span>
+                        </div>
+
+                        <div className="deals-list">
+                          {isLoadingData && dashboardWaMessages.length === 0 ? (
+                            [1, 2, 3].map((i) => (
+                              <div key={i} className="deal-row-skeleton">
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                  <Skeleton width="120px" height="15px" />
+                                  <Skeleton width="160px" height="11px" />
+                                </div>
+                                <Skeleton width="42px" height="18px" borderRadius="10px" />
+                              </div>
+                            ))
+                          ) : unreadMessageData.threads.length > 0 ? (
+                            <>
+                              {unreadMessageData.threads.slice(0, 3).map((thread) => (
+                                <button
+                                  key={thread.id}
+                                  type="button"
+                                  className="dash-live-row fade-in-row"
+                                  onClick={() => handleOpenMessageFromDashboard(thread)}
+                                >
+                                  <div className="dash-live-row-main">
+                                    <div className="deal-company">{thread.leadName}</div>
+                                    <div className="dash-msg-preview">{thread.latestText}</div>
+                                  </div>
+                                  <div className="dash-live-row-right">
+                                    <span className="dash-live-time">
+                                      {thread.latestAt ? formatRelativeTime(thread.latestAt) : 'New'}
+                                    </span>
+                                    <span className="dash-unread-badge">{thread.unreadCount}</span>
+                                  </div>
+                                </button>
+                              ))}
+                              {unreadMessageData.threads.length > 3 && (
+                                <button
+                                  type="button"
+                                  className="dash-more-link"
+                                  onClick={() => navigateTo('Messages')}
+                                >
+                                  +{unreadMessageData.threads.length - 3} more unread
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <div className="deals-empty-state">
+                              All caught up — no unread messages
+                            </div>
+                          )}
+                        </div>
+                      </section>
+                    )}
+
                     {/* Card 3: Recent Deals (Dynamic) */}
                     {canViewDashboardDeals && (
-                      <section className="dashboard-card" aria-label="Recent Deals">
+                      <section className="dashboard-card dash-card-deals" aria-label="Recent Deals">
                         <div className="card-header-row">
                           <div className="card-title-group">
                             <Briefcase size={18} strokeWidth={1.5} />
@@ -2693,96 +3081,6 @@ export default function DashboardView({
                         </div>
                       </section>
                     )}
-                  </div>
-
-                  {/* Right Column (Lead Conversion, Calendar) */}
-                  <div className="dashboard-column">
-                    {/* Card 1: Lead Conversion (Dynamic from Supabase leads) */}
-                    <section className="dashboard-card" aria-label="Lead Conversion">
-                      <div className="card-header-row">
-                        <div className="card-title-group">
-                          <UserCheck size={18} strokeWidth={1.5} />
-                          <h2 className="card-title">Lead Conversion</h2>
-                        </div>
-                        <button type="button" className="card-action-link">
-                          {isDashboardGlobal ? 'Company wide' : 'Assigned to me'}
-                        </button>
-                      </div>
-
-                      <div className="conversion-tiles-grid">
-                        {conversionMetrics.map((item) => (
-                          <div key={item.label} className="conversion-tile">
-                            <span className="conversion-tile-lbl">{item.label}</span>
-                            <span className="conversion-tile-val">
-                              {isLoadingData ? (
-                                <Skeleton width="32px" height="20px" />
-                              ) : (
-                                <span className="fade-in-value">{item.count}</span>
-                              )}
-                            </span>
-                            <span className="conversion-tile-sub">{item.sub}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-
-                    {/* Card 2: Calendar */}
-                    <section className="dashboard-card calendar-card" aria-label="Calendar">
-                      <div className="calendar-header-nav">
-                        <div className="card-title-group">
-                          <Calendar size={18} strokeWidth={1.5} />
-                          <h2 className="card-title">Calendar</h2>
-                        </div>
-                        <div className="calendar-navigator">
-                          <button type="button" className="cal-nav-btn" aria-label="Previous Month">
-                            <ChevronLeft size={14} strokeWidth={1.75} />
-                          </button>
-                          <span className="cal-nav-month">October 2026</span>
-                          <button type="button" className="cal-nav-btn" aria-label="Next Month">
-                            <ChevronRight size={14} strokeWidth={1.75} />
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="calendar-grid">
-                        {['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map((day) => (
-                          <div key={day} className="calendar-weekday">{day}</div>
-                        ))}
-                        {leadingBlanks.map((_, i) => (
-                          <div key={`blank-${i}`} className="calendar-day-cell empty" />
-                        ))}
-                        {calendarDays.map((day) => {
-                          const dayOfWeek = (3 + day) % 7;
-                          const isWeeklyOff = dayOfWeek === 0 || dayOfWeek === 6;
-                          const isToday = day === 13;
-                          return (
-                            <div
-                              key={day}
-                              className={`calendar-day-cell ${isToday ? 'today' : ''} ${isWeeklyOff ? 'weekly-off' : ''}`}
-                            >
-                              {day}
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      <div className="calendar-divider" />
-
-                      <div className="calendar-legend-row">
-                        <div className="legend-item">
-                          <span className="legend-indicator-holiday" />
-                          <span>Holiday</span>
-                        </div>
-                        <div className="legend-item">
-                          <span className="legend-indicator-weekly-off" />
-                          <span>Weekly Off</span>
-                        </div>
-                        <div className="legend-item">
-                          <span className="legend-indicator-today" />
-                          <span>Today</span>
-                        </div>
-                      </div>
-                    </section>
                   </div>
                 </div>
                   </div>
@@ -2860,6 +3158,17 @@ export default function DashboardView({
                       );
                     }, 80);
                   }}
+                />
+              )}
+              {activeTab === 'Calendar' && (
+                <CalendarView
+                  user={user}
+                  activeCompanyId={activeCompanyId}
+                  followUps={sidebarFollowUps}
+                  leads={leads}
+                  canViewFollowUps={canViewFollowUps}
+                  followUpScope={followUpScope}
+                  followUpBadgeFilter={followUpBadgeFilter}
                 />
               )}
               {activeTab === 'Todos' && <TodosView currentUser={user} />}

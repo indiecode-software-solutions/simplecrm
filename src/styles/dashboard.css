@@ -624,7 +624,7 @@
 /* Cards 2-Column Masonry Layout */
 .dashboard-columns-container {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--spacing-lg);
   width: 100%;
   max-width: 1100px;
@@ -636,6 +636,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--spacing-lg);
+  min-width: 0;
 }
 
 /* Base Card - Pure White, 8px/10px radius, shadow */
@@ -646,6 +647,7 @@
   padding: var(--spacing-lg);
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .card-header-row {
@@ -830,6 +832,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .deal-row {
@@ -1268,8 +1271,19 @@
   }
 
   .dashboard-columns-container {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
+
+  .dashboard-column {
+    display: contents;
+  }
+
+  .dash-card-pipeline { order: 1; }
+  .dash-card-budget { order: 2; }
+  .dash-card-incoming { order: 3; }
+  .dash-card-conversion { order: 4; }
+  .dash-card-unread { order: 5; }
+  .dash-card-deals { order: 6; }
 
   .header-breadcrumb {
     display: none;
@@ -3656,4 +3670,130 @@
   letter-spacing: 0.04em;
   text-transform: lowercase;
   color: var(--blinds-muted, #68707e);
+}
+
+/* Dashboard Live Cards (Incoming Leads Today & Unread Messages) */
+.dash-card-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: var(--font-weight-semibold);
+  background-color: var(--surface-gray-100-mono);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-card-count-pill.is-accent {
+  background-color: var(--accent-solid);
+  color: var(--accent-on-solid);
+}
+
+.dash-live-row {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  text-align: left;
+  background-color: var(--surface-gray-50-mono);
+  border: 1px solid var(--border-gray-200-mono);
+  border-radius: var(--radius-standard);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.dash-live-row:hover {
+  background-color: var(--surface-gray-100-mono);
+  border-color: var(--border-gray-300-mono, var(--border-gray-200-mono));
+}
+
+.dash-live-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.dash-live-row-main .deal-company {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dash-msg-preview {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dash-live-row-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.dash-live-time {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.dash-live-chevron {
+  color: var(--ink-subtle);
+  flex-shrink: 0;
+}
+
+.dash-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: var(--font-weight-semibold);
+  background-color: var(--accent-solid);
+  color: var(--accent-on-solid);
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-more-link {
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+  text-align: center;
+  border-radius: var(--radius-standard);
+  border: 1px dashed var(--border-gray-200-mono);
+  background: transparent;
+  cursor: pointer;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.dash-more-link:hover {
+  color: var(--ink-mono-black);
+  background-color: var(--surface-gray-50-mono);
+}
+
+.dash-incoming-leads-list {
+  min-height: 180px;
+}
+
+.dash-incoming-leads-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }

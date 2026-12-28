@@ -468,8 +468,8 @@ export default function AiAssistantWidget({
 
   return (
     <>
-      {/* 1. Bottom-right 3D Mascot Orb (hidden on Messages so it doesn't overlap the composer; remains mounted invisibly while open elsewhere so reverse-morph knows exact destination) */}
-      {activeTab !== 'Messages' && (
+      {/* 1. Bottom-right 3D Mascot Orb (hidden on Messages and Calendar so it doesn't overlap composers or calendar grids; remains mounted invisibly while open elsewhere so reverse-morph knows exact destination) */}
+      {activeTab !== 'Messages' && activeTab !== 'Calendar' && (
         <div className={`crm-ai-floating-widget ${isOpen ? 'is-orb-hidden' : ''}`}>
           <button
             ref={orbRef}
