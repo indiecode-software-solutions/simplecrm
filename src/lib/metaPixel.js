@@ -11,12 +11,14 @@
  *   - TrialActivated        (Custom: workspace provisioned on enroll-trial)
  */
 
+import { getCommercialChannel } from './domainRouting';
+
 export const DEFAULT_META_PIXEL_ID = '1445678400486813';
 export const DEFAULT_TEST_EVENT_CODE = 'TEST90352';
 
 let pixelInitialized = typeof window !== 'undefined' && typeof window.fbq === 'function';
-// Set initial path from index.html initial PageView to prevent double-firing on initial mount
-let lastTrackedPath = typeof window !== 'undefined' ? window.location.pathname : null;
+// Only pre-seed path when inline index.html already fired initial PageView
+let lastTrackedPath = pixelInitialized && typeof window !== 'undefined' ? window.location.pathname : null;
 
 export function getTestEventCode() {
   if (typeof window === 'undefined') return '';
@@ -40,6 +42,14 @@ export function getTestEventCode() {
 }
 
 function getMetaPixelId() {
+  if (getCommercialChannel().key === 'capoasis') {
+    try {
+      const raw = import.meta?.env?.VITE_CAPOASIS_META_PIXEL_ID;
+      return typeof raw === 'string' ? raw.trim() : '';
+    } catch {
+      return '';
+    }
+  }
   try {
     const raw = import.meta?.env?.VITE_META_PIXEL_ID;
     if (typeof raw === 'string' && raw.trim()) return raw.trim();
@@ -102,8 +112,11 @@ function safeFbq(method, eventName, params = {}) {
   if (typeof window === 'undefined') return;
   if (isMasterRoute()) return;
 
-  // Ensure initialized if VITE_META_PIXEL_ID is configured
-  if (!pixelInitialized && getMetaPixelId()) {
+  const pixelId = getMetaPixelId();
+  if (!pixelId) return;
+
+  // Ensure initialized if pixel ID is configured for the active channel
+  if (!pixelInitialized) {
     initMetaPixel();
   }
 

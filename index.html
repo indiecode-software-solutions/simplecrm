@@ -36,36 +36,39 @@
         } catch (e) {}
       })();
     </script>
-    <!-- Meta Pixel Code -->
+    <!-- Meta Pixel Code (IndieCode domains only) -->
     <script>
-      !function(f,b,e,v,n,t,s)
-      {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-      n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-      if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-      n.queue=[];t=b.createElement(e);t.async=!0;
-      t.src=v;s=b.getElementsByTagName(e)[0];
-      s.parentNode.insertBefore(t,s)}(window, document,'script',
-      'https://connect.facebook.net/en_US/fbevents.js');
-      fbq('init', '1445678400486813');
-      var testCode = 'TEST90352';
-      try {
-        var p = new URLSearchParams(window.location.search).get('test_event_code');
-        if (p) testCode = p;
-      } catch(e) {}
-      if (testCode) {
-        fbq('track', 'PageView', { test_event_code: testCode }, { test_event_code: testCode });
-      } else {
-        fbq('track', 'PageView');
-      }
+      (function () {
+        try {
+          var host = (window.location.hostname || '').toLowerCase();
+          var path = window.location.pathname || '/';
+          var isNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+          if (isNative || /^\/master(\/|$)/.test(path) || host.indexOf('indiecode') === -1) return;
+          !function(f,b,e,v,n,t,s)
+          {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+          n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+          if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+          n.queue=[];t=b.createElement(e);t.async=!0;
+          t.src=v;s=b.getElementsByTagName(e)[0];
+          s.parentNode.insertBefore(t,s)}(window, document,'script',
+          'https://connect.facebook.net/en_US/fbevents.js');
+          fbq('init', '1445678400486813');
+          var testCode = 'TEST90352';
+          try {
+            var p = new URLSearchParams(window.location.search).get('test_event_code');
+            if (p) testCode = p;
+          } catch(e) {}
+          if (testCode) {
+            fbq('track', 'PageView', { test_event_code: testCode }, { test_event_code: testCode });
+          } else {
+            fbq('track', 'PageView');
+          }
+        } catch (e) {}
+      })();
     </script>
     <!-- End Meta Pixel Code -->
   </head>
   <body>
-    <!-- Meta Pixel NoScript Fallback -->
-    <noscript><img height="1" width="1" style="display:none"
-      src="https://www.facebook.com/tr?id=1445678400486813&ev=PageView&test_event_code=TEST90352&noscript=1"
-      alt=""
-    /></noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
