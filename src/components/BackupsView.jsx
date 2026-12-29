@@ -27,9 +27,14 @@ import Skeleton from './common/Skeleton';
 import '../styles/backups.css';
 import '../styles/admin.css';
 
-export default function BackupsView({ currentUser }) {
-  const [backups, setBackups] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+export default function BackupsView({ currentUser, tourDemoData = null }) {
+  const isTourDemo = Boolean(tourDemoData);
+  const [backups, setBackups] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.adminDemo?.backups)
+      ? tourDemoData.adminDemo.backups
+      : []
+  );
+  const [isLoading, setIsLoading] = useState(() => !isTourDemo);
   const [isCreating, setIsCreating] = useState(false);
   const [selectedBackupToRestore, setSelectedBackupToRestore] = useState(null);
   const [selectedBackupForDetails, setSelectedBackupForDetails] = useState(null);
@@ -45,6 +50,7 @@ export default function BackupsView({ currentUser }) {
   };
 
   const loadBackups = async () => {
+    if (isTourDemo) return;
     setIsLoading(true);
     try {
       const data = await fetchBackups();
@@ -57,10 +63,13 @@ export default function BackupsView({ currentUser }) {
   };
 
   useEffect(() => {
+    if (isTourDemo) return undefined;
     loadBackups();
-  }, []);
+    return undefined;
+  }, [isTourDemo]);
 
   const handleCreateBackup = async () => {
+    if (isTourDemo) return;
     setIsCreating(true);
     setErrorMsg('');
     try {
@@ -78,6 +87,7 @@ export default function BackupsView({ currentUser }) {
   };
 
   const handleDownload = async (backup) => {
+    if (isTourDemo) return;
     try {
       await downloadBackupToDisk(backup);
     } catch (err) {
@@ -87,7 +97,7 @@ export default function BackupsView({ currentUser }) {
   };
 
   const handleConfirmRestore = async () => {
-    if (!selectedBackupToRestore) return;
+    if (isTourDemo || !selectedBackupToRestore) return;
     setIsRestoring(true);
     setRestoreError('');
     setErrorMsg('');
@@ -250,7 +260,7 @@ export default function BackupsView({ currentUser }) {
       <div className="backups-desktop-full-view">
         <div className="backups-view-inner">
           {/* Master Header */}
-          <div className="backups-master-header">
+          <div className="backups-master-header" data-tour="admin-backups-header">
             <div className="backups-master-title-group">
               <div className="backups-master-title-row">
                 <h1 className="backups-master-title">Backups</h1>
@@ -395,7 +405,7 @@ export default function BackupsView({ currentUser }) {
           </div>
 
           {/* Snapshots Panel */}
-          <div className="backups-panel">
+          <div className="backups-panel" data-tour="admin-backups-list">
             <div className="backups-list-head">
               <span className="backups-list-head-cell">Snapshot</span>
               <span className="backups-list-head-cell is-records">Records</span>

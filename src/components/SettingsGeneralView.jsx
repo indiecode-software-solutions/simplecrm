@@ -68,7 +68,7 @@ function SquareSwitch({ checked, onClick, ariaLabel }) {
   );
 }
 
-export default function SettingsGeneralView({ currentUser }) {
+export default function SettingsGeneralView({ currentUser, isTourDemo = false }) {
   const isNative = Capacitor.isNativePlatform();
   const [settings, setSettings] = useState(() => getHotLeadSettings());
   const [reducedAnimations, setReducedAnimations] = useState(() => getReducedAnimations());
@@ -137,6 +137,7 @@ export default function SettingsGeneralView({ currentUser }) {
   };
 
   const updateSettings = (patch) => {
+    if (isTourDemo) return;
     const next = saveHotLeadSettings({ ...settings, ...patch });
     setSettings(next);
     flashSaved('lead-cards');
@@ -144,6 +145,7 @@ export default function SettingsGeneralView({ currentUser }) {
   };
 
   const updateGeneralSettings = (patch, section = 'lead-cards') => {
+    if (isTourDemo) return;
     const next = saveGeneralSettings({ ...generalSettings, ...patch });
     setGeneralSettings(next);
     flashSaved(section);
@@ -151,6 +153,7 @@ export default function SettingsGeneralView({ currentUser }) {
   };
 
   const handleSelectTheme = (mode) => {
+    if (isTourDemo) return;
     switchThemeWithBlinds(mode, {
       onApplied: (next) => {
         setThemeMode(next);
@@ -161,6 +164,7 @@ export default function SettingsGeneralView({ currentUser }) {
   };
 
   const toggleReducedAnimations = () => {
+    if (isTourDemo) return;
     const next = saveReducedAnimations(!reducedAnimations);
     setReducedAnimations(next);
     flashSaved('performance');
@@ -168,12 +172,14 @@ export default function SettingsGeneralView({ currentUser }) {
   };
 
   const persistNotifSettings = (next) => {
+    if (isTourDemo) return next;
     const saved = isNative ? saveAppNotificationSettings(next) : saveBrowserNotificationSettings(next);
     syncToProfile();
     return saved;
   };
 
   const handleToggleNotifications = async () => {
+    if (isTourDemo) return;
     if (notifSettings.enabled && notifPerm === 'granted') {
       const next = persistNotifSettings({ ...notifSettings, enabled: false });
       setNotifSettings(next);
@@ -197,6 +203,7 @@ export default function SettingsGeneralView({ currentUser }) {
   };
 
   const handleToggleCategory = (categoryKey) => {
+    if (isTourDemo) return;
     const nextCategories = {
       ...notifSettings.categories,
       [categoryKey]: !notifSettings.categories[categoryKey]
@@ -233,7 +240,7 @@ export default function SettingsGeneralView({ currentUser }) {
     <div className="admin-view-container">
       <div className="admin-view-inner" style={{ maxWidth: 820 }}>
         {/* Appearance Section */}
-        <div className="lead-admin-panel">
+        <div className="lead-admin-panel" data-tour="settings-general-appearance">
           <div
             className="lead-admin-list-head"
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
@@ -326,7 +333,7 @@ export default function SettingsGeneralView({ currentUser }) {
         </div>
 
         {/* Lead Cards Section */}
-        <div className="lead-admin-panel">
+        <div className="lead-admin-panel" data-tour="settings-general-cards">
           <div
             className="lead-admin-list-head"
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}

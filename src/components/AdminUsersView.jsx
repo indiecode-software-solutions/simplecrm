@@ -982,9 +982,13 @@ export default function AdminUsersView({
   currentUser,
   onLogout,
   onNavigateToBilling,
-  onCurrentUserUpdated
+  onCurrentUserUpdated,
+  tourDemoData = null
 }) {
-  const [companyMeta, setCompanyMeta] = useState(() => getActiveCompany());
+  const isTourDemo = Boolean(tourDemoData);
+  const [companyMeta, setCompanyMeta] = useState(() =>
+    isTourDemo ? tourDemoData?.company || null : getActiveCompany()
+  );
   const effectiveCompany = companyMeta || getActiveCompany();
   const callerCanManageBilling = canUserManageBilling(currentUser, effectiveCompany);
   const callerIsAdmin = currentUser?.role === 'admin';
@@ -992,11 +996,18 @@ export default function AdminUsersView({
     ? ROLE_OPTIONS
     : ROLE_OPTIONS.filter((opt) => opt.value !== 'admin');
   const [users, setUsers] = useState(() => {
+    if (isTourDemo && Array.isArray(tourDemoData?.adminDemo?.users)) {
+      return tourDemoData.adminDemo.users;
+    }
     const parsed = readTenantCache('crm_cached_users', []);
     return Array.isArray(parsed) && parsed.length > 0 ? parsed : [];
   });
-  const [salesPipelines, setSalesPipelines] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [salesPipelines, setSalesPipelines] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.pipelinesList)
+      ? tourDemoData.pipelinesList.filter((p) => p.pipeline_type !== 'cold')
+      : []
+  );
+  const [isLoading, setIsLoading] = useState(() => !isTourDemo);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeMobileUser, setActiveMobileUser] = useState(null);
 
@@ -1072,6 +1083,7 @@ export default function AdminUsersView({
   const activeCompanyId = getActiveCompanyId() || currentUser?.company_id || null;
 
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
     const companyId = activeCompanyId;
     if (!companyId) {
@@ -1158,10 +1170,35 @@ export default function AdminUsersView({
       isMounted = false;
       supabase.removeChannel(channel);
     };
-  }, [activeCompanyId]);
+  }, [isTourDemo, activeCompanyId]);
+
+  // Expand/collapse demo inline Permissions Editor automatically during the Guided Tour
+  useEffect(() => {
+    if (!isTourDemo) return undefined;
+    const handleTourStep = (e) => {
+      const { active, stepId } = e?.detail || {};
+      if (active && stepId === 'admin-users-permissions') {
+        const target = users.find((u) => u.role !== 'admin') || users[0] || null;
+        if (target) {
+          setExpandedPermissionsUserId(target.id);
+          setEditingPermissionsUser({
+            ...target,
+            permissions: normalizePermissions(target.permissions, target.role)
+          });
+          setInlineOpenSettled(true);
+        }
+      } else {
+        setExpandedPermissionsUserId(null);
+        setEditingPermissionsUser(null);
+      }
+    };
+    window.addEventListener('crm-tour-step-change', handleTourStep);
+    return () => window.removeEventListener('crm-tour-step-change', handleTourStep);
+  }, [isTourDemo, users]);
 
   // Sync users to localStorage cache (sanitized)
   useEffect(() => {
+    if (isTourDemo) return;
     if (users && users.length > 0 && activeCompanyId) {
       try {
         const safeCache = users.map(({ password_hash, pin: _pin, ...u }) => ({
@@ -1757,7 +1794,7 @@ export default function AdminUsersView({
   return (
     <div className="admin-view-container">
       <div className="admin-view-inner">
-        <div className="admin-master-header">
+        <div className="admin-master-header" data-tour="admin-users-header">
           <div className="admin-actions-group">
             <div className="admin-search-wrapper">
               <Search size={15} strokeWidth={1.75} className="admin-search-icon" />
@@ -1792,7 +1829,7 @@ export default function AdminUsersView({
           </div>
         </div>
 
-        <div className="admin-users-panel">
+        <div className="admin-users-panel" data-tour="admin-users-list">
           <div className="admin-list-head" aria-hidden="true">
             <span className="admin-list-head-cell">Member</span>
             <span className="admin-list-head-cell">Access</span>
@@ -1969,6 +2006,7 @@ export default function AdminUsersView({
 
                     {isEditingThisUser && (
                       <div
+                        data-tour={isPermissionsExpanded ? 'admin-users-permissions' : undefined}
                         className={`admin-inline-permissions ${isPermissionsExpanded ? 'is-open' : ''} ${!inlineOpenSettled ? 'clip-overflow' : ''}`}
                         aria-hidden={!isPermissionsExpanded}
                         inert={!isPermissionsExpanded}

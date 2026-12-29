@@ -150,11 +150,20 @@ const isSystemEmailLog = (log) => {
   return false;
 };
 
-export default function MessagesView({ currentUser, usersList = [], onNavigateToLead }) {
-  const [rawWhatsAppMessages, setRawWhatsAppMessages] = useState([]);
-  const [rawEmailLogs, setRawEmailLogs] = useState([]);
-  const [pipelines, setPipelines] = useState([]);
-  const [leadsList, setLeadsList] = useState([]);
+export default function MessagesView({ currentUser, usersList = [], onNavigateToLead, tourDemoData = null }) {
+  const isTourDemo = Boolean(tourDemoData);
+  const [rawWhatsAppMessages, setRawWhatsAppMessages] = useState(() =>
+    Array.isArray(tourDemoData?.waMessages) ? tourDemoData.waMessages : []
+  );
+  const [rawEmailLogs, setRawEmailLogs] = useState(() =>
+    Array.isArray(tourDemoData?.emailLogs) ? tourDemoData.emailLogs : []
+  );
+  const [pipelines, setPipelines] = useState(() =>
+    Array.isArray(tourDemoData?.pipelinesList) ? tourDemoData.pipelinesList : []
+  );
+  const [leadsList, setLeadsList] = useState(() =>
+    Array.isArray(tourDemoData?.leads) ? tourDemoData.leads : []
+  );
   const [selectedContactId, setSelectedContactId] = useState(null);
   const [selectedChannelFilter, setSelectedChannelFilter] = useState('all'); // 'all' | 'whatsapp' | 'email'
   const [selectedUserFilter, setSelectedUserFilter] = useState('all'); // 'all' | 'unassigned' | <userId>
@@ -174,6 +183,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
       setLeadModalData(cachedLead);
       setShowLeadModal(true);
     }
+    if (isTourDemo) return;
     try {
       const { data } = await supabase
         .from('leads')
@@ -208,7 +218,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
   const [selectedDateFilter, setSelectedDateFilter] = useState('all');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(() => !isTourDemo);
 
   // Quick Send Email Modal state
   const [showSendEmailModal, setShowSendEmailModal] = useState(false);
@@ -224,8 +234,10 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
   const [expandedEmailIds, setExpandedEmailIds] = useState(new Set());
 
   // WhatsApp two-way reply state
-  const [waTemplates, setWaTemplates] = useState([]);
-  const [waTemplatesLoaded, setWaTemplatesLoaded] = useState(false);
+  const [waTemplates, setWaTemplates] = useState(() =>
+    Array.isArray(tourDemoData?.waTemplates) ? tourDemoData.waTemplates : []
+  );
+  const [waTemplatesLoaded, setWaTemplatesLoaded] = useState(() => isTourDemo);
   const [waComposerMode, setWaComposerMode] = useState('text'); // 'text' | 'template'
   const [waReplyText, setWaReplyText] = useState('');
   const [waSelectedTemplateName, setWaSelectedTemplateName] = useState('');
@@ -238,6 +250,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
 
   // Synced read state per conversation (local cache + crm_users.preferences cloud sync)
   const [readMap, setReadMap] = useState(() => {
+    if (isTourDemo) return {};
     const stored = readTenantCache('simplecrm_wa_read_map', {});
     return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
   });
@@ -328,6 +341,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
 
   // Load initial messages, emails, pipelines, and leads
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
     const companyId = getActiveCompanyId();
     if (!companyId) {
@@ -440,7 +454,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
       supabase.removeChannel(waChannel);
       supabase.removeChannel(emailChannel);
     };
-  }, []);
+  }, [isTourDemo]);
 
   // Map of pipelines
   const pipelineMap = useMemo(() => {
@@ -881,6 +895,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
 
   // Load approved WhatsApp templates once a WhatsApp conversation is opened
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
     if (!activeConversation?.phone) {
       setWaTemplates([]);
@@ -923,7 +938,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
     return () => {
       isMounted = false;
     };
-  }, [activeConversation?.phone, waTemplatesLoaded]);
+  }, [isTourDemo, activeConversation?.phone, waTemplatesLoaded]);
 
   // Reset composer state when switching conversations / window state
   useEffect(() => {
@@ -954,6 +969,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
 
   // Mark active conversation as read up to its latest message timestamp
   useEffect(() => {
+    if (isTourDemo) return;
     if (!activeConversation) return;
     const latestTs = activeConversation.messagesList.reduce((max, m) => {
       const ts = new Date(m.createdAt || 0).getTime();
@@ -981,6 +997,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
       return next;
     });
   }, [
+    isTourDemo,
     activeConversation?.id,
     activeConversation?.messagesList.length,
     currentUser?.id,
@@ -1033,6 +1050,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
 
   const handleSendWhatsAppReply = async (e) => {
     e?.preventDefault?.();
+    if (isTourDemo) return;
     if (!activeWhatsAppPhone || !waReplyText.trim() || waSending) return;
     setWaSending(true);
     setWaSendError(null);
@@ -1058,6 +1076,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
 
   const handleSendWhatsAppTemplate = async (e) => {
     e?.preventDefault?.();
+    if (isTourDemo) return;
     if (!activeWhatsAppPhone || !waSelectedTemplateName || waSending) return;
     setWaSending(true);
     setWaSendError(null);
@@ -1142,6 +1161,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
 
   const handleSendEmailSubmit = async (e) => {
     e.preventDefault();
+    if (isTourDemo) return;
     if (!activeConversation?.email) {
       setSendEmailError('Contact does not have a valid email address.');
       return;
@@ -1212,7 +1232,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
   return (
     <div className={`messages-view-container ${isMobileChatOpen ? 'is-mobile-chat-open' : ''}`}>
       {/* Top Toolbar: Title, Channel Switcher & Filters */}
-      <header className="messages-toolbar">
+      <header className="messages-toolbar" data-tour="messages-toolbar">
         <div className="messages-toolbar-left">
           <div className="messages-title-group">
             <h2 className="messages-title">Messages</h2>
@@ -1220,7 +1240,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
           </div>
 
           {/* Minimal Channel Switcher */}
-          <div className="messages-channel-segmented" role="tablist" aria-label="Filter by channel">
+          <div className="messages-channel-segmented" data-tour="messages-channel-switcher" role="tablist" aria-label="Filter by channel">
             {[
               { id: 'all', label: 'All', count: channelCounts.all },
               { id: 'whatsapp', label: 'WhatsApp', count: channelCounts.whatsapp },
@@ -1245,7 +1265,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
         </div>
 
         {/* Filters */}
-        <div className="messages-toolbar-filters">
+        <div className="messages-toolbar-filters" data-tour="messages-toolbar-filters">
           {canViewAll && (
             <div className="messages-filter-item">
               <CustomSelect
@@ -1528,7 +1548,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
         )}
 
         {/* Left Column: Contact Roster */}
-        <aside className="messages-contacts-panel" aria-label="Contacts Roster">
+        <aside className="messages-contacts-panel" data-tour="messages-list" aria-label="Contacts Roster">
           {/* Sidebar Search Header */}
           <div className="messages-sidebar-search-bar">
             <div className="messages-search-box">
@@ -1700,7 +1720,7 @@ export default function MessagesView({ currentUser, usersList = [], onNavigateTo
         </aside>
 
         {/* Right Column: Active Chat / Email Stream */}
-        <section className="messages-chat-panel" aria-label="Conversation Thread">
+        <section className="messages-chat-panel" data-tour="messages-thread" aria-label="Conversation Thread">
           {activeConversation ? (
             <>
               {/* Chat Header */}

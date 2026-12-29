@@ -5,10 +5,15 @@ import Skeleton from './common/Skeleton';
 import { fetchMessageTemplates, createMessageTemplate, updateMessageTemplate, deleteMessageTemplate } from '../lib/messageTemplates';
 import '../styles/leads.css';
 
-export default function SettingsTemplatesView({ currentUser }) {
+export default function SettingsTemplatesView({ currentUser, tourDemoData = null }) {
+  const isTourDemo = Boolean(tourDemoData);
   const [channel, setChannel] = useState('whatsapp');
-  const [templates, setTemplates] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [templates, setTemplates] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.settingsDemo?.messageTemplates)
+      ? tourDemoData.settingsDemo.messageTemplates
+      : []
+  );
+  const [loading, setLoading] = useState(() => !isTourDemo);
   const [error, setError] = useState('');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -27,6 +32,7 @@ export default function SettingsTemplatesView({ currentUser }) {
   const companyId = currentUser?.company_id || currentUser?.companyId;
 
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let active = true;
     async function load() {
       if (!userId || !companyId) {
@@ -93,6 +99,10 @@ export default function SettingsTemplatesView({ currentUser }) {
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (isTourDemo) {
+      setIsModalOpen(false);
+      return;
+    }
     if (!name.trim() || !body.trim()) return;
     if (modalChannel === 'email' && !subject.trim()) return;
 
@@ -128,6 +138,10 @@ export default function SettingsTemplatesView({ currentUser }) {
   };
 
   const handleConfirmDelete = async () => {
+    if (isTourDemo) {
+      setTemplateToDelete(null);
+      return;
+    }
     if (!templateToDelete || deleting) return;
     setDeleting(true);
     try {
@@ -320,7 +334,7 @@ export default function SettingsTemplatesView({ currentUser }) {
           </div>
         )}
 
-        <div className="admin-users-panel">
+        <div className="admin-users-panel" data-tour="settings-templates-panel">
           <div className="admin-list-head" aria-hidden="true">
             <span className="admin-list-head-cell">Template</span>
             <span className="admin-list-head-cell">Preview</span>

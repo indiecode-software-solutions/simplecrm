@@ -337,7 +337,8 @@ function WorkReportSkeleton({ reportType }) {
   );
 }
 
-export default function SettingsDailyReportView({ currentUser }) {
+export default function SettingsDailyReportView({ currentUser, tourDemoData = null }) {
+  const isTourDemo = Boolean(tourDemoData);
   const userId = currentUser?.id;
   const companyId = currentUser?.company_id || currentUser?.companyId;
   const canViewAllReports = hasPermission(currentUser, 'work_reports', 'all');
@@ -348,9 +349,13 @@ export default function SettingsDailyReportView({ currentUser }) {
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [windowEndDate, setWindowEndDate] = useState(todayStr);
   const [targetUserId, setTargetUserId] = useState('all');
-  const [teamMembers, setTeamMembers] = useState([]);
-  const [report, setReport] = useState(null);
-  const [loadingReport, setLoadingReport] = useState(true);
+  const [teamMembers, setTeamMembers] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.usersList) ? tourDemoData.usersList : []
+  );
+  const [report, setReport] = useState(() =>
+    isTourDemo ? tourDemoData?.settingsDemo?.workReport || null : null
+  );
+  const [loadingReport, setLoadingReport] = useState(() => !isTourDemo);
   const [reportRevealKey, setReportRevealKey] = useState(0);
   const [error, setError] = useState('');
   const datePickerRef = useRef(null);
@@ -404,6 +409,7 @@ export default function SettingsDailyReportView({ currentUser }) {
   }, [todayStr]);
 
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let active = true;
     async function loadReport() {
       if (!userId || !companyId) {
@@ -435,7 +441,7 @@ export default function SettingsDailyReportView({ currentUser }) {
     return () => {
       active = false;
     };
-  }, [userId, companyId, reportType, selectedDate, targetUserId, profileTimeZone]);
+  }, [isTourDemo, userId, companyId, reportType, selectedDate, targetUserId, profileTimeZone]);
 
   const movePeriod = (direction) => {
     let next = selectedDate;
@@ -490,7 +496,7 @@ export default function SettingsDailyReportView({ currentUser }) {
   }, [isEmailModalOpen]);
 
   useEffect(() => {
-    if (!isEmailModalOpen || !userId) return;
+    if (isTourDemo || !isEmailModalOpen || !userId) return;
     let active = true;
     setEmailModalError('');
     fetchWorkReportSchedules(userId)
@@ -515,7 +521,7 @@ export default function SettingsDailyReportView({ currentUser }) {
   };
 
   const handleSaveSchedules = async () => {
-    if (savingSchedules || !userId) return;
+    if (isTourDemo || savingSchedules || !userId) return;
     setSavingSchedules(true);
     setEmailModalError('');
     setSchedulesSaved(false);
@@ -538,7 +544,7 @@ export default function SettingsDailyReportView({ currentUser }) {
   };
 
   const handleEmailActiveReport = async () => {
-    if (sendingActiveEmail || !userId || !report) return;
+    if (isTourDemo || sendingActiveEmail || !userId || !report) return;
     setSendingActiveEmail(true);
     setEmailModalError('');
     setActiveEmailSent(false);
@@ -634,7 +640,7 @@ export default function SettingsDailyReportView({ currentUser }) {
         <Mail size={17} strokeWidth={1.85} />
       </button>
       <div className="admin-view-inner" style={{ maxWidth: 1040 }}>
-        <div className="report-controls">
+        <div className="report-controls" data-tour="settings-reports-controls">
           <div className="report-controls-group report-controls-date-group">
           {granularity === 'daily' ? (
             <div className="report-date-strip">

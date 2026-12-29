@@ -475,6 +475,7 @@ export default function AiAssistantWidget({
             ref={orbRef}
             type="button"
             className="container-wrap"
+            data-tour="ai-orb"
             onClick={() => openModal(true)}
             aria-label="Open AI Co-Pilot (Cmd+K)"
             title="AI Co-Pilot (⌘K)"

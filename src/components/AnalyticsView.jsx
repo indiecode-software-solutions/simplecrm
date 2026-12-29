@@ -1883,7 +1883,7 @@ export default function AnalyticsView({
     null
   );
   const areaGraphSection = (
-    <div ref={areaCardRef} className={`analytics-visual-card analytics-reveal-card ${isAreaRevealed ? 'revealed' : ''}`}>
+    <div ref={areaCardRef} data-tour="analytics-trend" className={`analytics-visual-card analytics-reveal-card ${isAreaRevealed ? 'revealed' : ''}`}>
       <div className="analytics-card-header">
         <div className="analytics-card-title-group">
           <h3 className="analytics-card-title">Lead acquisition volume</h3>
@@ -2498,7 +2498,7 @@ export default function AnalyticsView({
         {areaGraphSection}
 
         {/* Row 2: Clean 2-card row (Leads generated & Pipeline distribution) */}
-        <div className="analytics-split-grid">
+        <div className="analytics-split-grid" data-tour="analytics-charts">
           <RadialPieChart
             title="Leads generated"
             headerMeta={`${leadsGeneratedData.reduce((s, d) => s + (Number(d.value) || 0), 0)} total`}
@@ -2529,7 +2529,7 @@ export default function AnalyticsView({
   return (
     <div className="analytics-view-wrapper">
       {/* 4 Spacious Key Metric Cards */}
-      <div className="analytics-metrics-grid">
+      <div className="analytics-metrics-grid" data-tour="analytics-kpis">
         <div className="analytics-metric-tile">
           <div className="analytics-metric-label">Total Leads</div>
           <div className="analytics-metric-number">{totalLeads}</div>
@@ -2552,7 +2552,7 @@ export default function AnalyticsView({
       </div>
 
       {/* Row 1 of Visual Charts: Leads Generated & Revenue Share */}
-      <div className="analytics-split-grid">
+      <div className="analytics-split-grid" data-tour="analytics-charts">
         <RadialPieChart
           title="Leads generated"
           headerMeta={`${leadsGeneratedData.reduce((s, d) => s + (Number(d.value) || 0), 0)} total`}

@@ -383,6 +383,7 @@ export default function App() {
           currentUser={currentUser}
           company={effectiveCompany}
           isConversionMode={isLocked && isAdminOrBillingUser}
+          isSecurityUpgradeOpen={showSecurityUpgrade}
           onCompanyUpdated={(updatedCompany) => {
             if (updatedCompany) {
               setActiveCompanyCache(updatedCompany);

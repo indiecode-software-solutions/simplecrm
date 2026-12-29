@@ -3,6 +3,7 @@ import { getHotLeadSettings, saveHotLeadSettings } from './hotLeadSettings';
 import { getReducedAnimations, saveReducedAnimations } from './motionSettings';
 import { getThemeMode, saveThemeMode } from './themeSettings';
 import { getGeneralSettings, saveGeneralSettings } from './generalSettings';
+import { getTourState, mergeRemoteTourState } from './tourSettings';
 import {
   getAppNotificationSettings,
   getBrowserNotificationSettings,
@@ -85,7 +86,8 @@ const warnSyncFailure = (message) => {
   console.warn('[Preferences] Cloud sync unavailable, keeping settings local:', message);
 };
 
-export function collectLocalPreferences() {
+export function collectLocalPreferences(userId) {
+  const onboardingTour = userId ? getTourState(userId) : null;
   return {
     version: 1,
     updatedAt: Date.now(),
@@ -95,11 +97,12 @@ export function collectLocalPreferences() {
     browserNotifications: getBrowserNotificationSettings(),
     appNotifications: getAppNotificationSettings(),
     general: getGeneralSettings(),
-    waReadMap: getLocalWaReadMap()
+    waReadMap: getLocalWaReadMap(),
+    ...(onboardingTour && onboardingTour.status !== 'pending' ? { onboardingTour } : {})
   };
 }
 
-export function applyPreferencesSnapshot(snapshot) {
+export function applyPreferencesSnapshot(snapshot, userId) {
   if (!snapshot || typeof snapshot !== 'object') return;
   if (snapshot.hotLead && typeof snapshot.hotLead === 'object') {
     saveHotLeadSettings(snapshot.hotLead);
@@ -122,11 +125,14 @@ export function applyPreferencesSnapshot(snapshot) {
   if (snapshot.waReadMap && typeof snapshot.waReadMap === 'object') {
     applyRemoteWaReadMap(snapshot.waReadMap);
   }
+  if (userId && snapshot.onboardingTour) {
+    mergeRemoteTourState(userId, snapshot.onboardingTour);
+  }
 }
 
 export function pushUserPreferences(userId) {
   if (!userId || typeof window === 'undefined') return Promise.resolve(false);
-  const snapshot = collectLocalPreferences();
+  const snapshot = collectLocalPreferences(userId);
   writeLocalUpdatedAt(userId, snapshot.updatedAt);
 
   syncQueue = syncQueue
@@ -157,7 +163,7 @@ export function pushUserPreferences(userId) {
  * local copy up so existing per-device settings seed the profile.
  */
 export async function hydrateUserPreferences(userId) {
-  if (!userId) return false;
+  if (!userId) return { ok: false, applied: false };
   try {
     const { data, error } = await supabase
       .from('crm_users')
@@ -166,13 +172,19 @@ export async function hydrateUserPreferences(userId) {
       .single();
     if (error) {
       warnSyncFailure(error.message || 'fetch failed');
-      return false;
+      return { ok: false, applied: false };
     }
 
     const remote =
       data?.preferences && typeof data.preferences === 'object' && !Array.isArray(data.preferences)
         ? data.preferences
         : null;
+
+    // Always merge remote tour completion/dismissal monotonically before comparing timestamps or pushing
+    if (remote?.onboardingTour) {
+      mergeRemoteTourState(userId, remote.onboardingTour);
+    }
+
     const hasRemoteSettings = Boolean(
       remote &&
         (remote.updatedAt ||
@@ -181,18 +193,19 @@ export async function hydrateUserPreferences(userId) {
           remote.browserNotifications ||
           remote.appNotifications ||
           remote.themeMode ||
-          typeof remote.reducedAnimations === 'boolean')
+          typeof remote.reducedAnimations === 'boolean' ||
+          Boolean(remote.onboardingTour?.status))
     );
     const remoteUpdatedAt = Number(remote?.updatedAt) || 0;
     const localUpdatedAt = readLocalUpdatedAt(userId);
 
     if (hasRemoteSettings && remoteUpdatedAt > localUpdatedAt) {
-      applyPreferencesSnapshot(remote);
+      applyPreferencesSnapshot(remote, userId);
       writeLocalUpdatedAt(userId, remoteUpdatedAt);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('crm-preferences-hydrated', { detail: remote }));
       }
-      return true;
+      return { ok: true, applied: true };
     }
 
     // Always merge remote waReadMap monotonically even if local prefs are newer
@@ -203,9 +216,9 @@ export async function hydrateUserPreferences(userId) {
     if (!hasRemoteSettings || remoteUpdatedAt < localUpdatedAt) {
       await pushUserPreferences(userId);
     }
-    return false;
+    return { ok: true, applied: false };
   } catch (err) {
     warnSyncFailure(err?.message || String(err));
-    return false;
+    return { ok: false, applied: false };
   }
 }

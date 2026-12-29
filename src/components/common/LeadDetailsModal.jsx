@@ -177,7 +177,8 @@ export default function LeadDetailsModal({
   onOpenRescheduleModal,
   onRefreshFollowUps,
   onLeadUpdated,
-  onLeadDeleted
+  onLeadDeleted,
+  isTourDemo = false
 }) {
   const internalBackdropRef = useRef(null);
   const internalModalRef = useRef(null);
@@ -246,9 +247,11 @@ export default function LeadDetailsModal({
   };
 
   useEffect(() => {
-    if (!isOpen) {
-      setOpenChannelMenu(null);
-      setChannelMenuPos(null);
+    if (!isOpen || isTourDemo) {
+      if (!isOpen) {
+        setOpenChannelMenu(null);
+        setChannelMenuPos(null);
+      }
       return;
     }
     const userId = currentUser?.id;
@@ -307,7 +310,7 @@ export default function LeadDetailsModal({
   }, [lead]);
 
   useEffect(() => {
-    if (!isOpen || !localLead?.id) {
+    if (!isOpen || !localLead?.id || isTourDemo) {
       setValueHistory([]);
       return;
     }
@@ -362,7 +365,7 @@ export default function LeadDetailsModal({
 
   // Fetch full pipelines, crm_users, and followUps when rendered standalone (e.g. from MessagesView)
   useEffect(() => {
-    if (!isOpen || !activeCompanyId) return;
+    if (!isOpen || !activeCompanyId || isTourDemo) return;
     let mounted = true;
 
     const hasFullExternalPipelines =
@@ -404,7 +407,7 @@ export default function LeadDetailsModal({
 
   // Fetch activities when rendered standalone
   useEffect(() => {
-    if (!isOpen || !localLead || Array.isArray(externalLeadActivities)) return;
+    if (!isOpen || !localLead || isTourDemo || Array.isArray(externalLeadActivities)) return;
     let mounted = true;
     setFetchedLoadingActivities(true);
     fetchLeadActivities(localLead)
@@ -887,6 +890,7 @@ export default function LeadDetailsModal({
         >
           <div
             ref={detailModalRef}
+            data-tour="leads-detail-modal"
             className={`lead-modal-container lead-properties-modal ${morphHasOrigin ? 'has-card-origin' : ''} ${isDetailClosing ? 'is-morph-closing' : ''} ${isInlineFollowUpOpen ? 'is-followup-mode' : ''} ${isInlineAiPrepOpen ? 'is-aiprep-mode' : ''}`}
             onClick={(e) => e.stopPropagation()}
             role="dialog"

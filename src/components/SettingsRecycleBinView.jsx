@@ -49,9 +49,14 @@ const getDaysLeft = (expiresAtIso) => {
   return Math.max(0, diffDays);
 };
 
-export default function SettingsRecycleBinView({ currentUser }) {
-  const [items, setItems] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+export default function SettingsRecycleBinView({ currentUser, tourDemoData = null }) {
+  const isTourDemo = Boolean(tourDemoData);
+  const [items, setItems] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.settingsDemo?.recycleBinItems)
+      ? tourDemoData.settingsDemo.recycleBinItems
+      : []
+  );
+  const [isLoading, setIsLoading] = useState(() => !isTourDemo);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [activeType, setActiveType] = useState('all'); // 'all' | 'lead' | 'follow_up'
@@ -63,6 +68,7 @@ export default function SettingsRecycleBinView({ currentUser }) {
   const canViewAll = currentUser?.role === 'admin';
 
   const loadItems = useCallback(async () => {
+    if (isTourDemo) return;
     setIsLoading(true);
     setError('');
     try {
@@ -74,7 +80,7 @@ export default function SettingsRecycleBinView({ currentUser }) {
     } finally {
       setIsLoading(false);
     }
-  }, [currentUser, canViewAll]);
+  }, [isTourDemo, currentUser, canViewAll]);
 
   useEffect(() => {
     loadItems();
@@ -115,6 +121,7 @@ export default function SettingsRecycleBinView({ currentUser }) {
   }, [items, activeType, searchQuery]);
 
   const handleRestore = async (item) => {
+    if (isTourDemo) return;
     setRestoringId(item.id);
     setError('');
     try {
@@ -132,6 +139,10 @@ export default function SettingsRecycleBinView({ currentUser }) {
   };
 
   const handleConfirmDelete = async () => {
+    if (isTourDemo) {
+      setConfirmState(null);
+      return;
+    }
     if (!confirmState) return;
     setIsDeleting(true);
     setError('');
@@ -241,7 +252,7 @@ export default function SettingsRecycleBinView({ currentUser }) {
         )}
 
         {/* Table Panel (matches AdminUsersView) */}
-        <div className="admin-users-panel recycle-panel">
+        <div className="admin-users-panel recycle-panel" data-tour="settings-recycle-panel">
           <div className="recycle-list-head" aria-hidden="true">
             <span className="admin-list-head-cell">Item</span>
             <span className="admin-list-head-cell">Source</span>

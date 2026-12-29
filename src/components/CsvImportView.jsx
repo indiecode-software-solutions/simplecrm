@@ -46,7 +46,8 @@ const DELIMITER_LABELS = {
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 
-export default function CsvImportView({ currentUser, onNavigate }) {
+export default function CsvImportView({ currentUser, onNavigate, tourDemoData = null }) {
+  const isTourDemo = Boolean(tourDemoData);
   // Steps: 'upload' -> 'map' -> 'preview' -> 'importing' -> 'result'
   const [step, setStep] = useState('upload');
   const [file, setFile] = useState(null);
@@ -66,10 +67,18 @@ export default function CsvImportView({ currentUser, onNavigate }) {
   const [applyRouting, setApplyRouting] = useState(true);
   const [enrichDuplicates, setEnrichDuplicates] = useState(true);
   const [defaultAssignee, setDefaultAssignee] = useState('unassigned');
-  const [usersList, setUsersList] = useState([]);
+  const [usersList, setUsersList] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.usersList) ? tourDemoData.usersList : []
+  );
   const [routingConfig, setRoutingConfig] = useState(null);
-  const [pipelinesList, setPipelinesList] = useState([]);
-  const [selectedPipelineId, setSelectedPipelineId] = useState('');
+  const [pipelinesList, setPipelinesList] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.pipelinesList)
+      ? tourDemoData.pipelinesList.filter((p) => p.pipeline_type !== 'cold')
+      : []
+  );
+  const [selectedPipelineId, setSelectedPipelineId] = useState(() =>
+    isTourDemo ? tourDemoData?.pipelinesList?.[0]?.id || '' : ''
+  );
   const [entryStageId, setEntryStageId] = useState('new');
 
   // Duplicate prevention & validation analysis
@@ -86,10 +95,11 @@ export default function CsvImportView({ currentUser, onNavigate }) {
   const [totalToImport, setTotalToImport] = useState(0);
   const [importResult, setImportResult] = useState(null);
   const [isImporting, setIsImporting] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(() => !isTourDemo);
 
   // Load CRM users, Lead Routing Config, and Pipeline Stages
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
 
     async function loadMetadata() {
@@ -157,7 +167,28 @@ export default function CsvImportView({ currentUser, onNavigate }) {
 
     loadMetadata();
     return () => { isMounted = false; };
-  }, [currentUser]);
+  }, [isTourDemo, currentUser]);
+
+  // Show live CSV Column Mapping preview during the Guided Tour
+  useEffect(() => {
+    if (!isTourDemo) return undefined;
+    const demoCsv = tourDemoData?.adminDemo?.csvPreview;
+    const handleTourStep = (e) => {
+      const { active, stepId } = e?.detail || {};
+      if (active && stepId === 'admin-import-preview' && demoCsv) {
+        setStep('map');
+        setFile({ name: demoCsv.fileName, size: 4280 });
+        setCsvHeaders(demoCsv.headers);
+        setCsvRows(demoCsv.rows);
+        setMapping(demoCsv.mapping);
+      } else {
+        setStep('upload');
+        setFile(null);
+      }
+    };
+    window.addEventListener('crm-tour-step-change', handleTourStep);
+    return () => window.removeEventListener('crm-tour-step-change', handleTourStep);
+  }, [isTourDemo, tourDemoData]);
 
   const selectedPipeline = useMemo(
     () => pipelinesList.find((p) => p.id === selectedPipelineId) || null,
@@ -1132,7 +1163,7 @@ export default function CsvImportView({ currentUser, onNavigate }) {
         )}
 
         {/* Progress Steps Header */}
-        <nav className="csv-steps-bar" aria-label="Import progress">
+        <nav className="csv-steps-bar" data-tour="admin-import-steps" aria-label="Import progress">
           <button
             type="button"
             className={`csv-step-item ${stepIndex === 1 ? 'active' : stepIndex > 1 ? 'completed is-clickable' : ''}`}
@@ -1230,7 +1261,7 @@ export default function CsvImportView({ currentUser, onNavigate }) {
 
         {/* STEP 2: Map Columns & Settings */}
         {step === 'map' && (
-          <div className="csv-step-container">
+          <div className="csv-step-container" data-tour="admin-import-preview">
             {/* File Selected Banner */}
             <div className="csv-file-banner">
               <div className="csv-file-details">

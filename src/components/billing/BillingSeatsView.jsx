@@ -60,15 +60,26 @@ export default function BillingSeatsView({
   currentUser,
   isConversionMode = false,
   onNavigateToUsers,
-  onCompanyUpdated
+  onCompanyUpdated,
+  tourDemoData = null
 }) {
+  const isTourDemo = Boolean(tourDemoData);
+  const demoBilling = isTourDemo ? tourDemoData?.billingDemo || null : null;
   const activeCompanyId = getActiveCompanyId() || currentUser?.company_id;
-  const cachedSnapshot = activeCompanyId ? billingSnapshotCache.get(activeCompanyId) : null;
+  const cachedSnapshot = !isTourDemo && activeCompanyId ? billingSnapshotCache.get(activeCompanyId) : null;
 
-  const [company, setCompany] = useState(() => cachedSnapshot?.company || getActiveCompany());
-  const [activeUsersCount, setActiveUsersCount] = useState(() => cachedSnapshot?.activeUsersCount ?? 0);
-  const [transactions, setTransactions] = useState(() => cachedSnapshot?.transactions || []);
-  const [teamMembers, setTeamMembers] = useState(() => cachedSnapshot?.teamMembers || []);
+  const [company, setCompany] = useState(() =>
+    demoBilling?.company || cachedSnapshot?.company || getActiveCompany()
+  );
+  const [activeUsersCount, setActiveUsersCount] = useState(() =>
+    demoBilling?.activeUsersCount ?? cachedSnapshot?.activeUsersCount ?? 0
+  );
+  const [transactions, setTransactions] = useState(() =>
+    Array.isArray(demoBilling?.transactions) ? demoBilling.transactions : cachedSnapshot?.transactions || []
+  );
+  const [teamMembers, setTeamMembers] = useState(() =>
+    Array.isArray(demoBilling?.teamMembers) ? demoBilling.teamMembers : cachedSnapshot?.teamMembers || []
+  );
   const [memberQuery, setMemberQuery] = useState('');
   const [rosterPage, setRosterPage] = useState(1);
   const [surveySummary, setSurveySummary] = useState(
@@ -80,7 +91,7 @@ export default function BillingSeatsView({
     ? Math.round((surveySummary.wantsToContinueCount / surveySummary.totalResponses) * 100)
     : 100;
 
-  const [isLoading, setIsLoading] = useState(() => !cachedSnapshot);
+  const [isLoading, setIsLoading] = useState(() => !isTourDemo && !cachedSnapshot);
   const [isPaying, setIsPaying] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -110,6 +121,7 @@ export default function BillingSeatsView({
   }, [teamMembers, memberQuery]);
 
   const loadSnapshot = async ({ silent = false } = {}) => {
+    if (isTourDemo) return;
     if (!activeCompanyId) {
       setIsLoading(false);
       return;
@@ -160,6 +172,7 @@ export default function BillingSeatsView({
   };
 
   useEffect(() => {
+    if (isTourDemo) return;
     const cached = activeCompanyId ? billingSnapshotCache.get(activeCompanyId) : null;
     if (cached) {
       setCompany(cached.company || getActiveCompany());
@@ -172,7 +185,7 @@ export default function BillingSeatsView({
     } else {
       loadSnapshot({ silent: false });
     }
-  }, [activeCompanyId]);
+  }, [isTourDemo, activeCompanyId]);
 
   const isExempt = Boolean(company?.is_billing_exempt);
   const billableUsersCount = Math.max(1, activeUsersCount || teamMembers.length || 1);
@@ -201,6 +214,7 @@ export default function BillingSeatsView({
     (!hasPaidBefore || isConversionMode || inRenewalGrace || status === 'past_due' || status === 'expired' || status === 'cancelled');
 
   const handleActivateOrRenew = async () => {
+    if (isTourDemo) return;
     setErrorMsg('');
     setSuccessMsg('');
     setIsPaying(true);
@@ -359,7 +373,7 @@ export default function BillingSeatsView({
             </div>
           </div>
         ) : (
-          <section className="billing-overview-card fade-in-card billing-plan-overview-card" aria-labelledby="billing-plan-heading">
+          <section className="billing-overview-card fade-in-card billing-plan-overview-card" data-tour="billing-plan-card" aria-labelledby="billing-plan-heading">
             <div className="billing-card-header-row">
               <div className="billing-card-title-group">
                 <Users size={18} strokeWidth={1.5} className="billing-card-icon" aria-hidden="true" />
@@ -554,7 +568,7 @@ export default function BillingSeatsView({
             </div>
           </div>
         ) : teamMembers.length > 0 && (
-          <section className="billing-overview-card fade-in-card" aria-labelledby="billing-roster-heading">
+          <section className="billing-overview-card fade-in-card" data-tour="billing-roster-card" aria-labelledby="billing-roster-heading">
             <div className="billing-card-header-row">
               <div className="billing-card-title-group">
                 <Users size={18} strokeWidth={1.5} className="billing-card-icon" aria-hidden="true" />
@@ -736,7 +750,7 @@ export default function BillingSeatsView({
             </div>
           </div>
         ) : (
-          <section className="billing-overview-card fade-in-card" aria-labelledby="billing-ledger-heading">
+          <section className="billing-overview-card fade-in-card" data-tour="billing-invoices-card" aria-labelledby="billing-ledger-heading">
             <div className="billing-card-header-row">
               <div className="billing-card-title-group">
                 <Receipt size={18} strokeWidth={1.5} className="billing-card-icon" aria-hidden="true" />

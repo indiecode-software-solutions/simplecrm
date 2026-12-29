@@ -180,7 +180,8 @@ export default function CalendarView({
   leads = [],
   canViewFollowUps = true,
   followUpScope = 'all',
-  followUpBadgeFilter = { followUpOwnerFilter: 'all', selectedFilterUser: null }
+  followUpBadgeFilter = { followUpOwnerFilter: 'all', selectedFilterUser: null },
+  demoTasks = null
 }) {
   const todayKey = getTodayDateKey();
   const today = new Date();
@@ -205,7 +206,7 @@ export default function CalendarView({
   }, [scheduleView]);
   const [anchorDateKey, setAnchorDateKey] = useState(todayKey);
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
-  const [tasks, setTasks] = useState(() => getCachedTasks());
+  const [tasks, setTasks] = useState(() => (Array.isArray(demoTasks) ? demoTasks : getCachedTasks()));
   const [hydratedLeadsById, setHydratedLeadsById] = useState(() => new Map());
 
   const lastActiveDayIdxRef = useRef(0);
@@ -395,6 +396,10 @@ export default function CalendarView({
   };
 
   useEffect(() => {
+    if (Array.isArray(demoTasks)) {
+      setTasks(demoTasks);
+      return undefined;
+    }
     let mounted = true;
     setTasks(getCachedTasks());
     if (!activeCompanyId) return undefined;
@@ -413,9 +418,17 @@ export default function CalendarView({
       mounted = false;
       unsubscribeFromTaskChanges(taskCh);
     };
-  }, [activeCompanyId]);
+  }, [activeCompanyId, demoTasks]);
 
   useEffect(() => {
+    if (Array.isArray(demoTasks)) {
+      const map = new Map();
+      (leads || []).forEach((l) => {
+        if (l?.id != null) map.set(String(l.id), l);
+      });
+      setHydratedLeadsById(map);
+      return undefined;
+    }
     let mounted = true;
     if (!canViewFollowUps || !activeCompanyId) {
       setHydratedLeadsById(new Map());
@@ -441,7 +454,7 @@ export default function CalendarView({
       mounted = false;
       window.removeEventListener('crm-followups-updated', loadHydratedLeads);
     };
-  }, [canViewFollowUps, activeCompanyId]);
+  }, [canViewFollowUps, activeCompanyId, demoTasks, leads]);
 
   const resolveLeadForFollowUp = (f) => {
     if (!f) return null;
@@ -719,7 +732,7 @@ export default function CalendarView({
   };
 
   const renderAgendaPane = () => (
-    <aside className="cal-agenda-pane">
+    <aside className="cal-agenda-pane" data-tour="cal-agenda">
       <div className="cal-agenda-head">
         <div className="cal-agenda-date-wrap">
           <span className="cal-agenda-date">
@@ -763,7 +776,7 @@ export default function CalendarView({
     const colCount = days.length;
     const gridCols = `var(--cal-axis-w, 64px) repeat(${colCount}, minmax(var(--cal-col-min, 0px), 1fr))`;
     return (
-      <div className={`cal-timegrid-wrap${colCount > 1 ? ' is-week' : ''}`}>
+      <div className={`cal-timegrid-wrap${colCount > 1 ? ' is-week' : ''}`} data-tour="cal-grid">
         <div className="cal-timegrid-scroll">
           <div
             className="cal-timegrid-head"
@@ -1248,7 +1261,7 @@ export default function CalendarView({
       <div className="cal-workspace-card">
         {scheduleView === 'month' && (
           <div className="cal-month-layout">
-            <div className="cal-month-pane">
+            <div className="cal-month-pane" data-tour="cal-grid">
               <div
                 className="cal-month-grid"
                 style={{ '--cal-weeks': Math.ceil(monthCells.length / 7) }}

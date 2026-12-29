@@ -319,7 +319,8 @@ function PillArrayInput({ value = [], onChange, placeholder = "+ add...", disabl
   );
 }
 
-export default function PipelineSettingsView({ currentUser, onConfigureStateChange, pipelineType = 'sales' }) {
+export default function PipelineSettingsView({ currentUser, onConfigureStateChange, pipelineType = 'sales', tourDemoData = null }) {
+  const isTourDemo = Boolean(tourDemoData);
   const activeCompanyId = getActiveCompanyId() || currentUser?.company_id || null;
   const canView = hasPermission(currentUser, 'pipeline', 'view');
   const canEdit = hasPermission(currentUser, 'pipeline', 'edit');
@@ -328,6 +329,11 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
   const cacheKey = pipelineType === 'cold' ? 'crm_cached_pipelines_cold' : 'crm_cached_pipelines';
 
   const [pipelines, setPipelines] = useState(() => {
+    if (isTourDemo && Array.isArray(tourDemoData?.pipelinesList)) {
+      return tourDemoData.pipelinesList.filter((p) =>
+        pipelineType === 'cold' ? p.pipeline_type === 'cold' : p.pipeline_type !== 'cold'
+      );
+    }
     const parsed = readTenantCache(cacheKey, [], activeCompanyId);
     return Array.isArray(parsed) && parsed.length > 0 ? parsed : [];
   });
@@ -362,11 +368,19 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
   // Stage Multi-Selection State (Shift+Click, Select All, Bulk Delete)
   const [selectedStageIds, setSelectedStageIds] = useState(new Set());
   const [lastSelectedStageIndex, setLastSelectedStageIndex] = useState(null);
-  const [allLeads, setAllLeads] = useState([]);
-  const [connectedForms, setConnectedForms] = useState([]);
-  const [usersList, setUsersList] = useState([]);
+  const [allLeads, setAllLeads] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.leads) ? tourDemoData.leads : []
+  );
+  const [connectedForms, setConnectedForms] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.adminDemo?.connectedForms)
+      ? tourDemoData.adminDemo.connectedForms
+      : []
+  );
+  const [usersList, setUsersList] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.usersList) ? tourDemoData.usersList : []
+  );
   const [globalRoutingConfig, setGlobalRoutingConfig] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(() => !isTourDemo);
   const [isSaving, setIsSaving] = useState(false);
   const [toast, setToast] = useState(null);
 
@@ -386,8 +400,14 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
 
   // Stage Automations states
   const [stageAutomations, setStageAutomations] = useState([]);
-  const [waTemplates, setWaTemplates] = useState([]);
-  const [emailTemplates, setEmailTemplates] = useState([]);
+  const [waTemplates, setWaTemplates] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.waTemplates) ? tourDemoData.waTemplates : []
+  );
+  const [emailTemplates, setEmailTemplates] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.adminDemo?.emailTemplates)
+      ? tourDemoData.adminDemo.emailTemplates
+      : []
+  );
 
   // Pipeline Custom Properties states
   const [pipelineProperties, setPipelineProperties] = useState([]);
@@ -523,6 +543,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
 
   // Fetch initial pipelines, leads, forms, users, routing config, and whatsapp templates
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
     const companyId = activeCompanyId;
 
@@ -774,9 +795,11 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
     );
     setRequireDealValue(Boolean(pipe.require_deal_value));
 
-    fetchEmailTemplates().then(tmpls => {
-      if (Array.isArray(tmpls)) setEmailTemplates(tmpls);
-    }).catch(() => { });
+    if (!isTourDemo) {
+      fetchEmailTemplates().then(tmpls => {
+        if (Array.isArray(tmpls)) setEmailTemplates(tmpls);
+      }).catch(() => { });
+    }
 
     // Initialize pipeline-scoped distribution
     // All users in the company are strictly OPT-IN per pipeline.
@@ -888,6 +911,35 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
     setDiscoveryConfig(pipeDiscovery);
     setInitialDiscoveryConfig(pipeDiscovery);
   };
+
+  // Auto-open/switch demo Pipeline Configurator tabs during the Guided Tour
+  useEffect(() => {
+    if (!isTourDemo || pipelineType !== 'sales') return undefined;
+    const stepToTab = {
+      'admin-pipe-config-nav': 'stages',
+      'admin-pipe-stages': 'stages',
+      'admin-pipe-fields': 'fields',
+      'admin-pipe-distribution': 'distribution',
+      'admin-pipe-automations': 'automations'
+    };
+    const handleTourStep = (e) => {
+      const { active, stepId } = e?.detail || {};
+      const targetTab = active ? stepToTab[stepId] : null;
+      if (targetTab) {
+        const demoPipe = pipelines[0];
+        if (!demoPipe) return;
+        if (editingPipelineId !== demoPipe.id) {
+          handleOpenConfigure(demoPipe, targetTab);
+        } else if (configureSubTab !== targetTab) {
+          setConfigureSubTab(targetTab);
+        }
+      } else {
+        setEditingPipelineId(null);
+      }
+    };
+    window.addEventListener('crm-tour-step-change', handleTourStep);
+    return () => window.removeEventListener('crm-tour-step-change', handleTourStep);
+  }, [isTourDemo, pipelineType, pipelines, editingPipelineId, configureSubTab]);
 
   const distributeEvenlyInMultiplesOf5 = (count) => {
     if (count <= 0) return [];
@@ -2804,7 +2856,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
               )}
             </div>
 
-            <div className="pipeline-panel">
+            <div className="pipeline-panel" data-tour={pipelineType === 'sales' ? 'admin-pipelines-list' : undefined}>
               <div className="pipeline-list-head">
                 <span className="pipeline-list-head-cell">
                   {pipelineType === 'cold' ? 'Discovery Pipeline' : 'Pipeline'}
@@ -2917,7 +2969,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
              ============================================================== */
           <div className="pipeline-config-layout">
             {/* Left Contextual Pipeline Sidebar */}
-            <div className="pipeline-config-subnav">
+            <div className="pipeline-config-subnav" data-tour="admin-pipe-config-nav">
               <div className="pipeline-config-identity" ref={pipelineDropdownRef}>
                 <button
                   type="button"
@@ -3048,7 +3100,20 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
             </div>
 
             {/* Right Content Workspace Pane */}
-            <div className="pipeline-config-content">
+            <div
+              className="pipeline-config-content"
+              data-tour={
+                configureSubTab === 'stages'
+                  ? 'admin-pipe-stages'
+                  : configureSubTab === 'fields'
+                    ? 'admin-pipe-fields'
+                    : configureSubTab === 'distribution'
+                      ? 'admin-pipe-distribution'
+                      : configureSubTab === 'automations'
+                        ? 'admin-pipe-automations'
+                        : undefined
+              }
+            >
               {/* Auto-save status indicator for other tabs */}
               {!(configureSubTab === 'setup' || configureSubTab === 'general' || configureSubTab === 'targeting') && (
                 <div className="pipeline-content-actions-fixed">

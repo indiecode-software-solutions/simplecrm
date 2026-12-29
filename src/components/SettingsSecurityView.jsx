@@ -5,7 +5,7 @@ import { canUserManageBilling } from '../lib/permissions';
 import { supabase } from '../lib/supabase';
 import '../styles/leads.css';
 
-export default function SettingsSecurityView({ currentUser, company }) {
+export default function SettingsSecurityView({ currentUser, company, isTourDemo = false }) {
   const email = (currentUser?.email || '').trim();
   const userHasBilling = canUserManageBilling(currentUser, company);
   const accessLabel = currentUser?.role === 'admin'
@@ -22,9 +22,10 @@ export default function SettingsSecurityView({ currentUser, company }) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
-  const [lastSignIn, setLastSignIn] = useState('');
+  const [lastSignIn, setLastSignIn] = useState(() => (isTourDemo ? 'Today, 09:30' : ''));
 
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let active = true;
     supabase.auth.getSession().then(({ data }) => {
       if (!active) return;
@@ -50,7 +51,7 @@ export default function SettingsSecurityView({ currentUser, company }) {
   }, []);
 
   const handleSendOtp = async () => {
-    if (sendingOtp || !email) return;
+    if (isTourDemo || sendingOtp || !email) return;
     setSendingOtp(true);
     setError('');
     setSaved(false);
@@ -70,7 +71,7 @@ export default function SettingsSecurityView({ currentUser, company }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (saving || !email) return;
+    if (isTourDemo || saving || !email) return;
     setError('');
     setSaved(false);
 
@@ -121,7 +122,7 @@ export default function SettingsSecurityView({ currentUser, company }) {
         )}
 
         <form onSubmit={handleSubmit}>
-          <div className="lead-admin-panel lead-admin-panel-overflow security-admin-panel">
+          <div className="lead-admin-panel lead-admin-panel-overflow security-admin-panel" data-tour="settings-security-panel">
             <div
               className="lead-admin-list-head"
               style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 260px) 1fr' }}

@@ -448,7 +448,8 @@ const buildColumnLeadsQuery = ({
   return query.order('created_at', { ascending: false });
 };
 
-const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, pipelineType = 'sales', viewMode = 'leads', isMaximized = false, onToggleMaximize = null, isActive = true }) {
+const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleLaterOn, pipelineType = 'sales', viewMode = 'leads', isMaximized = false, onToggleMaximize = null, isActive = true, tourDemoData = null }) {
+  const isTourDemo = Boolean(tourDemoData);
   const isFollowUpsView = viewMode === 'followups';
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
@@ -470,10 +471,14 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   const cachedLeadsKey = pipelineType === 'cold' ? 'crm_cached_cold_leads' : 'crm_cached_leads';
 
   const [leads, setLeads] = useState(() => {
+    if (isTourDemo && Array.isArray(tourDemoData.leads)) return tourDemoData.leads;
     const parsed = readTenantCache(cachedLeadsKey, [], activeCompanyId);
     return Array.isArray(parsed) && parsed.length > 0 ? parsed : [];
   });
   const [columns, setColumns] = useState(() => {
+    if (isTourDemo && Array.isArray(tourDemoData.pipelinesList?.[0]?.stages)) {
+      return [...tourDemoData.pipelinesList[0].stages].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    }
     const parsed = readTenantCache(pipelineColumnsKey, [], activeCompanyId);
     return Array.isArray(parsed) && parsed.length > 0 ? parsed : [];
   });
@@ -501,6 +506,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   const savedFiltersCacheKey = `crm_leads_filters_v1_${filterUserKey}_${filterViewKey}`;
 
   const readInitialSavedFilters = () => {
+    if (isTourDemo) return {};
     const saved = readTenantCache(savedFiltersCacheKey, null, activeCompanyId);
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
     return saved;
@@ -518,11 +524,12 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     };
   };
 
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(() => !isTourDemo);
   const [skeletonCounts, setSkeletonCounts] = useState(() => Array.from({ length: 4 }, () => Math.floor(Math.random() * 3) + 2));
   const [tableMissing, setTableMissing] = useState(false);
   const [filterType, setFilterType] = useState(() => {
     if (isFollowUpsView) return 'followups';
+    if (isTourDemo) return canViewAllLeads ? 'all' : 'my';
     const saved = readInitialSavedFilters();
     const candidate = saved.filterType;
     if (!canViewAllLeads) {
@@ -560,6 +567,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   const reassignedOwnerDropdownRef = useRef(null);
   const [followUpOwnerFilter, setFollowUpOwnerFilter] = useState(() => {
     if (followUpScope !== 'all') return 'my';
+    if (isTourDemo) return 'all';
     const saved = readInitialSavedFilters();
     const candidate = saved.followUpOwnerFilter;
     if (candidate === 'by_user' && !normalizeSavedUser(saved.selectedFilterUser)) {
@@ -853,7 +861,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
 
   // Persist user filter selections per company, user, and view tab (leads / cold / followups)
   useEffect(() => {
-    if (!activeCompanyId) return;
+    if (isTourDemo || !activeCompanyId) return;
     const compactUser =
       selectedFilterUser && (selectedFilterUser.id || selectedFilterUser.name || selectedFilterUser.email)
         ? {
@@ -1060,8 +1068,14 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   const [isLoadingActivities, setIsLoadingActivities] = useState(false);
 
   // Follow-ups State
-  const [followUps, setFollowUps] = useState(() => (isFollowUpsView ? [] : getStoredFollowUps()));
-  const [isFollowUpsInitialLoading, setIsFollowUpsInitialLoading] = useState(() => isFollowUpsView);
+  const [followUps, setFollowUps] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData.followUps)
+      ? tourDemoData.followUps
+      : isFollowUpsView
+        ? []
+        : getStoredFollowUps()
+  );
+  const [isFollowUpsInitialLoading, setIsFollowUpsInitialLoading] = useState(() => !isTourDemo && isFollowUpsView);
   const [isScheduleFollowUpOpen, setIsScheduleFollowUpOpen] = useState(false);
   const [followUpTargetLead, setFollowUpTargetLead] = useState(null);
   const [isInlineFollowUpOpen, setIsInlineFollowUpOpen] = useState(false);
@@ -1688,6 +1702,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   }, []);
 
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
 
     const loadFollowUps = async (isInitial = false, deletedId = null) => {
@@ -1911,6 +1926,32 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   useEffect(() => {
     if (!isDetailOpen || !selectedLead) return;
 
+    if (isTourDemo) {
+      const demoActs = Array.isArray(tourDemoData?.activities) ? tourDemoData.activities : [];
+      const matching = demoActs.filter(
+        (a) =>
+          (selectedLead.name && String(a.lead_name || '').toLowerCase() === String(selectedLead.name).toLowerCase()) ||
+          (selectedLead.id && a.lead_id === selectedLead.id)
+      );
+      setLeadActivities(
+        matching.length > 0
+          ? matching
+          : [
+              {
+                id: `demo-act-open-${selectedLead.id}`,
+                lead_id: selectedLead.id,
+                lead_name: selectedLead.name,
+                type: 'lead_created',
+                to_stage: columns.find((c) => c.id === selectedLead.stage)?.label || 'New Leads',
+                description: `Lead added via ${selectedLead.source || 'Direct'}`,
+                created_at: selectedLead.created_at || new Date().toISOString()
+              }
+            ]
+      );
+      setIsLoadingActivities(false);
+      return undefined;
+    }
+
     let isMounted = true;
     setIsLoadingActivities(true);
 
@@ -1967,7 +2008,9 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
   const [assigneeDirection, setAssigneeDirection] = useState('down');
 
   // Team members list for assignee dropdown
-  const [teamMembers, setTeamMembers] = useState([]);
+  const [teamMembers, setTeamMembers] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData.usersList) ? tourDemoData.usersList : []
+  );
 
   // Drag and Drop & Auto-scroll State
   const boardRef = useRef(null);
@@ -2257,6 +2300,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
 
   // Multi-Pipeline States
   const [pipelinesList, setPipelinesList] = useState(() => {
+    if (isTourDemo && Array.isArray(tourDemoData.pipelinesList)) return tourDemoData.pipelinesList;
     const parsed = readTenantCache(cachedPipelinesKey, [], activeCompanyId);
     if (Array.isArray(parsed) && parsed.length > 0) {
       const list = pipelineType === 'cold'
@@ -2271,12 +2315,40 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
     }
     return [];
   });
-  const [pipelinesReady, setPipelinesReady] = useState(() => Array.isArray(pipelinesList) && pipelinesList.length > 0);
-  const [activePipelineId, setActivePipelineId] = useState(() => readTenantString(activePipelineIdKey, null, activeCompanyId));
+  const [pipelinesReady, setPipelinesReady] = useState(() => isTourDemo || (Array.isArray(pipelinesList) && pipelinesList.length > 0));
+  const [activePipelineId, setActivePipelineId] = useState(() =>
+    isTourDemo ? tourDemoData.pipelinesList?.[0]?.id || null : readTenantString(activePipelineIdKey, null, activeCompanyId)
+  );
+
+  // Open/close demo Lead Details modal automatically during the Guided Tour
+  useEffect(() => {
+    if (!isTourDemo || isFollowUpsView) return undefined;
+    const handleTourStep = (e) => {
+      const { active, stepId } = e?.detail || {};
+      if (active && stepId === 'leads-detail-modal') {
+        const firstColId = columns[0]?.id;
+        const targetLead =
+          leads.find((l) => l.pipeline_id === activePipelineId && (!firstColId || l.stage === firstColId)) ||
+          leads.find((l) => l.pipeline_id === activePipelineId) ||
+          leads[0] ||
+          null;
+        if (targetLead) {
+          setMorphHasOrigin(false);
+          setSelectedLead(targetLead);
+          setIsDetailOpen(true);
+        }
+      } else {
+        setIsDetailOpen(false);
+        setSelectedLead(null);
+      }
+    };
+    window.addEventListener('crm-tour-step-change', handleTourStep);
+    return () => window.removeEventListener('crm-tour-step-change', handleTourStep);
+  }, [isTourDemo, isFollowUpsView, leads, activePipelineId, columns]);
 
   // Sync saved custom field template labels when switching pipelines
   useEffect(() => {
-    if (!activeCompanyId) return;
+    if (isTourDemo || !activeCompanyId) return;
     const key = `crm_lead_extra_field_labels_${activePipelineId || 'default'}`;
     const saved = readTenantCache(key, [], activeCompanyId);
     if (Array.isArray(saved) && saved.length > 0) {
@@ -2290,7 +2362,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
 
   // Persist custom field label template whenever labels change
   useEffect(() => {
-    if (!activeCompanyId) return;
+    if (isTourDemo || !activeCompanyId) return;
     const labels = Array.from(
       new Set(newLeadExtraFields.map((r) => (r.label || '').trim()).filter(Boolean))
     );
@@ -2354,6 +2426,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
 
   // Fetch dynamic pipelines from Supabase & subscribe to realtime
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
     const companyId = activeCompanyId;
     if (!companyId) {
@@ -2903,6 +2976,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
 
   // Fetch team members from crm_users
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
     const companyId = activeCompanyId;
     if (!companyId) {
@@ -3088,6 +3162,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
 
   // Fallback hydration for any optimistic follow-up without an embedded lead object
   useEffect(() => {
+    if (isTourDemo) return undefined;
     if (!isFollowUpsView || !activeCompanyId || !Array.isArray(followUps) || followUps.length === 0) return;
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     const existingIds = new Set(leads.map((l) => l.id));
@@ -3167,6 +3242,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
 
   // Fetch only the latest 25 leads per column in Supabase (server-side filtered + exact count)
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
     const companyId = activeCompanyId;
     if (!companyId) {
@@ -3472,6 +3548,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
 
   // Subscribe to Realtime Postgres changes independently of pagination filters
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
     const companyId = activeCompanyId;
     if (!companyId) {
@@ -4933,6 +5010,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
       <div
         key={cardReactKey}
         data-lead-id={lead.id}
+        data-tour={isActive && colIndex === 0 && cardIndex === 0 ? (isFollowUpCol ? 'followups-first-card' : 'leads-first-card') : undefined}
         className={`lead-card-item ${generalSettings.compactCards ? 'is-compact' : ''} ${animClass} ${isOpen ? 'has-open-dropdown' : ''} ${draggedLeadId === lead.id ? 'is-dragging' : ''} ${isDragDisabled ? 'no-drag' : ''} ${isCardSelected ? 'is-selected' : ''} ${isMorphHidden ? 'is-morph-hidden' : ''} ${isSearchFocused ? 'is-search-focused' : ''}`}
         draggable={!isDragDisabled}
         onDragStart={isDragDisabled ? undefined : (e) => handleDragStart(e, lead)}
@@ -5193,7 +5271,10 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                 const stageDropdownKey = fu?.id || lead.id;
 
                 return (
-                  <div className="lead-card-followup-btn-group">
+                  <div
+                    className="lead-card-followup-btn-group"
+                    data-tour={isActive && isFollowUpCol && colIndex === 0 && cardIndex === 0 ? 'followups-card-actions' : undefined}
+                  >
                     <button
                       type="button"
                       className={`lead-card-followup-toggle-btn ${isDone ? 'is-done' : 'is-pending'}`}
@@ -5301,7 +5382,11 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
               })()
             ) : (
               /* Custom Stage Dropdown */
-              <div className="lead-card-stage-dropdown-wrap" onClick={(e) => e.stopPropagation()}>
+              <div
+                className="lead-card-stage-dropdown-wrap"
+                data-tour={isActive && !isFollowUpCol && colIndex === 0 && cardIndex === 0 ? 'leads-card-stage' : undefined}
+                onClick={(e) => e.stopPropagation()}
+              >
                 {canEditLead ? (
                   <button
                     type="button"
@@ -5584,14 +5669,18 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
       )}
 
       {/* Top Controls Toolbar */}
-      <div className="leads-toolbar">
+      <div className="leads-toolbar" data-tour={isActive ? (isFollowUpsView ? 'followups-toolbar' : 'leads-toolbar') : undefined}>
         <div className="leads-filters-group">
           {/* Multi-Pipeline Switcher */}
           {!isFollowUpsView && visiblePipelines.length > 1 ? (() => {
             const salesPipes = visiblePipelines.filter((p) => p.pipeline_type !== 'cold');
             const discoveryPipes = visiblePipelines.filter((p) => p.pipeline_type === 'cold');
             return (
-              <div className="leads-filter-dropdown-wrap" ref={pipelineDropdownRef}>
+              <div
+                className="leads-filter-dropdown-wrap"
+                ref={pipelineDropdownRef}
+                data-tour={isActive ? 'leads-pipeline-switcher' : undefined}
+              >
                 <button
                   type="button"
                   className={`lead-filter-dropdown-btn ${isPipelineDropdownOpen ? 'active' : ''}`}
@@ -5662,6 +5751,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
           })() : !isFollowUpsView && visiblePipelines.length === 1 ? (
             <div
               className="lead-filter-dropdown-btn"
+              data-tour={isActive ? 'leads-pipeline-switcher' : undefined}
               style={{ borderColor: 'var(--border-default)', cursor: 'default', background: 'var(--surface-subtle)' }}
               title={isColdPipeline ? 'Assigned Discovery Pipeline' : 'Assigned Pipeline'}
             >
@@ -5678,7 +5768,11 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
 
           {isFollowUpsView ? (
             followUpScope === 'all' ? (
-              <div className="leads-filter-dropdown-wrap" ref={filterDropdownRef}>
+              <div
+                className="leads-filter-dropdown-wrap"
+                ref={filterDropdownRef}
+                data-tour={isActive && isFollowUpsView ? 'followups-owner-filter' : undefined}
+              >
                 <button
                   type="button"
                   className={`lead-filter-dropdown-btn ${isFilterDropdownOpen ? 'active' : ''}`}
@@ -5786,6 +5880,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
             ) : (
               <div
                 className="lead-filter-dropdown-btn"
+                data-tour={isActive && isFollowUpsView ? 'followups-owner-filter' : undefined}
                 style={{ borderColor: 'var(--border-default)', cursor: 'default', background: 'var(--surface-subtle)' }}
                 title="Showing your follow-ups"
               >
@@ -5795,7 +5890,11 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
             )
           ) : (
             <>
-              <div className="leads-filter-dropdown-wrap" ref={filterDropdownRef}>
+              <div
+                className="leads-filter-dropdown-wrap"
+                ref={filterDropdownRef}
+                data-tour={isActive && !isFollowUpsView ? 'leads-owner-filter' : undefined}
+              >
                 <button
                   type="button"
                   className={`lead-filter-dropdown-btn ${isFilterDropdownOpen ? 'active' : ''}`}
@@ -6076,6 +6175,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
           <div
             className={`leads-search-wrapper ${!isFollowUpsView && isSearchDropdownOpen && searchQuery.trim().length >= 2 ? 'is-dropdown-open' : ''}`}
             ref={searchWrapperRef}
+            data-tour={isActive ? (isFollowUpsView ? 'followups-search' : 'leads-search') : undefined}
           >
             <Search size={15} strokeWidth={1.75} className="leads-search-icon" />
             <input
@@ -6188,7 +6288,11 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
 
           {/* Date Range Filter */}
           {!isFollowUpsView && (
-          <div className="lead-date-filter-wrapper" ref={dateDropdownRef}>
+          <div
+            className="lead-date-filter-wrapper"
+            ref={dateDropdownRef}
+            data-tour={isActive && !isFollowUpsView ? 'leads-date-filter' : undefined}
+          >
             <button
               type="button"
               className={`lead-date-filter-btn ${dateFilter !== 'all' ? 'active' : ''}`}
@@ -6281,6 +6385,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
             <button
               type="button"
               className="lead-export-btn"
+              data-tour={isActive && !isFollowUpsView ? 'leads-export' : undefined}
               onClick={handleExportCSV}
               aria-label={`Export filtered ${entityPlural.toLowerCase()} to CSV`}
             >
@@ -6305,6 +6410,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
             <button
               type="button"
               className="lead-create-btn"
+              data-tour={isActive && isFollowUpsView ? 'followups-add-btn' : undefined}
               onClick={() => {
                 setFollowUpTargetLead(null);
                 setIsScheduleFollowUpOpen(true);
@@ -6319,6 +6425,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
               <button
                 type="button"
                 className="lead-create-btn"
+                data-tour={isActive && !isFollowUpsView ? 'leads-add-btn' : undefined}
                 onClick={() => setIsModalOpen(true)}
               >
                 <Plus size={15} strokeWidth={2} />
@@ -7068,6 +7175,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                 return (
                   <div
                     key={col.id}
+                    data-tour={isActive ? `followups-col-${col.id}` : undefined}
                     className="leads-column followups-column"
                   >
                     {/* Column Header */}
@@ -7258,6 +7366,7 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
                   <div
                     key={column.id}
                     data-column-id={column.id}
+                    data-tour={isActive && colIdx === 0 ? 'leads-first-column' : undefined}
                     className={`leads-column ${isTargetColumn ? 'drag-over-column' : ''}`}
                     onDragOver={(e) => handleColumnDragOver(e, column.id)}
                     onDrop={(e) => handleColumnDrop(e, column.id)}
@@ -7716,7 +7825,9 @@ const LeadsView = memo(function LeadsView({ currentUser, onNavigate, onScheduleL
           onRequestDeleteLead={(leadObj) => setLeadToDelete(leadObj)}
           onRequestDeleteFollowUp={(payload) => setFollowUpToDelete(payload)}
           onOpenRescheduleModal={openRescheduleModal}
+          isTourDemo={isTourDemo}
           onRefreshFollowUps={() => {
+            if (isTourDemo) return;
             fetchFollowUps({ includeLead: isFollowUpsView }).then((data) => setFollowUps(data));
           }}
         />

@@ -36,22 +36,32 @@ import '../styles/email.css';
 const DEFAULT_TEMPLATE_BODY =
   'Hi {{name}},\n\nThank you for connecting with us. We have received your inquiry and our team is reviewing your requirements.\n\nBest regards,\nThe Team';
 
-export default function EmailIntegrationView({ currentUser }) {
+export default function EmailIntegrationView({ currentUser, tourDemoData = null }) {
+  const isTourDemo = Boolean(tourDemoData);
+  const demoEmail = isTourDemo ? tourDemoData?.adminDemo?.emailConfig || null : null;
   const apiKeyInputRef = useRef(null);
   const textareaRef = useRef(null);
-  const [config, setConfig] = useState({
-    provider: 'resend',
-    api_key: '',
-    from_name: 'simplecrm',
-    from_email: 'onboarding@resend.dev',
-    reply_to: '',
-    is_connected: false
-  });
-  const [initialConfig, setInitialConfig] = useState(null);
-  const [templates, setTemplates] = useState([]);
-  const [discoveredDomains, setDiscoveredDomains] = useState([]);
+  const [config, setConfig] = useState(() =>
+    demoEmail || {
+      provider: 'resend',
+      api_key: '',
+      from_name: 'simplecrm',
+      from_email: 'onboarding@resend.dev',
+      reply_to: '',
+      is_connected: false
+    }
+  );
+  const [initialConfig, setInitialConfig] = useState(() => demoEmail || null);
+  const [templates, setTemplates] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.adminDemo?.emailTemplates)
+      ? tourDemoData.adminDemo.emailTemplates
+      : []
+  );
+  const [discoveredDomains, setDiscoveredDomains] = useState(() =>
+    isTourDemo ? [{ name: 'acme.com', status: 'verified' }] : []
+  );
   const [isDetectingDomains, setIsDetectingDomains] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(() => !isTourDemo);
   const [isSaving, setIsSaving] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -122,6 +132,7 @@ export default function EmailIntegrationView({ currentUser }) {
 
   // Load configuration & templates
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
     async function loadData() {
       setIsLoading(true);

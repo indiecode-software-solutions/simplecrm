@@ -312,9 +312,13 @@ const INTEGRATION_CHANNELS = [
   }
 ];
 
-export default function MetaIntegrationView({ currentUser }) {
+export default function MetaIntegrationView({ currentUser, tourDemoData = null }) {
+  const isTourDemo = Boolean(tourDemoData);
+  const demoMeta = isTourDemo ? tourDemoData?.adminDemo?.metaConfig || null : null;
+  const demoWa = isTourDemo ? tourDemoData?.adminDemo?.whatsappConfig || null : null;
   const activeCompanyId = getActiveCompanyId() || currentUser?.company_id || null;
   const [config, setConfig] = useState(() => {
+    if (demoMeta) return demoMeta;
     const parsed = readTenantCache('crm_cached_meta_config', null, activeCompanyId);
     if (parsed && typeof parsed === 'object') return parsed;
     return {
@@ -335,21 +339,29 @@ export default function MetaIntegrationView({ currentUser }) {
   });
 
   const [rowId, setRowId] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(() => !isTourDemo);
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState(null);
   const [saveError, setSaveError] = useState('');
 
   // Lead Forms State
   const [forms, setForms] = useState(() => {
+    if (isTourDemo && Array.isArray(tourDemoData?.adminDemo?.connectedForms)) {
+      return tourDemoData.adminDemo.connectedForms;
+    }
     const parsed = readTenantCache('crm_cached_connected_forms', [], activeCompanyId);
     return Array.isArray(parsed) ? parsed : [];
   });
   const [pipelines, setPipelines] = useState(() => {
+    if (isTourDemo && Array.isArray(tourDemoData?.pipelinesList)) {
+      return tourDemoData.pipelinesList;
+    }
     const parsed = readTenantCache('crm_cached_pipelines', [], activeCompanyId);
     return Array.isArray(parsed) ? parsed : [];
   });
-  const [crmUsers, setCrmUsers] = useState([]);
+  const [crmUsers, setCrmUsers] = useState(() =>
+    isTourDemo && Array.isArray(tourDemoData?.usersList) ? tourDemoData.usersList : []
+  );
 
   // 1-Click Facebook OAuth States
   const [isConnectingFb, setIsConnectingFb] = useState(false);
@@ -362,20 +374,19 @@ export default function MetaIntegrationView({ currentUser }) {
   const [fbSuccessBanner, setFbSuccessBanner] = useState('');
 
   // Token Health & Diagnostics
-  const [tokenHealth, setTokenHealth] = useState({
-    status: 'idle', // 'idle' | 'checking' | 'valid' | 'expired' | 'missing'
-    message: '',
-    code: null,
-    name: ''
-  });
+  const [tokenHealth, setTokenHealth] = useState(() =>
+    isTourDemo
+      ? { status: 'valid', message: 'Connected', code: null, name: 'Acme Marketing Page' }
+      : { status: 'idle', message: '', code: null, name: '' }
+  );
   const [isHealthBannerDismissed, setIsHealthBannerDismissed] = useState(false);
 
   // Page Leadgen Webhook Subscription Diagnostics
-  const [webhookStatus, setWebhookStatus] = useState({
-    status: 'idle', // 'idle' | 'checking' | 'subscribed' | 'not_subscribed' | 'error'
-    message: '',
-    isResubscribing: false
-  });
+  const [webhookStatus, setWebhookStatus] = useState(() =>
+    isTourDemo
+      ? { status: 'subscribed', message: 'Active', isResubscribing: false }
+      : { status: 'idle', message: '', isResubscribing: false }
+  );
   const [isSyncingLeads, setIsSyncingLeads] = useState(false);
 
   // Manual Credentials Drawer/Card
@@ -586,6 +597,20 @@ export default function MetaIntegrationView({ currentUser }) {
     setVisitedChannels(prev => prev[activeChannel] ? prev : { ...prev, [activeChannel]: true });
   }, [activeChannel]);
 
+  // Switch integration channel previews automatically during the Guided Tour
+  useEffect(() => {
+    if (!isTourDemo) return undefined;
+    const handleTourStep = (e) => {
+      const { active, stepId } = e?.detail || {};
+      if (!active) return;
+      if (stepId === 'admin-meta-preview') setActiveChannel('facebook');
+      else if (stepId === 'admin-whatsapp-preview') setActiveChannel('whatsapp');
+      else if (stepId === 'admin-email-preview') setActiveChannel('email');
+    };
+    window.addEventListener('crm-tour-step-change', handleTourStep);
+    return () => window.removeEventListener('crm-tour-step-change', handleTourStep);
+  }, [isTourDemo]);
+
   const [isMobileChannelOpen, setIsMobileChannelOpen] = useState(false);
   const mobileChannelRef = useRef(null);
 
@@ -606,13 +631,15 @@ export default function MetaIntegrationView({ currentUser }) {
   }, [isMobileChannelOpen]);
 
   // WhatsApp Cloud API States
-  const [waIsConnected, setWaIsConnected] = useState(false);
-  const [waAccountName, setWaAccountName] = useState('');
-  const [waDisplayNumber, setWaDisplayNumber] = useState('');
-  const [waPhoneId, setWaPhoneId] = useState('');
-  const [waWabaId, setWaWabaId] = useState('');
-  const [waToken, setWaToken] = useState('');
-  const [waTemplates, setWaTemplates] = useState([]);
+  const [waIsConnected, setWaIsConnected] = useState(() => Boolean(demoWa?.is_connected));
+  const [waAccountName, setWaAccountName] = useState(() => demoWa?.account_name || '');
+  const [waDisplayNumber, setWaDisplayNumber] = useState(() => demoWa?.display_number || '');
+  const [waPhoneId, setWaPhoneId] = useState(() => demoWa?.phone_id || '');
+  const [waWabaId, setWaWabaId] = useState(() => demoWa?.waba_id || '');
+  const [waToken, setWaToken] = useState(() => demoWa?.token || '');
+  const [waTemplates, setWaTemplates] = useState(() =>
+    Array.isArray(demoWa?.templates) ? demoWa.templates : []
+  );
   const [previewingWaTemplate, setPreviewingWaTemplate] = useState(null);
   const [isSavingWa, setIsSavingWa] = useState(false);
   const [isTestingWa, setIsTestingWa] = useState(false);
@@ -873,6 +900,7 @@ export default function MetaIntegrationView({ currentUser }) {
   };
 
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
     const companyId = activeCompanyId;
     if (!companyId) {
@@ -2635,7 +2663,7 @@ export default function MetaIntegrationView({ currentUser }) {
       {/* Desktop Full-Featured View (Hidden on mobile <= 900px) */}
       <div className="meta-desktop-full-view">
         {/* Left Vertical Channels Sidebar (Desktop) */}
-        <aside className="meta-sidebar-pane" aria-label="Integration Channels">
+        <aside className="meta-sidebar-pane" data-tour="admin-integrations-sidebar" aria-label="Integration Channels">
           {(() => {
             const activeChIdx = INTEGRATION_CHANNELS.findIndex((c) => c.id === activeChannel);
             return (
@@ -2694,7 +2722,18 @@ export default function MetaIntegrationView({ currentUser }) {
 
         {/* Channels Content Pane */}
         <div className={`meta-content-pane ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'pixel' ? 'fb-ads-pane' : ''}`}>
-          <div className={`meta-inner ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'pixel' ? 'fb-ads-inner' : ''}`}>
+          <div
+            data-tour={
+              activeChannel === 'facebook'
+                ? 'admin-meta-preview'
+                : activeChannel === 'whatsapp'
+                  ? 'admin-whatsapp-preview'
+                  : activeChannel === 'email'
+                    ? 'admin-email-preview'
+                    : undefined
+            }
+            className={`meta-inner ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'pixel' ? 'fb-ads-inner' : ''}`}
+          >
         {activeChannel === 'facebook' && (
           <>
             {/* Master Header */}
@@ -3922,7 +3961,7 @@ export default function MetaIntegrationView({ currentUser }) {
         {/* Email Integration Channel Content (persisted once visited for instant switching) */}
         {visitedChannels.email && (
           <div style={{ display: activeChannel === 'email' ? 'block' : 'none', width: '100%' }}>
-            <EmailIntegrationView currentUser={currentUser} />
+            <EmailIntegrationView currentUser={currentUser} tourDemoData={tourDemoData} />
           </div>
         )}
 

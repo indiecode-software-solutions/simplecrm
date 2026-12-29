@@ -48,29 +48,31 @@ function loadImageMeta(src) {
   });
 }
 
-export default function SettingsProfileView({ currentUser, companyName }) {
+export default function SettingsProfileView({ currentUser, companyName, tourDemoData = null }) {
+  const isTourDemo = Boolean(tourDemoData);
+  const demoProfile = isTourDemo ? tourDemoData?.settingsDemo?.profile || null : null;
   const userId = currentUser?.id;
   const fileInputRef = useRef(null);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !isTourDemo);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
 
-  const [name, setName] = useState(currentUser?.name || '');
-  const [email, setEmail] = useState(currentUser?.email || '');
-  const [personalEmail, setPersonalEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [personalPhone, setPersonalPhone] = useState('');
-  const [jobTitle, setJobTitle] = useState('');
-  const [timezone, setTimezone] = useState('Asia/Kolkata');
-  const [dateOfBirth, setDateOfBirth] = useState('');
-  const [bloodGroup, setBloodGroup] = useState('');
-  const [city, setCity] = useState('');
-  const [stateName, setStateName] = useState('');
-  const [pincode, setPincode] = useState('');
-  const [bio, setBio] = useState('');
-  const [avatarUrl, setAvatarUrl] = useState('');
+  const [name, setName] = useState(() => demoProfile?.name || currentUser?.name || '');
+  const [email, setEmail] = useState(() => demoProfile?.email || currentUser?.email || '');
+  const [personalEmail, setPersonalEmail] = useState(() => demoProfile?.personal_email || '');
+  const [phone, setPhone] = useState(() => demoProfile?.phone || '');
+  const [personalPhone, setPersonalPhone] = useState(() => demoProfile?.personal_phone || '');
+  const [jobTitle, setJobTitle] = useState(() => demoProfile?.job_title || '');
+  const [timezone, setTimezone] = useState(() => demoProfile?.timezone || 'Asia/Kolkata');
+  const [dateOfBirth, setDateOfBirth] = useState(() => demoProfile?.date_of_birth || '');
+  const [bloodGroup, setBloodGroup] = useState(() => demoProfile?.blood_group || '');
+  const [city, setCity] = useState(() => demoProfile?.city || '');
+  const [stateName, setStateName] = useState(() => demoProfile?.state || '');
+  const [pincode, setPincode] = useState(() => demoProfile?.pincode || '');
+  const [bio, setBio] = useState(() => demoProfile?.bio || '');
+  const [avatarUrl, setAvatarUrl] = useState(() => demoProfile?.avatar_url || '');
   const [isTzOpen, setIsTzOpen] = useState(false);
   const [isBgOpen, setIsBgOpen] = useState(false);
   const [isFlipped, setIsFlipped] = useState(false);
@@ -127,6 +129,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
   }, [isTzOpen, isBgOpen]);
 
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let active = true;
     async function load() {
       if (!userId) {
@@ -315,7 +318,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
   };
 
   const handleRemovePhoto = async () => {
-    if (savingPhoto) return;
+    if (isTourDemo || savingPhoto) return;
     setSavingPhoto(true);
     setError('');
     try {
@@ -330,7 +333,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!name.trim() || saving) return;
+    if (isTourDemo || !name.trim() || saving) return;
     setSaving(true);
     setError('');
     setSaved(false);
@@ -880,7 +883,7 @@ export default function SettingsProfileView({ currentUser, companyName }) {
             </form>
 
             {/* Right Side: 3D Flippable ID Card */}
-            <div className="profile-id-wrapper">
+            <div className="profile-id-wrapper" data-tour="settings-profile-id">
               <input
                 ref={fileInputRef}
                 type="file"

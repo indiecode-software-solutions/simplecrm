@@ -81,8 +81,11 @@ function getCaretOffsetFromPoint(x, y) {
   return null;
 }
 
-export default function TodosView({ currentUser }) {
-  const [tasks, setTasks] = useState(() => getCachedTasks());
+export default function TodosView({ currentUser, tourDemoData = null }) {
+  const isTourDemo = Boolean(tourDemoData);
+  const [tasks, setTasks] = useState(() =>
+    Array.isArray(tourDemoData?.todos) ? tourDemoData.todos : getCachedTasks()
+  );
   const [, setColumnVersion] = useState(0);
   const columns = getTaskColumns();
   const [searchQuery, setSearchQuery] = useState('');
@@ -127,6 +130,7 @@ export default function TodosView({ currentUser }) {
 
   // Load tasks + live updates from other sessions/devices
   useEffect(() => {
+    if (isTourDemo) return undefined;
     let isMounted = true;
 
     const loadTasks = async () => {
@@ -151,7 +155,28 @@ export default function TodosView({ currentUser }) {
       window.removeEventListener('crm-pull-refresh', handlePullRefresh);
       unsubscribeFromTaskChanges(channel);
     };
-  }, []);
+  }, [isTourDemo]);
+
+  // Auto-open/close inline Quick Add during the Guided Tour
+  useEffect(() => {
+    if (!isTourDemo) return undefined;
+    const handleTourStep = (e) => {
+      const { active, stepId } = e?.detail || {};
+      if (active && stepId === 'todos-quick-add') {
+        setIsQuickAddOpen(true);
+        setQuickTitle('Confirm Q4 demo slots with team');
+        setQuickPriority('high');
+        setQuickDueKey(todayKey);
+      } else {
+        setIsQuickAddOpen(false);
+        setQuickTitle('');
+        setQuickPriority('medium');
+        setQuickDueKey('');
+      }
+    };
+    window.addEventListener('crm-tour-step-change', handleTourStep);
+    return () => window.removeEventListener('crm-tour-step-change', handleTourStep);
+  }, [isTourDemo, todayKey]);
 
   // Close the card status dropdown on outside click.
   useEffect(() => {
@@ -292,8 +317,10 @@ export default function TodosView({ currentUser }) {
         return next;
       })
     );
-    updateTask(id, changes);
-  }, []);
+    if (!isTourDemo) {
+      updateTask(id, changes);
+    }
+  }, [isTourDemo]);
 
   const handleMove = useCallback(
     (task, targetColumn) => {
@@ -350,10 +377,12 @@ export default function TodosView({ currentUser }) {
       renameCancelledRef.current = false;
       return;
     }
-    const columnId = renamingColumnId;
-    const nextLabel = renameValue;
-    setTaskColumnLabel(columnId, nextLabel);
-    setColumnVersion((v) => v + 1);
+    if (!isTourDemo) {
+      const columnId = renamingColumnId;
+      const nextLabel = renameValue;
+      setTaskColumnLabel(columnId, nextLabel);
+      setColumnVersion((v) => v + 1);
+    }
     setRenamingColumnId(null);
     setRenameValue('');
   };
@@ -371,7 +400,9 @@ export default function TodosView({ currentUser }) {
   };
 
   const handleDeleteTask = (id) => {
-    deleteTask(id);
+    if (!isTourDemo) {
+      deleteTask(id);
+    }
     setTasks((prev) => prev.filter((task) => task.id !== id));
     if (editingTaskId === id) {
       setEditingTaskId(null);
@@ -435,7 +466,7 @@ export default function TodosView({ currentUser }) {
 
   /* ------------------------------- Render -------------------------------- */
 
-  const renderCard = (task) => {
+  const renderCard = (task, isTourFirstCard = false) => {
     const dueInfo = getTaskDueInfo(task.dueDate, todayKey);
     const priority = task.priority || 'medium';
     const showDueBadge = task.completed || dueInfo.tone !== 'none';
@@ -456,6 +487,7 @@ export default function TodosView({ currentUser }) {
     return (
       <article
         key={task.id}
+        data-tour={isTourFirstCard ? 'todos-first-card' : undefined}
         className={`todo-card ${animationClass} ${task.completed ? 'is-done' : ''} ${draggedTaskId === task.id ? 'is-dragging' : ''} ${!task.completed && dueInfo.tone === 'overdue' ? 'is-overdue' : ''} ${isStageMenuOpen ? 'is-stage-menu-open' : ''}`}
         draggable={!isEditing}
         onDragStart={(e) => handleDragStart(e, task)}
@@ -634,15 +666,33 @@ export default function TodosView({ currentUser }) {
     const trimmed = quickTitle.trim();
     if (!trimmed) return;
 
-    const newTask = createTask({
-      title: trimmed,
-      description: '',
-      priority: quickPriority,
-      dueDate: quickDueKey ? dateKeyToIso(quickDueKey) : null,
-      stageId: 'todo',
-      completed: false,
-      currentUser
-    });
+    const newTask = isTourDemo
+      ? {
+          id: `demo-todo-${Date.now()}`,
+          title: trimmed,
+          description: '',
+          stageId: 'todo',
+          priority: quickPriority,
+          dueDate: quickDueKey ? dateKeyToIso(quickDueKey) : null,
+          due_date: quickDueKey || null,
+          completed: false,
+          completedAt: null,
+          createdAt: new Date().toISOString(),
+          createdBy: currentUser?.name || currentUser?.email || 'You',
+          sortOrder: 0,
+          listId: null,
+          leadId: null,
+          leadName: ''
+        }
+      : createTask({
+          title: trimmed,
+          description: '',
+          priority: quickPriority,
+          dueDate: quickDueKey ? dateKeyToIso(quickDueKey) : null,
+          stageId: 'todo',
+          completed: false,
+          currentUser
+        });
 
     setTasks((prev) => [...prev.filter((task) => task.id !== newTask.id), newTask]);
     setQuickTitle('');
@@ -672,14 +722,14 @@ export default function TodosView({ currentUser }) {
 
   return (
     <div className="todo-board-root">
-      <div className="todo-toolbar">
+      <div className="todo-toolbar" data-tour="todos-toolbar">
         <div className="todo-toolbar-title">
           <ListTodo size={15} strokeWidth={1.9} className="todo-toolbar-icon" />
           <span className="todo-toolbar-title-text">To-Do's</span>
           <span className="todo-toolbar-count">{tasks.length}</span>
         </div>
 
-        <div className="todo-search-wrap">
+        <div className="todo-search-wrap" data-tour="todos-search">
           <Search size={15} strokeWidth={1.75} className="todo-search-icon" />
           <input
             type="text"
@@ -705,6 +755,7 @@ export default function TodosView({ currentUser }) {
           <button
             type="button"
             className="todo-toolbar-add-btn"
+            data-tour="todos-add-btn"
             onClick={handleNewTask}
           >
             <Plus size={15} strokeWidth={2.4} />
@@ -735,6 +786,7 @@ export default function TodosView({ currentUser }) {
           return (
             <section
               key={col.id}
+              data-tour={col.id === 'todo' ? 'todos-first-column' : undefined}
               className={`todo-column col-${col.id} ${isTargetColumn ? 'is-drag-over' : ''}`}
               onDragOver={(e) => handleColumnDragOver(e, col.id)}
               onDragLeave={(e) => handleColumnDragLeave(e, col.id)}
@@ -812,7 +864,7 @@ export default function TodosView({ currentUser }) {
 
                 {col.id === 'todo' && isQuickAddOpen && (
                   <div className="todo-quick-add-wrap">
-                    <form className="todo-quick-add-box" onSubmit={handleQuickAddSubmit}>
+                    <form className="todo-quick-add-box" data-tour="todos-quick-add" onSubmit={handleQuickAddSubmit}>
                       <div className="todo-quick-add-body">
                         <input
                           ref={quickInputRef}
@@ -918,7 +970,7 @@ export default function TodosView({ currentUser }) {
                   </div>
                 )}
 
-                {items.map((task) => renderCard(task))}
+                {items.map((task, idx) => renderCard(task, col.id === 'todo' && idx === 0))}
 
                 {items.length === 0 && (
                   <div className="todo-column-empty" role="status" aria-label={COLUMN_EMPTY_LABELS[col.id] || 'No tasks'}>

@@ -98,6 +98,16 @@ import SupportDrawer from './SupportDrawer';
 import AiAssistantWidget from './AiAssistantWidget';
 import WrappedModal from './WrappedModal';
 import CalendarView from './CalendarView';
+import GuidedTourOverlay from './tour/GuidedTourOverlay';
+import { createAcmeDemoData } from '../lib/tourDemoData';
+import { getPhase1TourSteps } from '../lib/tourSteps';
+import {
+  getTourState,
+  isTourDesktopEligible,
+  mergeRemoteTourState,
+  saveTourState,
+  shouldAutoPromptTour
+} from '../lib/tourSettings';
 import PullToRefresh from './common/PullToRefresh';
 import {
   getStoredNotifications,
@@ -135,7 +145,8 @@ export default function DashboardView({
   company: activeCompanyProp = null,
   onCompanyUpdated,
   onUserUpdated,
-  isConversionMode = false
+  isConversionMode = false,
+  isSecurityUpgradeOpen = false
 }) {
   const user = currentUser || {
     name: 'Admin',
@@ -570,10 +581,10 @@ export default function DashboardView({
       const state = window.history.state;
       const current = state && state.tab
         ? {
-            tab: state.tab,
-            adminSub: state.adminSub || 'users',
-            operationsSub: state.operationsSub || 'overview'
-          }
+          tab: state.tab,
+          adminSub: state.adminSub || 'users',
+          operationsSub: state.operationsSub || 'overview'
+        }
         : parseLocation();
       if (isConversionMode) {
         const clampedTab =
@@ -874,6 +885,26 @@ export default function DashboardView({
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [isDealModalOpen, setIsDealModalOpen] = useState(false);
   const [isSubmittingDeal, setIsSubmittingDeal] = useState(false);
+  const [tourPhase, setTourPhase] = useState(null); // null | 'welcome' | 'intro' | 'active' | 'complete'
+  const [isDesktopTourEligible, setIsDesktopTourEligible] = useState(() => isTourDesktopEligible());
+  const [tourPrefsReady, setTourPrefsReady] = useState(false);
+  const tourAutoPromptedRef = useRef(false);
+  const isTourDemoActive =
+    isDesktopTourEligible &&
+    (tourPhase === 'intro' || tourPhase === 'active' || tourPhase === 'complete');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleResize = () => setIsDesktopTourEligible(isTourDesktopEligible());
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    if (!isDesktopTourEligible && tourPhase) {
+      setTourPhase(null);
+    }
+  }, [isDesktopTourEligible, tourPhase]);
 
   // New Deal form states
   const [dealCompany, setDealCompany] = useState('');
@@ -897,7 +928,15 @@ export default function DashboardView({
   // Hydrate synced General settings & read states from the signed-in user's profile + realtime
   useEffect(() => {
     if (!user?.id) return;
-    hydrateUserPreferences(user.id);
+    let isMounted = true;
+    setTourPrefsReady(false);
+    tourAutoPromptedRef.current = false;
+
+    hydrateUserPreferences(user.id).then((res) => {
+      if (isMounted && res?.ok) {
+        setTourPrefsReady(true);
+      }
+    });
 
     const prefsChannel = supabase
       .channel(`user-prefs-${user.id}`)
@@ -914,11 +953,18 @@ export default function DashboardView({
           if (prefs?.waReadMap) {
             applyRemoteWaReadMap(prefs.waReadMap);
           }
+          if (prefs?.onboardingTour) {
+            mergeRemoteTourState(user.id, prefs.onboardingTour);
+            if (getTourState(user.id).status !== 'pending') {
+              setTourPhase((prev) => (prev === 'welcome' ? null : prev));
+            }
+          }
         }
       )
       .subscribe();
 
     return () => {
+      isMounted = false;
       supabase.removeChannel(prefsChannel);
     };
   }, [user?.id]);
@@ -942,7 +988,7 @@ export default function DashboardView({
           mergeRemoteNotifications(data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     const notifChannel = supabase
       .channel(`user-notifs-${activeCompanyId}-${user.id}`)
@@ -992,7 +1038,7 @@ export default function DashboardView({
           );
           try {
             writeTenantCache('simplecrm_notifications', updated.slice(0, 50));
-          } catch {}
+          } catch { }
           window.dispatchEvent(new CustomEvent('crm-notifications-updated', { detail: updated }));
         }
       )
@@ -1010,7 +1056,7 @@ export default function DashboardView({
           const remaining = getStoredNotifications().filter((n) => String(n.id) !== deletedId);
           try {
             writeTenantCache('simplecrm_notifications', remaining.slice(0, 50));
-          } catch {}
+          } catch { }
           window.dispatchEvent(new CustomEvent('crm-notifications-updated', { detail: remaining }));
         }
       )
@@ -1487,18 +1533,144 @@ export default function DashboardView({
     return `₹${num.toLocaleString('en-IN')}`;
   };
 
+  // Virtual "Acme" demo sandbox data (in-memory only, never touches Supabase)
+  const acmeDemoData = useMemo(
+    () => (isTourDemoActive ? createAcmeDemoData(user) : null),
+    [isTourDemoActive, user?.id, user?.name, user?.email, user?.role]
+  );
+
+  const effectiveLeads = acmeDemoData ? acmeDemoData.leads : leads;
+  const effectiveDeals = acmeDemoData ? acmeDemoData.deals : deals;
+  const effectivePipelines = acmeDemoData ? acmeDemoData.pipelinesList : pipelinesList;
+  const effectiveActivities = acmeDemoData ? acmeDemoData.activities : activities;
+  const effectiveFollowUps = acmeDemoData ? acmeDemoData.followUps : sidebarFollowUps;
+  const effectiveWaMessages = acmeDemoData ? acmeDemoData.waMessages : dashboardWaMessages;
+  const effectiveWaReadMap = acmeDemoData ? acmeDemoData.waReadMap : waReadMap;
+  const effectiveUsers = acmeDemoData ? acmeDemoData.usersList : usersList;
+  const effectiveLoadingData = isTourDemoActive ? false : isLoadingData;
+
+  const canViewWorkReports = hasPermission(user, 'work_reports', 'view');
+  const tourSteps = useMemo(
+    () =>
+      getPhase1TourSteps({
+        isMobile: !isDesktopTourEligible,
+        canViewDashboard,
+        canViewLeads,
+        canViewFollowUps,
+        canViewMessages,
+        canViewAnalytics,
+        isAnalyticsGlobal,
+        canViewAdBudget,
+        canViewDashboardDeals,
+        canViewDashboardActivity,
+        canViewWorkReports,
+        hasAdminAccess,
+        isAdmin: user?.role === 'admin',
+        canViewPipelines,
+        canManageBilling,
+        canManageUsers,
+        canManageMeta
+      }),
+    [
+      isDesktopTourEligible,
+      tourPhase,
+      canViewDashboard,
+      canViewLeads,
+      canViewFollowUps,
+      canViewMessages,
+      canViewAnalytics,
+      isAnalyticsGlobal,
+      canViewAdBudget,
+      canViewDashboardDeals,
+      canViewDashboardActivity,
+      canViewWorkReports,
+      hasAdminAccess,
+      user?.role,
+      canViewPipelines,
+      canManageBilling,
+      canManageUsers,
+      canManageMeta
+    ]
+  );
+
+  const startGuidedTour = useCallback(() => {
+    if (!isDesktopTourEligible) return;
+    setShowUserMenu(false);
+    setIsNotifDrawerOpen(false);
+    setIsSupportDrawerOpen(false);
+    if (user?.id && getTourState(user.id).status === 'pending') {
+      saveTourState(user.id, { status: 'dismissed' });
+      pushUserPreferences(user.id);
+    }
+    if (canViewDashboard) {
+      navigateTo('Dashboard');
+    }
+    setTourPhase('intro');
+  }, [isDesktopTourEligible, user?.id, canViewDashboard]);
+
+  const handleDismissTourWelcome = useCallback(() => {
+    saveTourState(user?.id, { status: 'dismissed' });
+    if (user?.id) pushUserPreferences(user.id);
+    setTourPhase(null);
+  }, [user?.id]);
+
+  const handleCompleteTour = useCallback(() => {
+    saveTourState(user?.id, { status: 'completed' });
+    if (user?.id) pushUserPreferences(user.id);
+    setTourPhase('complete');
+  }, [user?.id]);
+
+  const handleExitTour = useCallback(() => {
+    if (tourPhase === 'intro' || tourPhase === 'active') {
+      saveTourState(user?.id, { status: 'dismissed' });
+      if (user?.id) pushUserPreferences(user.id);
+    }
+    setTourPhase(null);
+    if (canViewDashboard) {
+      navigateTo('Dashboard');
+    }
+  }, [tourPhase, user?.id, canViewDashboard]);
+
+  // Auto-prompt first-login Guided Tour on desktop web once remote prefs have hydrated
+  useEffect(() => {
+    if (
+      !isDesktopTourEligible ||
+      !tourPrefsReady ||
+      isLoadingData ||
+      isSecurityUpgradeOpen ||
+      tourAutoPromptedRef.current ||
+      tourPhase ||
+      tourSteps.length === 0
+    ) {
+      return;
+    }
+    if (shouldAutoPromptTour(user?.id, { isConversionMode, isSecurityUpgradeOpen })) {
+      tourAutoPromptedRef.current = true;
+      setTourPhase('welcome');
+    }
+  }, [
+    isDesktopTourEligible,
+    tourPrefsReady,
+    isLoadingData,
+    isSecurityUpgradeOpen,
+    user?.id,
+    isConversionMode,
+    tourPhase,
+    tourSteps.length
+  ]);
+
   // Exclude discovery/cold leads from all dashboard & analytics data measurements
   const coldPipelineIds = useMemo(() => {
     const set = new Set();
-    (pipelinesList || []).forEach((p) => {
+    (effectivePipelines || []).forEach((p) => {
       if (p.pipeline_type === 'cold' && p.id) set.add(p.id);
     });
     return set;
-  }, [pipelinesList]);
+  }, [effectivePipelines]);
 
   const measuredLeads = useMemo(
-    () => (leads || []).filter((l) => l.pipeline_type !== 'cold' && !coldPipelineIds.has(l.pipeline_id)),
-    [leads, coldPipelineIds]
+    () => (effectiveLeads || []).filter((l) => l.pipeline_type !== 'cold' && !coldPipelineIds.has(l.pipeline_id)),
+    [effectiveLeads, coldPipelineIds]
   );
 
   // Scoped leads & deals based on user permissions
@@ -1514,15 +1686,15 @@ export default function DashboardView({
   }, [measuredLeads, isDashboardGlobal, user]);
 
   const scopedDeals = useMemo(() => {
-    if (isDashboardGlobal) return deals;
+    if (isDashboardGlobal) return effectiveDeals;
     const userName = (user.name || '').toLowerCase().trim();
     const userEmail = (user.email || '').toLowerCase().trim();
     const userId = (user.id || '').toLowerCase().trim();
-    return deals.filter((d) => {
+    return effectiveDeals.filter((d) => {
       const assigned = (d.assigned_to || d.assignedTo || d.owner || '').toLowerCase().trim();
       return assigned && (assigned === userName || assigned === userEmail || (userId && assigned === userId));
     });
-  }, [deals, isDashboardGlobal, user]);
+  }, [effectiveDeals, isDashboardGlobal, user]);
 
   // Analytics leads & deals based on analytics permission scope
   const analyticsLeads = useMemo(() => {
@@ -1531,15 +1703,15 @@ export default function DashboardView({
   }, [measuredLeads, scopedLeads, isAnalyticsGlobal]);
 
   const analyticsDeals = useMemo(() => {
-    if (isAnalyticsGlobal) return deals;
+    if (isAnalyticsGlobal) return effectiveDeals;
     return scopedDeals;
-  }, [deals, scopedDeals, isAnalyticsGlobal]);
+  }, [effectiveDeals, scopedDeals, isAnalyticsGlobal]);
 
   // Pipeline metrics computed dynamically from scoped deals and leads with pipeline stage triggers
   const pipelineMetrics = useMemo(() => {
     const wonStageSet = new Set();
     const lostStageSet = new Set();
-    (pipelinesList || []).forEach((p) => {
+    (effectivePipelines || []).forEach((p) => {
       (p.stages || []).forEach((st) => {
         if (!st) return;
         const sId = String(st.id || '').trim().toLowerCase();
@@ -1568,7 +1740,7 @@ export default function DashboardView({
     };
 
     // Use leads as single source of truth for revenue/pipeline value (legacy deals table deprecated)
-    const pipeById = new Map((pipelinesList || []).map((p) => [p.id, p]));
+    const pipeById = new Map((effectivePipelines || []).map((p) => [p.id, p]));
     const totalVal = scopedLeads
       .filter((l) => !isLost(l))
       .reduce((sum, l) => {
@@ -1597,7 +1769,7 @@ export default function DashboardView({
       activeDealsCount: activeCount > 0 ? activeCount : scopedLeads.length,
       winRateFormatted: `${winRate}%`
     };
-  }, [scopedLeads, pipelinesList, activeCompanyProp?.currency]);
+  }, [scopedLeads, effectivePipelines, activeCompanyProp?.currency]);
 
   // Lead conversion metrics computed dynamically from scoped leads
   const conversionMetrics = useMemo(() => {
@@ -1644,8 +1816,8 @@ export default function DashboardView({
 
     // 1. Pipeline Stage Change Activities
     const scopedActivities = isDashboardGlobal
-      ? activities
-      : activities.filter((act) => {
+      ? effectiveActivities
+      : effectiveActivities.filter((act) => {
         const assigned = (act.assigned_to || '').toLowerCase().trim();
         return !assigned || assigned === userName || assigned === userEmail || (userId && assigned === userId);
       });
@@ -1711,7 +1883,7 @@ export default function DashboardView({
 
     // Sort newest first and limit to top 6
     return items.sort((a, b) => b.sortTime - a.sortTime).slice(0, 6);
-  }, [scopedLeads, scopedDeals, activities, isDashboardGlobal, user]);
+  }, [scopedLeads, scopedDeals, effectiveActivities, isDashboardGlobal, user]);
 
   // Lead source label matching AnalyticsView categorization
   const getLeadSourceLabel = useCallback((lead) => {
@@ -1763,7 +1935,7 @@ export default function DashboardView({
     const byEmail = new Map();
     const emailToPhone = new Map();
 
-    (leads || []).forEach((l) => {
+    (effectiveLeads || []).forEach((l) => {
       if (l.id) byId.set(String(l.id), l);
       const cleanP = l.phone ? String(l.phone).replace(/\D/g, '') : '';
       const pKey = cleanP.length >= 10 ? cleanP.slice(-10) : cleanP;
@@ -1778,7 +1950,7 @@ export default function DashboardView({
     const userId = user?.id || user?.email || 'anon';
     const groups = new Map();
 
-    (dashboardWaMessages || []).forEach((msg) => {
+    (effectiveWaMessages || []).forEach((msg) => {
       if (String(msg?.direction || '').toLowerCase() !== 'inbound') return;
 
       let lead = null;
@@ -1818,7 +1990,7 @@ export default function DashboardView({
         groupKey = `msg_${msg.id}`;
       }
 
-      const readAtKey = waReadMap?.[`${userId}:${groupKey}`];
+      const readAtKey = effectiveWaReadMap?.[`${userId}:${groupKey}`];
       const readAtMs = readAtKey ? new Date(readAtKey).getTime() : 0;
       const ts = new Date(msg.created_at || 0).getTime();
       if (!Number.isFinite(ts) || ts <= (Number.isFinite(readAtMs) ? readAtMs : 0)) return;
@@ -1849,7 +2021,7 @@ export default function DashboardView({
     const threads = Array.from(groups.values()).sort((a, b) => b.latestTs - a.latestTs);
     const totalUnread = threads.reduce((sum, t) => sum + t.unreadCount, 0);
     return { threads, totalUnread };
-  }, [canViewMessages, canViewAllMessages, dashboardWaMessages, leads, waReadMap, user]);
+  }, [canViewMessages, canViewAllMessages, effectiveWaMessages, effectiveLeads, effectiveWaReadMap, user]);
 
   const handleOpenLeadFromDashboard = (leadId) => {
     if (!leadId) return;
@@ -1929,6 +2101,8 @@ export default function DashboardView({
   });
   const [adBudgetError, setAdBudgetError] = useState('');
   const isBudgetLoading = isLoadingAdBudget && !adBudget;
+  const effectiveAdBudget = acmeDemoData ? acmeDemoData.adBudget : adBudget;
+  const effectiveBudgetLoading = isTourDemoActive ? false : isBudgetLoading;
 
   const formatCurrency = (val, curr = 'INR') => {
     if (val === null || val === undefined || isNaN(val)) return '—';
@@ -2075,16 +2249,16 @@ export default function DashboardView({
     { key: 'Todos', active: !isMobileMoreOpen && activeTab === 'Todos' },
     showMobileThreeDots
       ? {
-          key: 'More',
-          active:
-            isMobileMoreOpen ||
-            activeTab === 'Settings' ||
-            activeTab === 'Admin' ||
-            activeTab === 'Billing' ||
-            activeTab === 'Messages' ||
-            activeTab === 'Operations' ||
-            toolsList.some((t) => t.name === activeTab)
-        }
+        key: 'More',
+        active:
+          isMobileMoreOpen ||
+          activeTab === 'Settings' ||
+          activeTab === 'Admin' ||
+          activeTab === 'Billing' ||
+          activeTab === 'Messages' ||
+          activeTab === 'Operations' ||
+          toolsList.some((t) => t.name === activeTab)
+      }
       : toolsList.length === 1
         ? { key: 'SingleTool', active: !isMobileMoreOpen && activeTab === toolsList[0].name }
         : null
@@ -2186,7 +2360,7 @@ export default function DashboardView({
       )}
 
       {/* Top Header */}
-      <header className="dashboard-header">
+      <header className="dashboard-header" data-tour="header-bar">
         <div className="header-left-cluster">
           <div
             className="header-brand-wrap"
@@ -2247,13 +2421,14 @@ export default function DashboardView({
             );
           })()}
           {canViewAdBudget && (
-            adBudget ? (
+            effectiveAdBudget ? (
               <div
-                className={`header-meta-budget-chip ${adBudget.statusBadge}`}
+                data-tour="header-ad-budget"
+                className={`header-meta-budget-chip ${effectiveAdBudget.statusBadge}`}
                 onClick={() => {
-                  if (adBudget.isExhausted) {
+                  if (effectiveAdBudget.isExhausted) {
                     window.open(
-                      `https://adsmanager.facebook.com/billing_hub/payment_settings?act=${adBudget.accountId.replace(/^act_/, '')}`,
+                      `https://adsmanager.facebook.com/billing_hub/payment_settings?act=${effectiveAdBudget.accountId.replace(/^act_/, '')}`,
                       '_blank'
                     );
                   } else if (hasAdminAccess) {
@@ -2261,24 +2436,25 @@ export default function DashboardView({
                   }
                 }}
                 title={
-                  adBudget.isExhausted
+                  effectiveAdBudget.isExhausted
                     ? 'Meta Ad Budget Exhausted! Click to top up in Ads Manager'
-                    : `Meta Ad Budget: ${formatCurrency(adBudget.prepaidBalance ?? adBudget.remainingSpendCap ?? adBudget.amountSpent, adBudget.currency)}`
+                    : `Meta Ad Budget: ${formatCurrency(effectiveAdBudget.prepaidBalance ?? effectiveAdBudget.remainingSpendCap ?? effectiveAdBudget.amountSpent, effectiveAdBudget.currency)}`
                 }
               >
                 <span className="chip-dot" />
                 <span className="chip-label-prefix">Ad Budget:</span>
                 <strong>
-                  {formatCurrency(adBudget.prepaidBalance ?? adBudget.remainingSpendCap ?? 0, adBudget.currency)}
+                  {formatCurrency(effectiveAdBudget.prepaidBalance ?? effectiveAdBudget.remainingSpendCap ?? 0, effectiveAdBudget.currency)}
                 </strong>
               </div>
-            ) : (isBudgetLoading && hasConfiguredAdAccount) ? (
+            ) : (effectiveBudgetLoading && hasConfiguredAdAccount) ? (
               <Skeleton width="130px" height="28px" borderRadius="14px" className="header-meta-budget-skeleton" />
             ) : null
           )}
           {canManageBilling && (
             <button
               type="button"
+              data-tour="header-billing"
               className={`header-icon-btn header-billing-btn ${activeTab === 'Billing' ? 'active' : ''}`}
               aria-label="Billing"
               onClick={() => navigateTo('Billing')}
@@ -2290,6 +2466,7 @@ export default function DashboardView({
           )}
           <button
             type="button"
+            data-tour="header-help"
             className="header-icon-btn header-help-btn"
             aria-label="Help & Support"
             onClick={() => setIsSupportDrawerOpen(true)}
@@ -2300,6 +2477,7 @@ export default function DashboardView({
 
           <button
             type="button"
+            data-tour="header-theme"
             className={`header-icon-btn header-theme-toggle-btn ${effectiveTheme === 'dark' ? 'is-dark' : ''}`}
             aria-label={effectiveTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             title={effectiveTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
@@ -2320,6 +2498,7 @@ export default function DashboardView({
 
           <button
             type="button"
+            data-tour="header-notifications"
             className="header-icon-btn"
             aria-label="Notifications"
             onClick={() => {
@@ -2350,6 +2529,7 @@ export default function DashboardView({
                 <>
                   <button
                     type="button"
+                    data-tour="header-user-menu"
                     className="header-user-name-btn"
                     aria-label={user.name || 'Account menu'}
                     title={user.name || undefined}
@@ -2369,6 +2549,17 @@ export default function DashboardView({
                         <div className="dropdown-user-email">{user.email}</div>
                       </div>
                       <div className="dropdown-divider" />
+                      {isDesktopTourEligible && (
+                        <button
+                          type="button"
+                          className="dropdown-signout-btn"
+                          onClick={startGuidedTour}
+                          role="menuitem"
+                        >
+                          <Compass size={14} strokeWidth={1.75} />
+                          <span>Guided Tour</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="dropdown-signout-btn"
@@ -2405,6 +2596,7 @@ export default function DashboardView({
 
         {/* Left Sidebar */}
         <aside
+          data-tour="nav-sidebar"
           className={`dashboard-sidebar-left ${activeTab === 'Admin' || activeTab === 'Operations' || activeTab === 'Settings' ? 'collapsed' : ''}`}
           aria-label="Main Navigation"
           onMouseEnter={isFocusMode ? handleFocusSidebarEnter : undefined}
@@ -2465,6 +2657,7 @@ export default function DashboardView({
                         <li key={item.name}>
                           <button
                             type="button"
+                            data-tour={`nav-tab-${item.name}`}
                             className={`nav-item-btn ${isActive ? 'active' : ''}`}
                             onMouseEnter={() => {
                               setHoverPosIdx(idx);
@@ -2531,6 +2724,7 @@ export default function DashboardView({
               <div className="sidebar-bottom-item">
                 <button
                   type="button"
+                  data-tour="nav-tab-Admin"
                   className={`nav-item-btn ${activeTab === 'Admin' ? 'active' : ''}`}
                   onClick={() => navigateTo('Admin', adminSubTab || 'users')}
                 >
@@ -2639,453 +2833,453 @@ export default function DashboardView({
               {activeTab === 'Dashboard' && (
                 <div className="dashboard-with-activity">
                   <div className="dashboard-main-scroll">
-                <div className="dashboard-columns-container">
-                  {/* Left Column (Pipeline Overview, Lead Conversion, Incoming Leads Today) */}
-                  <div className="dashboard-column">
-                    {/* Card 1: Pipeline Overview (Dynamic) */}
-                    <section className="dashboard-card dash-card-pipeline" aria-label="Pipeline Overview">
-                      <div className="card-header-row">
-                        <div className="card-title-group">
-                          <IndianRupee size={18} strokeWidth={1.5} />
-                          <h2 className="card-title">Pipeline Overview</h2>
-                        </div>
-                        <button type="button" className="card-action-link">Quarter Q4</button>
-                      </div>
-
-                      <div className="metric-tiles-row">
-                        <div className="metric-tile">
-                          <div className="metric-tile-val">
-                            {isLoadingData ? (
-                              <Skeleton width="75px" height="22px" />
-                            ) : (
-                              <span className="fade-in-value">{pipelineMetrics.totalValFormatted}</span>
-                            )}
-                          </div>
-                          <div className="metric-tile-lbl">Total Value</div>
-                        </div>
-                        <div className="metric-tile">
-                          <div className="metric-tile-val">
-                            {isLoadingData ? (
-                              <Skeleton width="38px" height="22px" />
-                            ) : (
-                              <span className="fade-in-value">{pipelineMetrics.activeDealsCount}</span>
-                            )}
-                          </div>
-                          <div className="metric-tile-lbl">Active Deals</div>
-                        </div>
-                        <div className="metric-tile">
-                          <div className="metric-tile-val">
-                            {isLoadingData ? (
-                              <Skeleton width="48px" height="22px" />
-                            ) : (
-                              <span className="fade-in-value">{pipelineMetrics.winRateFormatted}</span>
-                            )}
-                          </div>
-                          <div className="metric-tile-lbl">Win Rate</div>
-                        </div>
-                      </div>
-
-                      <div className="card-buttons-row">
-                        <button
-                          type="button"
-                          className="card-btn-primary"
-                          onClick={() => setIsDealModalOpen(true)}
-                        >
-                          <Plus size={15} strokeWidth={1.5} />
-                          <span>New Deal</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="card-btn-secondary"
-                          onClick={() => navigateTo('Leads')}
-                        >
-                          <span>View Pipeline</span>
-                        </button>
-                      </div>
-                    </section>
-
-                    {/* Card 2: Lead Conversion (Dynamic from Supabase leads) */}
-                    <section className="dashboard-card dash-card-conversion" aria-label="Lead Conversion">
-                      <div className="card-header-row">
-                        <div className="card-title-group">
-                          <UserCheck size={18} strokeWidth={1.5} />
-                          <h2 className="card-title">Lead Conversion</h2>
-                        </div>
-                        <button type="button" className="card-action-link">
-                          {isDashboardGlobal ? 'Company wide' : 'Assigned to me'}
-                        </button>
-                      </div>
-
-                      <div className="conversion-tiles-grid">
-                        {conversionMetrics.map((item) => (
-                          <div key={item.label} className="conversion-tile">
-                            <span className="conversion-tile-lbl">{item.label}</span>
-                            <span className="conversion-tile-val">
-                              {isLoadingData ? (
-                                <Skeleton width="32px" height="20px" />
-                              ) : (
-                                <span className="fade-in-value">{item.count}</span>
-                              )}
-                            </span>
-                            <span className="conversion-tile-sub">{item.sub}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-
-                    {/* Card 3: Incoming Leads Today (Live) */}
-                    {canViewLeads && (
-                      <section className="dashboard-card dash-card-incoming" aria-label="Incoming Leads Today">
-                        <div className="card-header-row">
-                          <div className="card-title-group">
-                            <Inbox size={18} strokeWidth={1.5} />
-                            <h2 className="card-title">Incoming Leads Today</h2>
-                          </div>
-                          <span className={`dash-card-count-pill ${incomingLeadsToday.length > 0 ? 'is-accent' : ''}`}>
-                            {isLoadingData ? '—' : incomingLeadsToday.length}
-                          </span>
-                        </div>
-
-                        <div className="deals-list dash-incoming-leads-list">
-                          {isLoadingData ? (
-                            [1, 2, 3].map((i) => (
-                              <div key={i} className="deal-row-skeleton">
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                  <Skeleton width="130px" height="15px" />
-                                  <Skeleton width="75px" height="11px" />
-                                </div>
-                                <Skeleton width="52px" height="14px" borderRadius="6px" />
-                              </div>
-                            ))
-                          ) : incomingLeadsToday.length > 0 ? (
-                            <>
-                              {incomingLeadsToday.slice(0, 3).map((lead) => (
-                                <button
-                                  key={lead.id}
-                                  type="button"
-                                  className="dash-live-row fade-in-row"
-                                  onClick={() => handleOpenLeadFromDashboard(lead.id)}
-                                >
-                                  <div className="dash-live-row-main">
-                                    <div className="deal-company">{lead.name || 'Unnamed Lead'}</div>
-                                    <div className="deal-stage">{getLeadSourceLabel(lead)}</div>
-                                  </div>
-                                  <div className="dash-live-row-right">
-                                    <span className="dash-live-time">
-                                      {lead.created_at ? formatRelativeTime(lead.created_at) : 'Today'}
-                                    </span>
-                                    <ChevronRight size={14} className="dash-live-chevron" />
-                                  </div>
-                                </button>
-                              ))}
-                              {incomingLeadsToday.length > 3 && (
-                                <button
-                                  type="button"
-                                  className="dash-more-link"
-                                  onClick={() => navigateTo('Leads')}
-                                >
-                                  +{incomingLeadsToday.length - 3} more today
-                                </button>
-                              )}
-                            </>
-                          ) : (
-                            <div className="deals-empty-state dash-incoming-leads-empty">
-                              No new leads today
+                    <div className="dashboard-columns-container">
+                      {/* Left Column (Pipeline Overview, Lead Conversion, Incoming Leads Today) */}
+                      <div className="dashboard-column">
+                        {/* Card 1: Pipeline Overview (Dynamic) */}
+                        <section className="dashboard-card dash-card-pipeline" data-tour="dash-pipeline" aria-label="Pipeline Overview">
+                          <div className="card-header-row">
+                            <div className="card-title-group">
+                              <IndianRupee size={18} strokeWidth={1.5} />
+                              <h2 className="card-title">Pipeline Overview</h2>
                             </div>
-                          )}
-                        </div>
-                      </section>
-                    )}
-                  </div>
-
-                  {/* Right Column (Meta Ad Budget, Unread Messages, Recent Deals) */}
-                  <div className="dashboard-column">
-                    {/* Card 1: Meta Ad Account Budget & Health */}
-                    {canViewAdBudget && (
-                      <section className="dashboard-card dash-card-budget" aria-label="Meta Ad Budget & Status">
-                        <div className="card-header-row">
-                          <div className="card-title-group" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="#1877F2">
-                              <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-                            </svg>
-                            <h2 className="card-title">Meta Ad Budget</h2>
+                            <button type="button" className="card-action-link">Quarter Q4</button>
                           </div>
 
-                          {(hasConfiguredAdAccount || isBudgetLoading) && (
+                          <div className="metric-tiles-row">
+                            <div className="metric-tile">
+                              <div className="metric-tile-val">
+                                {isLoadingData ? (
+                                  <Skeleton width="75px" height="22px" />
+                                ) : (
+                                  <span className="fade-in-value">{pipelineMetrics.totalValFormatted}</span>
+                                )}
+                              </div>
+                              <div className="metric-tile-lbl">Total Value</div>
+                            </div>
+                            <div className="metric-tile">
+                              <div className="metric-tile-val">
+                                {isLoadingData ? (
+                                  <Skeleton width="38px" height="22px" />
+                                ) : (
+                                  <span className="fade-in-value">{pipelineMetrics.activeDealsCount}</span>
+                                )}
+                              </div>
+                              <div className="metric-tile-lbl">Active Deals</div>
+                            </div>
+                            <div className="metric-tile">
+                              <div className="metric-tile-val">
+                                {isLoadingData ? (
+                                  <Skeleton width="48px" height="22px" />
+                                ) : (
+                                  <span className="fade-in-value">{pipelineMetrics.winRateFormatted}</span>
+                                )}
+                              </div>
+                              <div className="metric-tile-lbl">Win Rate</div>
+                            </div>
+                          </div>
+
+                          <div className="card-buttons-row">
                             <button
                               type="button"
-                              className="card-action-link"
-                              onClick={() => loadAdAccountBudget(true)}
-                              disabled={isLoadingAdBudget}
+                              className="card-btn-primary"
+                              onClick={() => setIsDealModalOpen(true)}
                             >
-                              {isLoadingAdBudget ? 'Syncing...' : 'Refresh'}
+                              <Plus size={15} strokeWidth={1.5} />
+                              <span>New Deal</span>
                             </button>
-                          )}
-                        </div>
-
-                        {isBudgetLoading ? (
-                          <>
-                            <div className="metric-tiles-row">
-                              <div className="metric-tile">
-                                <div className="metric-tile-val">
-                                  <Skeleton width="65px" height="22px" />
-                                </div>
-                                <div className="metric-tile-lbl" title="Available Balance">Balance</div>
-                              </div>
-
-                              <div className="metric-tile">
-                                <div className="metric-tile-val">
-                                  <Skeleton width="55px" height="22px" />
-                                </div>
-                                <div className="metric-tile-lbl" title="Today's Spend">Today</div>
-                              </div>
-
-                              <div className="metric-tile">
-                                <div className="metric-tile-val">
-                                  <Skeleton width="65px" height="22px" />
-                                </div>
-                                <div className="metric-tile-lbl" title="Lifetime Spent">Lifetime</div>
-                              </div>
-                            </div>
-
-                            <div className="card-buttons-row">
-                              <Skeleton width="86px" height="34px" borderRadius="8px" />
-                              {hasAdminAccess && <Skeleton width="115px" height="34px" borderRadius="8px" />}
-                            </div>
-                          </>
-                        ) : !adBudget ? (
-                          <>
-                            <div
-                              className="deals-empty-state"
-                              style={{ marginBottom: hasAdminAccess || hasConfiguredAdAccount ? 'var(--spacing-md)' : 0 }}
+                            <button
+                              type="button"
+                              className="card-btn-secondary"
+                              onClick={() => navigateTo('Leads')}
                             >
-                              {hasConfiguredAdAccount
-                                ? (adBudgetError || 'Unable to sync Meta Ad Budget right now')
-                                : 'No Meta Ad Account connected yet'}
+                              <span>View Pipeline</span>
+                            </button>
+                          </div>
+                        </section>
+
+                        {/* Card 2: Lead Conversion (Dynamic from Supabase leads) */}
+                        <section className="dashboard-card dash-card-conversion" data-tour="dash-conversion" aria-label="Lead Conversion">
+                          <div className="card-header-row">
+                            <div className="card-title-group">
+                              <UserCheck size={18} strokeWidth={1.5} />
+                              <h2 className="card-title">Lead Conversion</h2>
                             </div>
-                            {(hasAdminAccess || hasConfiguredAdAccount) && (
-                              <div className="card-buttons-row">
-                                {hasConfiguredAdAccount ? (
-                                  <button
-                                    type="button"
-                                    className="card-btn-primary"
-                                    onClick={() => loadAdAccountBudget(true)}
-                                    disabled={isLoadingAdBudget}
-                                  >
-                                    <span>Retry Sync</span>
-                                  </button>
-                                ) : (
-                                  hasAdminAccess && (
+                            <button type="button" className="card-action-link">
+                              {isDashboardGlobal ? 'Company wide' : 'Assigned to me'}
+                            </button>
+                          </div>
+
+                          <div className="conversion-tiles-grid">
+                            {conversionMetrics.map((item) => (
+                              <div key={item.label} className="conversion-tile">
+                                <span className="conversion-tile-lbl">{item.label}</span>
+                                <span className="conversion-tile-val">
+                                  {isLoadingData ? (
+                                    <Skeleton width="32px" height="20px" />
+                                  ) : (
+                                    <span className="fade-in-value">{item.count}</span>
+                                  )}
+                                </span>
+                                <span className="conversion-tile-sub">{item.sub}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </section>
+
+                        {/* Card 3: Incoming Leads Today (Live) */}
+                        {canViewLeads && (
+                          <section className="dashboard-card dash-card-incoming" data-tour="dash-incoming-leads" aria-label="Incoming Leads Today">
+                            <div className="card-header-row">
+                              <div className="card-title-group">
+                                <Inbox size={18} strokeWidth={1.5} />
+                                <h2 className="card-title">Incoming Leads Today</h2>
+                              </div>
+                              <span className={`dash-card-count-pill ${incomingLeadsToday.length > 0 ? 'is-accent' : ''}`}>
+                                {isLoadingData ? '—' : incomingLeadsToday.length}
+                              </span>
+                            </div>
+
+                            <div className="deals-list dash-incoming-leads-list">
+                              {isLoadingData ? (
+                                [1, 2, 3].map((i) => (
+                                  <div key={i} className="deal-row-skeleton">
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                      <Skeleton width="130px" height="15px" />
+                                      <Skeleton width="75px" height="11px" />
+                                    </div>
+                                    <Skeleton width="52px" height="14px" borderRadius="6px" />
+                                  </div>
+                                ))
+                              ) : incomingLeadsToday.length > 0 ? (
+                                <>
+                                  {incomingLeadsToday.slice(0, 3).map((lead) => (
+                                    <button
+                                      key={lead.id}
+                                      type="button"
+                                      className="dash-live-row fade-in-row"
+                                      onClick={() => handleOpenLeadFromDashboard(lead.id)}
+                                    >
+                                      <div className="dash-live-row-main">
+                                        <div className="deal-company">{lead.name || 'Unnamed Lead'}</div>
+                                        <div className="deal-stage">{getLeadSourceLabel(lead)}</div>
+                                      </div>
+                                      <div className="dash-live-row-right">
+                                        <span className="dash-live-time">
+                                          {lead.created_at ? formatRelativeTime(lead.created_at) : 'Today'}
+                                        </span>
+                                        <ChevronRight size={14} className="dash-live-chevron" />
+                                      </div>
+                                    </button>
+                                  ))}
+                                  {incomingLeadsToday.length > 3 && (
                                     <button
                                       type="button"
-                                      className="card-btn-primary"
+                                      className="dash-more-link"
+                                      onClick={() => navigateTo('Leads')}
+                                    >
+                                      +{incomingLeadsToday.length - 3} more today
+                                    </button>
+                                  )}
+                                </>
+                              ) : (
+                                <div className="deals-empty-state dash-incoming-leads-empty">
+                                  No new leads today
+                                </div>
+                              )}
+                            </div>
+                          </section>
+                        )}
+                      </div>
+
+                      {/* Right Column (Meta Ad Budget, Unread Messages, Recent Deals) */}
+                      <div className="dashboard-column">
+                        {/* Card 1: Meta Ad Account Budget & Health */}
+                        {canViewAdBudget && (
+                          <section className="dashboard-card dash-card-budget" data-tour="dash-ad-budget" aria-label="Meta Ad Budget & Status">
+                            <div className="card-header-row">
+                              <div className="card-title-group" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="#1877F2">
+                                  <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
+                                </svg>
+                                <h2 className="card-title">Meta Ad Budget</h2>
+                              </div>
+
+                              {(hasConfiguredAdAccount || isBudgetLoading) && (
+                                <button
+                                  type="button"
+                                  className="card-action-link"
+                                  onClick={() => loadAdAccountBudget(true)}
+                                  disabled={isLoadingAdBudget}
+                                >
+                                  {isLoadingAdBudget ? 'Syncing...' : 'Refresh'}
+                                </button>
+                              )}
+                            </div>
+
+                            {effectiveBudgetLoading ? (
+                              <>
+                                <div className="metric-tiles-row">
+                                  <div className="metric-tile">
+                                    <div className="metric-tile-val">
+                                      <Skeleton width="65px" height="22px" />
+                                    </div>
+                                    <div className="metric-tile-lbl" title="Available Balance">Balance</div>
+                                  </div>
+
+                                  <div className="metric-tile">
+                                    <div className="metric-tile-val">
+                                      <Skeleton width="55px" height="22px" />
+                                    </div>
+                                    <div className="metric-tile-lbl" title="Today's Spend">Today</div>
+                                  </div>
+
+                                  <div className="metric-tile">
+                                    <div className="metric-tile-val">
+                                      <Skeleton width="65px" height="22px" />
+                                    </div>
+                                    <div className="metric-tile-lbl" title="Lifetime Spent">Lifetime</div>
+                                  </div>
+                                </div>
+
+                                <div className="card-buttons-row">
+                                  <Skeleton width="86px" height="34px" borderRadius="8px" />
+                                  {hasAdminAccess && <Skeleton width="115px" height="34px" borderRadius="8px" />}
+                                </div>
+                              </>
+                            ) : !effectiveAdBudget ? (
+                              <>
+                                <div
+                                  className="deals-empty-state"
+                                  style={{ marginBottom: hasAdminAccess || hasConfiguredAdAccount ? 'var(--spacing-md)' : 0 }}
+                                >
+                                  {hasConfiguredAdAccount
+                                    ? (adBudgetError || 'Unable to sync Meta Ad Budget right now')
+                                    : 'No Meta Ad Account connected yet'}
+                                </div>
+                                {(hasAdminAccess || hasConfiguredAdAccount) && (
+                                  <div className="card-buttons-row">
+                                    {hasConfiguredAdAccount ? (
+                                      <button
+                                        type="button"
+                                        className="card-btn-primary"
+                                        onClick={() => loadAdAccountBudget(true)}
+                                        disabled={isLoadingAdBudget}
+                                      >
+                                        <span>Retry Sync</span>
+                                      </button>
+                                    ) : (
+                                      hasAdminAccess && (
+                                        <button
+                                          type="button"
+                                          className="card-btn-primary"
+                                          onClick={() => navigateTo('Admin', 'integrations')}
+                                        >
+                                          <span>Connect Meta Ads</span>
+                                        </button>
+                                      )
+                                    )}
+                                    {hasConfiguredAdAccount && hasAdminAccess && (
+                                      <button
+                                        type="button"
+                                        className="card-btn-secondary"
+                                        onClick={() => navigateTo('Admin', 'integrations')}
+                                      >
+                                        <span>Meta Settings</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <div className="metric-tiles-row">
+                                  <div className="metric-tile">
+                                    <div className="metric-tile-val">
+                                      <span className="fade-in-value">
+                                        {formatCurrency(effectiveAdBudget?.prepaidBalance ?? effectiveAdBudget?.remainingSpendCap ?? 0, effectiveAdBudget?.currency || 'INR')}
+                                      </span>
+                                    </div>
+                                    <div className="metric-tile-lbl" title="Available Balance">Balance</div>
+                                  </div>
+
+                                  <div className="metric-tile">
+                                    <div className="metric-tile-val">
+                                      <span className="fade-in-value">
+                                        {formatCurrency(effectiveAdBudget?.todayInsights?.spend || 0, effectiveAdBudget?.currency || 'INR')}
+                                      </span>
+                                    </div>
+                                    <div className="metric-tile-lbl" title="Today's Spend">Today</div>
+                                  </div>
+
+                                  <div
+                                    className="metric-tile"
+                                    data-tooltip={effectiveAdBudget?.amountSpent ? `Lifetime: ₹${Math.round(effectiveAdBudget.amountSpent).toLocaleString('en-IN')}` : undefined}
+                                  >
+                                    <div className="metric-tile-val">
+                                      <span className="fade-in-value">
+                                        {formatCompactCurrency(effectiveAdBudget?.amountSpent || 0, effectiveAdBudget?.currency || 'INR')}
+                                      </span>
+                                    </div>
+                                    <div className="metric-tile-lbl" title="Lifetime Spent">Lifetime</div>
+                                  </div>
+                                </div>
+
+                                <div className="card-buttons-row">
+                                  <a
+                                    href={
+                                      adBudget?.accountId
+                                        ? `https://adsmanager.facebook.com/billing_hub/payment_settings?act=${adBudget.accountId.replace(/^act_/, '')}`
+                                        : 'https://adsmanager.facebook.com/'
+                                    }
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="card-btn-primary"
+                                    style={{ textDecoration: 'none' }}
+                                  >
+                                    <span>Top Up</span>
+                                    <ArrowUpRight size={14} />
+                                  </a>
+                                  {hasAdminAccess && (
+                                    <button
+                                      type="button"
+                                      className="card-btn-secondary"
                                       onClick={() => navigateTo('Admin', 'integrations')}
                                     >
-                                      <span>Connect Meta Ads</span>
+                                      <span>Meta Settings</span>
                                     </button>
-                                  )
-                                )}
-                                {hasConfiguredAdAccount && hasAdminAccess && (
-                                  <button
-                                    type="button"
-                                    className="card-btn-secondary"
-                                    onClick={() => navigateTo('Admin', 'integrations')}
-                                  >
-                                    <span>Meta Settings</span>
-                                  </button>
-                                )}
-                              </div>
+                                  )}
+                                </div>
+                              </>
                             )}
-                          </>
-                        ) : (
-                          <>
-                            <div className="metric-tiles-row">
-                              <div className="metric-tile">
-                                <div className="metric-tile-val">
-                                  <span className="fade-in-value">
-                                    {formatCurrency(adBudget?.prepaidBalance ?? adBudget?.remainingSpendCap ?? 0, adBudget?.currency || 'INR')}
-                                  </span>
-                                </div>
-                                <div className="metric-tile-lbl" title="Available Balance">Balance</div>
-                              </div>
+                          </section>
+                        )}
 
-                              <div className="metric-tile">
-                                <div className="metric-tile-val">
-                                  <span className="fade-in-value">
-                                    {formatCurrency(adBudget?.todayInsights?.spend || 0, adBudget?.currency || 'INR')}
-                                  </span>
-                                </div>
-                                <div className="metric-tile-lbl" title="Today's Spend">Today</div>
+                        {/* Card 2: Unread Messages (Live) */}
+                        {canViewMessages && (
+                          <section className="dashboard-card dash-card-unread" data-tour="dash-unread-messages" aria-label="Unread Messages">
+                            <div className="card-header-row">
+                              <div className="card-title-group">
+                                <MessageSquare size={18} strokeWidth={1.5} />
+                                <h2 className="card-title">Unread Messages</h2>
                               </div>
-
-                              <div
-                                className="metric-tile"
-                                data-tooltip={adBudget?.amountSpent ? `Lifetime: ₹${Math.round(adBudget.amountSpent).toLocaleString('en-IN')}` : undefined}
-                              >
-                                <div className="metric-tile-val">
-                                  <span className="fade-in-value">
-                                    {formatCompactCurrency(adBudget?.amountSpent || 0, adBudget?.currency || 'INR')}
-                                  </span>
-                                </div>
-                                <div className="metric-tile-lbl" title="Lifetime Spent">Lifetime</div>
-                              </div>
+                              <span className={`dash-card-count-pill ${unreadMessageData.totalUnread > 0 ? 'is-accent' : ''}`}>
+                                {unreadMessageData.totalUnread}
+                              </span>
                             </div>
 
-                            <div className="card-buttons-row">
-                              <a
-                                href={
-                                  adBudget?.accountId
-                                    ? `https://adsmanager.facebook.com/billing_hub/payment_settings?act=${adBudget.accountId.replace(/^act_/, '')}`
-                                    : 'https://adsmanager.facebook.com/'
-                                }
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="card-btn-primary"
-                                style={{ textDecoration: 'none' }}
-                              >
-                                <span>Top Up</span>
-                                <ArrowUpRight size={14} />
-                              </a>
-                              {hasAdminAccess && (
-                                <button
-                                  type="button"
-                                  className="card-btn-secondary"
-                                  onClick={() => navigateTo('Admin', 'integrations')}
-                                >
-                                  <span>Meta Settings</span>
-                                </button>
+                            <div className="deals-list">
+                              {isLoadingData && dashboardWaMessages.length === 0 ? (
+                                [1, 2, 3].map((i) => (
+                                  <div key={i} className="deal-row-skeleton">
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                      <Skeleton width="120px" height="15px" />
+                                      <Skeleton width="160px" height="11px" />
+                                    </div>
+                                    <Skeleton width="42px" height="18px" borderRadius="10px" />
+                                  </div>
+                                ))
+                              ) : unreadMessageData.threads.length > 0 ? (
+                                <>
+                                  {unreadMessageData.threads.slice(0, 3).map((thread) => (
+                                    <button
+                                      key={thread.id}
+                                      type="button"
+                                      className="dash-live-row fade-in-row"
+                                      onClick={() => handleOpenMessageFromDashboard(thread)}
+                                    >
+                                      <div className="dash-live-row-main">
+                                        <div className="deal-company">{thread.leadName}</div>
+                                        <div className="dash-msg-preview">{thread.latestText}</div>
+                                      </div>
+                                      <div className="dash-live-row-right">
+                                        <span className="dash-live-time">
+                                          {thread.latestAt ? formatRelativeTime(thread.latestAt) : 'New'}
+                                        </span>
+                                        <span className="dash-unread-badge">{thread.unreadCount}</span>
+                                      </div>
+                                    </button>
+                                  ))}
+                                  {unreadMessageData.threads.length > 3 && (
+                                    <button
+                                      type="button"
+                                      className="dash-more-link"
+                                      onClick={() => navigateTo('Messages')}
+                                    >
+                                      +{unreadMessageData.threads.length - 3} more unread
+                                    </button>
+                                  )}
+                                </>
+                              ) : (
+                                <div className="deals-empty-state">
+                                  All caught up — no unread messages
+                                </div>
                               )}
                             </div>
-                          </>
+                          </section>
                         )}
-                      </section>
-                    )}
 
-                    {/* Card 2: Unread Messages (Live) */}
-                    {canViewMessages && (
-                      <section className="dashboard-card dash-card-unread" aria-label="Unread Messages">
-                        <div className="card-header-row">
-                          <div className="card-title-group">
-                            <MessageSquare size={18} strokeWidth={1.5} />
-                            <h2 className="card-title">Unread Messages</h2>
-                          </div>
-                          <span className={`dash-card-count-pill ${unreadMessageData.totalUnread > 0 ? 'is-accent' : ''}`}>
-                            {unreadMessageData.totalUnread}
-                          </span>
-                        </div>
-
-                        <div className="deals-list">
-                          {isLoadingData && dashboardWaMessages.length === 0 ? (
-                            [1, 2, 3].map((i) => (
-                              <div key={i} className="deal-row-skeleton">
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                  <Skeleton width="120px" height="15px" />
-                                  <Skeleton width="160px" height="11px" />
-                                </div>
-                                <Skeleton width="42px" height="18px" borderRadius="10px" />
+                        {/* Card 3: Recent Deals (Dynamic) */}
+                        {canViewDashboardDeals && (
+                          <section className="dashboard-card dash-card-deals" data-tour="dash-recent-deals" aria-label="Recent Deals">
+                            <div className="card-header-row">
+                              <div className="card-title-group">
+                                <Briefcase size={18} strokeWidth={1.5} />
+                                <h2 className="card-title">Recent Deals</h2>
                               </div>
-                            ))
-                          ) : unreadMessageData.threads.length > 0 ? (
-                            <>
-                              {unreadMessageData.threads.slice(0, 3).map((thread) => (
+                              <span className="card-action-link" style={{ cursor: 'default' }}>
+                                {isDashboardGlobal ? 'Company wide' : 'Assigned to me'}
+                              </span>
+                            </div>
+
+                            <div className="filter-tabs-row" role="tablist">
+                              {['Today', 'This Week', 'This Month'].map((tab) => (
                                 <button
-                                  key={thread.id}
+                                  key={tab}
                                   type="button"
-                                  className="dash-live-row fade-in-row"
-                                  onClick={() => handleOpenMessageFromDashboard(thread)}
+                                  role="tab"
+                                  className={`filter-tab-btn ${dealFilter === tab ? 'active' : ''}`}
+                                  onClick={() => setDealFilter(tab)}
                                 >
-                                  <div className="dash-live-row-main">
-                                    <div className="deal-company">{thread.leadName}</div>
-                                    <div className="dash-msg-preview">{thread.latestText}</div>
-                                  </div>
-                                  <div className="dash-live-row-right">
-                                    <span className="dash-live-time">
-                                      {thread.latestAt ? formatRelativeTime(thread.latestAt) : 'New'}
-                                    </span>
-                                    <span className="dash-unread-badge">{thread.unreadCount}</span>
-                                  </div>
+                                  {tab}
                                 </button>
                               ))}
-                              {unreadMessageData.threads.length > 3 && (
-                                <button
-                                  type="button"
-                                  className="dash-more-link"
-                                  onClick={() => navigateTo('Messages')}
-                                >
-                                  +{unreadMessageData.threads.length - 3} more unread
-                                </button>
+                            </div>
+
+                            <div className="deals-list">
+                              {isLoadingData ? (
+                                [1, 2, 3].map((i) => (
+                                  <div key={i} className="deal-row-skeleton">
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                      <Skeleton width="130px" height="15px" />
+                                      <Skeleton width="75px" height="11px" />
+                                    </div>
+                                    <Skeleton width="68px" height="20px" borderRadius="10px" />
+                                  </div>
+                                ))
+                              ) : filteredDeals.length > 0 ? (
+                                filteredDeals.map((deal) => (
+                                  <div key={deal.id || deal.company} className="deal-row fade-in-row">
+                                    <div>
+                                      <div className="deal-company">{deal.company}</div>
+                                      <div className="deal-stage">{deal.stage}</div>
+                                    </div>
+                                    <div className="deal-value">{formatINR(deal.value)}</div>
+                                  </div>
+                                ))
+                              ) : (
+                                <div className="deals-empty-state">
+                                  No deals recorded for {dealFilter.toLowerCase()}
+                                </div>
                               )}
-                            </>
-                          ) : (
-                            <div className="deals-empty-state">
-                              All caught up — no unread messages
                             </div>
-                          )}
-                        </div>
-                      </section>
-                    )}
-
-                    {/* Card 3: Recent Deals (Dynamic) */}
-                    {canViewDashboardDeals && (
-                      <section className="dashboard-card dash-card-deals" aria-label="Recent Deals">
-                        <div className="card-header-row">
-                          <div className="card-title-group">
-                            <Briefcase size={18} strokeWidth={1.5} />
-                            <h2 className="card-title">Recent Deals</h2>
-                          </div>
-                          <span className="card-action-link" style={{ cursor: 'default' }}>
-                            {isDashboardGlobal ? 'Company wide' : 'Assigned to me'}
-                          </span>
-                        </div>
-
-                        <div className="filter-tabs-row" role="tablist">
-                          {['Today', 'This Week', 'This Month'].map((tab) => (
-                            <button
-                              key={tab}
-                              type="button"
-                              role="tab"
-                              className={`filter-tab-btn ${dealFilter === tab ? 'active' : ''}`}
-                              onClick={() => setDealFilter(tab)}
-                            >
-                              {tab}
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="deals-list">
-                          {isLoadingData ? (
-                            [1, 2, 3].map((i) => (
-                              <div key={i} className="deal-row-skeleton">
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                  <Skeleton width="130px" height="15px" />
-                                  <Skeleton width="75px" height="11px" />
-                                </div>
-                                <Skeleton width="68px" height="20px" borderRadius="10px" />
-                              </div>
-                            ))
-                          ) : filteredDeals.length > 0 ? (
-                            filteredDeals.map((deal) => (
-                              <div key={deal.id || deal.company} className="deal-row fade-in-row">
-                                <div>
-                                  <div className="deal-company">{deal.company}</div>
-                                  <div className="deal-stage">{deal.stage}</div>
-                                </div>
-                                <div className="deal-value">{formatINR(deal.value)}</div>
-                              </div>
-                            ))
-                          ) : (
-                            <div className="deals-empty-state">
-                              No deals recorded for {dealFilter.toLowerCase()}
-                            </div>
-                          )}
-                        </div>
-                      </section>
-                    )}
-                  </div>
-                </div>
+                          </section>
+                        )}
+                      </div>
+                    </div>
                   </div>
                   {canViewDashboardActivity && (
-                    <aside className="dashboard-sidebar-right" aria-label="Recent CRM Activity Feed">
+                    <aside className="dashboard-sidebar-right" data-tour="dash-activity" aria-label="Recent CRM Activity Feed">
                       <div className="right-sidebar-title-row">
                         <Activity size={18} strokeWidth={1.5} />
                         <h2 className="right-sidebar-title">Recent Activity</h2>
@@ -3132,22 +3326,24 @@ export default function DashboardView({
                 <AnalyticsView
                   leads={analyticsLeads}
                   deals={analyticsDeals}
-                  users={usersList}
-                  pipelines={pipelinesList}
-                  activities={activities}
-                  isLoading={isLoadingData}
+                  users={effectiveUsers}
+                  pipelines={effectivePipelines}
+                  activities={effectiveActivities}
+                  isLoading={effectiveLoadingData}
                   isGlobal={isAnalyticsGlobal}
                   currentUser={user}
                   canViewAdBudget={canViewAdBudget}
-                  adBudget={adBudget}
-                  isLoadingAdBudget={isLoadingAdBudget}
+                  adBudget={effectiveAdBudget}
+                  isLoadingAdBudget={effectiveBudgetLoading}
                   onNavigate={navigateTo}
                 />
               )}
               {activeTab === 'Messages' && (
                 <MessagesView
+                  key={isTourDemoActive ? 'tour-demo-messages' : 'live-messages'}
                   currentUser={user}
-                  usersList={usersList}
+                  usersList={effectiveUsers}
+                  tourDemoData={acmeDemoData}
                   onNavigateToLead={(leadId) => {
                     navigateTo('Leads');
                     setTimeout(() => {
@@ -3164,17 +3360,24 @@ export default function DashboardView({
                 <CalendarView
                   user={user}
                   activeCompanyId={activeCompanyId}
-                  followUps={sidebarFollowUps}
-                  leads={leads}
+                  followUps={effectiveFollowUps}
+                  leads={effectiveLeads}
                   canViewFollowUps={canViewFollowUps}
                   followUpScope={followUpScope}
                   followUpBadgeFilter={followUpBadgeFilter}
+                  demoTasks={acmeDemoData?.todos || null}
                 />
               )}
-              {activeTab === 'Todos' && <TodosView currentUser={user} />}
+              {activeTab === 'Todos' && (
+                <TodosView
+                  key={isTourDemoActive ? 'tour-demo-todos' : 'live-todos'}
+                  currentUser={user}
+                  tourDemoData={acmeDemoData}
+                />
+              )}
               {activeTab === 'Settings' && (
                 <div className="settings-workspace-layout">
-                  <div className="settings-subnav-pane">
+                  <div className="settings-subnav-pane" data-tour="settings-subnav">
                     {(() => {
                       const isNativeMobile = Capacitor.isNativePlatform();
                       const settingsItems = [
@@ -3220,6 +3423,7 @@ export default function DashboardView({
                               <li key={sub.id} className={`settings-subnav-item ${sub.desktopOnly ? 'is-desktop-only' : ''}`}>
                                 <button
                                   type="button"
+                                  data-tour={`settings-tab-${sub.id}`}
                                   className={`settings-subnav-btn ${settingsSubTab === sub.id ? 'active' : ''}`}
                                   onMouseEnter={() => {
                                     setSubHoverPosIdx(idx);
@@ -3245,19 +3449,52 @@ export default function DashboardView({
                   </div>
                   <div key={settingsSubTab} className="settings-content-pane tab-pane-animated">
                     {settingsSubTab === 'general' ? (
-                      <SettingsGeneralView currentUser={user} />
+                      <SettingsGeneralView
+                        key={isTourDemoActive ? 'tour-demo-settings-general' : 'live-settings-general'}
+                        currentUser={user}
+                        isTourDemo={isTourDemoActive}
+                      />
                     ) : settingsSubTab === 'profile' ? (
-                      <SettingsProfileView currentUser={user} companyName={activeCompanyProp?.name} />
+                      <SettingsProfileView
+                        key={isTourDemoActive ? 'tour-demo-settings-profile' : 'live-settings-profile'}
+                        currentUser={user}
+                        companyName={isTourDemoActive ? 'Acme' : activeCompanyProp?.name}
+                        tourDemoData={acmeDemoData}
+                      />
                     ) : settingsSubTab === 'templates' ? (
-                      <SettingsTemplatesView currentUser={user} />
+                      <SettingsTemplatesView
+                        key={isTourDemoActive ? 'tour-demo-settings-templates' : 'live-settings-templates'}
+                        currentUser={user}
+                        tourDemoData={acmeDemoData}
+                      />
                     ) : settingsSubTab === 'security' ? (
-                      <SettingsSecurityView currentUser={user} company={activeCompanyProp} />
+                      <SettingsSecurityView
+                        key={isTourDemoActive ? 'tour-demo-settings-security' : 'live-settings-security'}
+                        currentUser={user}
+                        company={isTourDemoActive ? acmeDemoData.company : activeCompanyProp}
+                        isTourDemo={isTourDemoActive}
+                      />
                     ) : settingsSubTab === 'recycle-bin' ? (
-                      Capacitor.isNativePlatform()
-                        ? <SettingsProfileView currentUser={user} companyName={activeCompanyProp?.name} />
-                        : <SettingsRecycleBinView currentUser={user} />
+                      Capacitor.isNativePlatform() ? (
+                        <SettingsProfileView
+                          key={isTourDemoActive ? 'tour-demo-settings-profile-fb' : 'live-settings-profile-fb'}
+                          currentUser={user}
+                          companyName={isTourDemoActive ? 'Acme' : activeCompanyProp?.name}
+                          tourDemoData={acmeDemoData}
+                        />
+                      ) : (
+                        <SettingsRecycleBinView
+                          key={isTourDemoActive ? 'tour-demo-settings-recycle' : 'live-settings-recycle'}
+                          currentUser={user}
+                          tourDemoData={acmeDemoData}
+                        />
+                      )
                     ) : (
-                      <SettingsDailyReportView currentUser={user} />
+                      <SettingsDailyReportView
+                        key={isTourDemoActive ? 'tour-demo-settings-reports' : 'live-settings-reports'}
+                        currentUser={user}
+                        tourDemoData={acmeDemoData}
+                      />
                     )}
                   </div>
                 </div>
@@ -3269,6 +3506,7 @@ export default function DashboardView({
                     const isSettingsSubnavCollapsed = ((adminSubTab === 'stages' || adminSubTab === 'discovery' || adminSubTab === 'cold_engine') && isPipelineConfiguring) || adminSubTab === 'integrations' || adminSubTab === 'meta';
                     return (
                       <div
+                        data-tour="admin-subnav"
                         className={`settings-subnav-pane ${isSettingsSubnavCollapsed ? 'settings-subnav-collapsed' : ''}`}
                       >
                         {(() => {
@@ -3316,6 +3554,7 @@ export default function DashboardView({
                                   <li key={sub.id}>
                                     <button
                                       type="button"
+                                      data-tour={`admin-tab-${sub.id}`}
                                       className={`settings-subnav-btn ${(adminSubTab === sub.id || (sub.id === 'discovery' && adminSubTab === 'cold_engine')) ? 'active' : ''}`}
                                       onMouseEnter={() => {
                                         if (subDisabled) return;
@@ -3349,40 +3588,63 @@ export default function DashboardView({
                   <div key={adminSubTab} className="settings-content-pane tab-pane-animated">
                     {adminSubTab === 'users' && (canManageUsers || user.role === 'admin') && (
                       <AdminUsersView
+                        key={isTourDemoActive ? 'tour-demo-admin-users' : 'live-admin-users'}
                         currentUser={user}
+                        tourDemoData={acmeDemoData}
                         onLogout={onLogout}
                         onNavigateToBilling={canManageBilling ? () => navigateTo('Billing') : undefined}
                         onCurrentUserUpdated={handleCurrentUserUpdated}
                       />
                     )}
                     {adminSubTab === 'import' && user.role === 'admin' && (
-                      <CsvImportView currentUser={user} onNavigate={navigateTo} />
+                      <CsvImportView
+                        key={isTourDemoActive ? 'tour-demo-admin-import' : 'live-admin-import'}
+                        currentUser={user}
+                        tourDemoData={acmeDemoData}
+                        onNavigate={navigateTo}
+                      />
                     )}
                     {(adminSubTab === 'integrations' || adminSubTab === 'meta') && (canManageMeta || user.role === 'admin') && (
-                      <MetaIntegrationView currentUser={user} />
+                      <MetaIntegrationView
+                        key={isTourDemoActive ? 'tour-demo-admin-integrations' : 'live-admin-integrations'}
+                        currentUser={user}
+                        tourDemoData={acmeDemoData}
+                      />
                     )}
                     {adminSubTab === 'stages' && (
                       <PipelineSettingsView
+                        key={isTourDemoActive ? 'tour-demo-admin-pipelines' : 'live-admin-pipelines'}
                         currentUser={user}
+                        tourDemoData={acmeDemoData}
                         pipelineType="sales"
                         onConfigureStateChange={setIsPipelineConfiguring}
                       />
                     )}
                     {(adminSubTab === 'discovery' || adminSubTab === 'cold_engine') && (
                       <PipelineSettingsView
+                        key={isTourDemoActive ? 'tour-demo-admin-discovery' : 'live-admin-discovery'}
                         currentUser={user}
+                        tourDemoData={acmeDemoData}
                         pipelineType="cold"
                         onConfigureStateChange={setIsPipelineConfiguring}
                       />
                     )}
-                    {adminSubTab === 'backups' && user.role === 'admin' && <BackupsView currentUser={user} />}
+                    {adminSubTab === 'backups' && user.role === 'admin' && (
+                      <BackupsView
+                        key={isTourDemoActive ? 'tour-demo-admin-backups' : 'live-admin-backups'}
+                        currentUser={user}
+                        tourDemoData={acmeDemoData}
+                      />
+                    )}
                   </div>
                 </div>
               )}
 
               {activeTab === 'Billing' && canManageBilling && (
                 <BillingSeatsView
+                  key={isTourDemoActive ? 'tour-demo-billing' : 'live-billing'}
                   currentUser={user}
+                  tourDemoData={acmeDemoData}
                   isConversionMode={isConversionMode}
                   onNavigateToUsers={(canManageUsers || user.role === 'admin') ? () => navigateTo('Admin', 'users') : undefined}
                   onCompanyUpdated={onCompanyUpdated}
@@ -3404,9 +3666,9 @@ export default function DashboardView({
           {canViewLeads && (hasVisitedLeads || activeTab === 'Leads') && (
             <div
               className="leads-keepalive-pane"
-              aria-hidden={activeTab !== 'Leads'}
+              aria-hidden={activeTab !== 'Leads' || isTourDemoActive}
               style={{
-                display: activeTab === 'Leads' ? 'flex' : 'none',
+                display: activeTab === 'Leads' && !isTourDemoActive ? 'flex' : 'none',
                 width: '100%',
                 height: '100%',
                 flex: 1,
@@ -3416,7 +3678,7 @@ export default function DashboardView({
             >
               <LeadsView
                 key={`leads-view-${activeCompanyId || 'default'}`}
-                isActive={activeTab === 'Leads'}
+                isActive={activeTab === 'Leads' && !isTourDemoActive}
                 currentUser={user}
                 onNavigate={stableNavigateTo}
                 onScheduleLaterOn={stableScheduleLaterOn}
@@ -3427,13 +3689,36 @@ export default function DashboardView({
             </div>
           )}
 
+          {/* Read-safe Demo Leads View during Guided Tour */}
+          {isTourDemoActive && canViewLeads && activeTab === 'Leads' && (
+            <div
+              className="leads-keepalive-pane"
+              style={{
+                display: 'flex',
+                width: '100%',
+                height: '100%',
+                flex: 1,
+                minHeight: 0,
+                flexDirection: 'column'
+              }}
+            >
+              <LeadsView
+                key="tour-demo-leads"
+                isActive
+                currentUser={user}
+                viewMode="leads"
+                tourDemoData={acmeDemoData}
+              />
+            </div>
+          )}
+
           {/* Persistent Follow-ups Tab: keeps board mounted once visited for instant 0ms switching + live Realtime */}
           {canViewFollowUps && (hasVisitedFollowUps || activeTab === 'FollowUps') && (
             <div
               className="leads-keepalive-pane"
-              aria-hidden={activeTab !== 'FollowUps'}
+              aria-hidden={activeTab !== 'FollowUps' || isTourDemoActive}
               style={{
-                display: activeTab === 'FollowUps' ? 'flex' : 'none',
+                display: activeTab === 'FollowUps' && !isTourDemoActive ? 'flex' : 'none',
                 width: '100%',
                 height: '100%',
                 flex: 1,
@@ -3443,13 +3728,36 @@ export default function DashboardView({
             >
               <LeadsView
                 key={`followups-view-${activeCompanyId || 'default'}`}
-                isActive={activeTab === 'FollowUps'}
+                isActive={activeTab === 'FollowUps' && !isTourDemoActive}
                 currentUser={user}
                 onNavigate={stableNavigateTo}
                 onScheduleLaterOn={stableScheduleLaterOn}
                 viewMode="followups"
                 isMaximized={isLeadsMaximized}
                 onToggleMaximize={stableToggleLeadsMaximize}
+              />
+            </div>
+          )}
+
+          {/* Read-safe Demo Follow-ups View during Guided Tour */}
+          {isTourDemoActive && canViewFollowUps && activeTab === 'FollowUps' && (
+            <div
+              className="leads-keepalive-pane"
+              style={{
+                display: 'flex',
+                width: '100%',
+                height: '100%',
+                flex: 1,
+                minHeight: 0,
+                flexDirection: 'column'
+              }}
+            >
+              <LeadsView
+                key="tour-demo-followups"
+                isActive
+                currentUser={user}
+                viewMode="followups"
+                tourDemoData={acmeDemoData}
               />
             </div>
           )}
@@ -3743,138 +4051,138 @@ export default function DashboardView({
             '--nav-active-index': Math.max(0, mobileBottomNavActiveIndex)
           }}
         >
-        {mobileBottomNavActiveIndex >= 0 && (
-          <span className="mobile-nav-active-pill" aria-hidden="true" />
-        )}
-        {/* 1. Dashboard */}
-        <button
-          type="button"
-          aria-label="Dashboard"
-          disabled={isConversionMode}
-          style={isConversionMode ? { opacity: 0.35 } : undefined}
-          className={`mobile-nav-cell ${!isMobileMoreOpen && (activeTab === 'Dashboard' || activeTab === 'Analytics') ? 'active' : ''}`}
-          onClick={() => {
-            setIsMobileActivityOpen(false);
-            setIsMobileMoreOpen(false);
-            navigateTo('Dashboard');
-          }}
-        >
-          <div className="mobile-nav-icon-wrap">
-            <LayoutDashboard size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && (activeTab === 'Dashboard' || activeTab === 'Analytics') ? 'currentColor' : 'none'} />
-          </div>
-        </button>
-
-        {/* 2. Leads */}
-        {canViewLeads && (
+          {mobileBottomNavActiveIndex >= 0 && (
+            <span className="mobile-nav-active-pill" aria-hidden="true" />
+          )}
+          {/* 1. Dashboard */}
           <button
             type="button"
-            aria-label="Leads"
+            aria-label="Dashboard"
             disabled={isConversionMode}
             style={isConversionMode ? { opacity: 0.35 } : undefined}
-            className={`mobile-nav-cell ${!isMobileMoreOpen && activeTab === 'Leads' ? 'active' : ''}`}
+            className={`mobile-nav-cell ${!isMobileMoreOpen && (activeTab === 'Dashboard' || activeTab === 'Analytics') ? 'active' : ''}`}
             onClick={() => {
               setIsMobileActivityOpen(false);
               setIsMobileMoreOpen(false);
-              navigateTo('Leads');
+              navigateTo('Dashboard');
             }}
           >
             <div className="mobile-nav-icon-wrap">
-              <Users size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && activeTab === 'Leads' ? 'currentColor' : 'none'} />
+              <LayoutDashboard size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && (activeTab === 'Dashboard' || activeTab === 'Analytics') ? 'currentColor' : 'none'} />
             </div>
           </button>
-        )}
 
-        {/* 3. Follow-ups */}
-        {canViewFollowUps && (
+          {/* 2. Leads */}
+          {canViewLeads && (
+            <button
+              type="button"
+              aria-label="Leads"
+              disabled={isConversionMode}
+              style={isConversionMode ? { opacity: 0.35 } : undefined}
+              className={`mobile-nav-cell ${!isMobileMoreOpen && activeTab === 'Leads' ? 'active' : ''}`}
+              onClick={() => {
+                setIsMobileActivityOpen(false);
+                setIsMobileMoreOpen(false);
+                navigateTo('Leads');
+              }}
+            >
+              <div className="mobile-nav-icon-wrap">
+                <Users size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && activeTab === 'Leads' ? 'currentColor' : 'none'} />
+              </div>
+            </button>
+          )}
+
+          {/* 3. Follow-ups */}
+          {canViewFollowUps && (
+            <button
+              type="button"
+              aria-label="Follow-ups"
+              disabled={isConversionMode}
+              style={isConversionMode ? { opacity: 0.35 } : undefined}
+              className={`mobile-nav-cell ${!isMobileMoreOpen && activeTab === 'FollowUps' ? 'active' : ''}`}
+              onClick={() => {
+                setIsMobileActivityOpen(false);
+                setIsMobileMoreOpen(false);
+                navigateTo('FollowUps');
+              }}
+            >
+              <div className="mobile-nav-icon-wrap">
+                <CalendarClock
+                  size={22}
+                  strokeWidth={!isMobileMoreOpen && activeTab === 'FollowUps' ? 2.1 : 1.75}
+                  className="is-outline-active"
+                />
+                {dueFollowUpsCount > 0 && (
+                  <span className={`mobile-nav-badge ${overdueFollowUpsCount > 0 ? 'urgent' : ''}`}>
+                    {dueFollowUpsCount > 99 ? '99+' : dueFollowUpsCount}
+                  </span>
+                )}
+              </div>
+            </button>
+          )}
+
+          {/* 4. To-Do's */}
           <button
             type="button"
-            aria-label="Follow-ups"
+            aria-label="To-Do's"
             disabled={isConversionMode}
             style={isConversionMode ? { opacity: 0.35 } : undefined}
-            className={`mobile-nav-cell ${!isMobileMoreOpen && activeTab === 'FollowUps' ? 'active' : ''}`}
+            className={`mobile-nav-cell ${!isMobileMoreOpen && activeTab === 'Todos' ? 'active' : ''}`}
             onClick={() => {
               setIsMobileActivityOpen(false);
               setIsMobileMoreOpen(false);
-              navigateTo('FollowUps');
+              navigateTo('Todos');
             }}
           >
             <div className="mobile-nav-icon-wrap">
-              <CalendarClock
-                size={22}
-                strokeWidth={!isMobileMoreOpen && activeTab === 'FollowUps' ? 2.1 : 1.75}
-                className="is-outline-active"
-              />
-              {dueFollowUpsCount > 0 && (
-                <span className={`mobile-nav-badge ${overdueFollowUpsCount > 0 ? 'urgent' : ''}`}>
-                  {dueFollowUpsCount > 99 ? '99+' : dueFollowUpsCount}
-                </span>
-              )}
+              <ListTodo size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && activeTab === 'Todos' ? 'currentColor' : 'none'} />
             </div>
           </button>
-        )}
 
-        {/* 4. To-Do's */}
-        <button
-          type="button"
-          aria-label="To-Do's"
-          disabled={isConversionMode}
-          style={isConversionMode ? { opacity: 0.35 } : undefined}
-          className={`mobile-nav-cell ${!isMobileMoreOpen && activeTab === 'Todos' ? 'active' : ''}`}
-          onClick={() => {
-            setIsMobileActivityOpen(false);
-            setIsMobileMoreOpen(false);
-            navigateTo('Todos');
-          }}
-        >
-          <div className="mobile-nav-icon-wrap">
-            <ListTodo size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && activeTab === 'Todos' ? 'currentColor' : 'none'} />
-          </div>
-        </button>
-
-        {/* 5. More / Workspace Menu */}
-        {showMobileThreeDots ? (
-          <button
-            type="button"
-            aria-label="Workspace Menu"
-            aria-expanded={isMobileMoreOpen}
-            aria-controls="mobile-workspace-menu"
-            className={`mobile-nav-cell ${isMobileMoreOpen || activeTab === 'Settings' || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Messages' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'active' : ''}`}
-            onClick={() => {
-              haptic.selection();
-              setIsMobileActivityOpen(false);
-              setIsMobileMoreOpen((prev) => !prev);
-            }}
-          >
-            <div className="mobile-nav-icon-wrap">
-              <ChevronUp
-                size={22}
-                strokeWidth={1.75}
-                className={`is-outline-active mobile-nav-chevron ${isMobileMoreOpen ? 'is-open' : ''}`}
-              />
-            </div>
-          </button>
-        ) : toolsList.length === 1 ? (
-          (() => {
-            const singleTool = toolsList[0];
-            const SingleToolIcon = singleTool.icon;
-            return (
-              <button
-                type="button"
-                aria-label={singleTool.label}
-                className={`mobile-nav-cell ${!isMobileMoreOpen && activeTab === singleTool.name ? 'active' : ''}`}
-                onClick={() => {
-                  setIsMobileActivityOpen(false);
-                  setIsMobileMoreOpen(false);
-                  navigateTo(singleTool.name);
-                }}
-              >
-                <div className="mobile-nav-icon-wrap">
-                  <SingleToolIcon size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && activeTab === singleTool.name ? 'currentColor' : 'none'} />
-                </div>
-              </button>
-            );
-          })()
-        ) : null}
+          {/* 5. More / Workspace Menu */}
+          {showMobileThreeDots ? (
+            <button
+              type="button"
+              aria-label="Workspace Menu"
+              aria-expanded={isMobileMoreOpen}
+              aria-controls="mobile-workspace-menu"
+              className={`mobile-nav-cell ${isMobileMoreOpen || activeTab === 'Settings' || activeTab === 'Admin' || activeTab === 'Billing' || activeTab === 'Messages' || activeTab === 'Operations' || toolsList.some((t) => t.name === activeTab) ? 'active' : ''}`}
+              onClick={() => {
+                haptic.selection();
+                setIsMobileActivityOpen(false);
+                setIsMobileMoreOpen((prev) => !prev);
+              }}
+            >
+              <div className="mobile-nav-icon-wrap">
+                <ChevronUp
+                  size={22}
+                  strokeWidth={1.75}
+                  className={`is-outline-active mobile-nav-chevron ${isMobileMoreOpen ? 'is-open' : ''}`}
+                />
+              </div>
+            </button>
+          ) : toolsList.length === 1 ? (
+            (() => {
+              const singleTool = toolsList[0];
+              const SingleToolIcon = singleTool.icon;
+              return (
+                <button
+                  type="button"
+                  aria-label={singleTool.label}
+                  className={`mobile-nav-cell ${!isMobileMoreOpen && activeTab === singleTool.name ? 'active' : ''}`}
+                  onClick={() => {
+                    setIsMobileActivityOpen(false);
+                    setIsMobileMoreOpen(false);
+                    navigateTo(singleTool.name);
+                  }}
+                >
+                  <div className="mobile-nav-icon-wrap">
+                    <SingleToolIcon size={22} strokeWidth={1.75} fill={!isMobileMoreOpen && activeTab === singleTool.name ? 'currentColor' : 'none'} />
+                  </div>
+                </button>
+              );
+            })()
+          ) : null}
         </div>
 
         <div
@@ -3971,6 +4279,43 @@ export default function DashboardView({
           <Zap size={16} style={{ color: 'var(--status-info-sky)', flexShrink: 0 }} />
           <span>{toastMessage}</span>
         </div>
+      )}
+
+      {/* First-Login Guided Tour & Demo Workspace Sandbox (Desktop Web Only) */}
+      {isDesktopTourEligible && (
+        <GuidedTourOverlay
+          phase={tourPhase}
+          steps={tourSteps}
+          onStartTour={startGuidedTour}
+          onIntroComplete={() => setTourPhase('active')}
+          onDismissWelcome={handleDismissTourWelcome}
+          onExitTour={handleExitTour}
+          onCompleteTour={handleCompleteTour}
+          onEnsureTab={(tabName, subTab) => {
+            if (tabName === 'Settings') {
+              if (activeTab !== 'Settings') navigateTo('Settings');
+              if (subTab && settingsSubTab !== subTab) setSettingsSubTab(subTab);
+              return;
+            }
+            if (tabName === 'Admin') {
+              const firstAdminSub = (canManageUsers || user?.role === 'admin')
+                ? 'users'
+                : (canManageMeta || user?.role === 'admin')
+                  ? 'integrations'
+                  : 'stages';
+              const targetSub = subTab || adminSubTab || firstAdminSub;
+              const resolvedSub =
+                targetSub === 'users' && !(canManageUsers || user?.role === 'admin')
+                  ? firstAdminSub
+                  : targetSub;
+              if (activeTab !== 'Admin' || adminSubTab !== resolvedSub) {
+                navigateTo('Admin', resolvedSub);
+              }
+              return;
+            }
+            if (activeTab !== tabName) navigateTo(tabName);
+          }}
+        />
       )}
     </div>
   );
