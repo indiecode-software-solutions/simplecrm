@@ -253,7 +253,6 @@ export default function WebsiteFormsView() {
       }
 
       const existingKeys = new Set((latestForms || forms).map((f) => f.form_id));
-      const defaultPipelineId = pipelines[0]?.id || null;
       const nowIso = timestamp();
       const toInsert = discovered
         .filter((d) => !existingKeys.has(d.form_key))
@@ -262,7 +261,7 @@ export default function WebsiteFormsView() {
           form_id: d.form_key,
           form_name: String(d.form_name || d.form_key).slice(0, 120),
           source: 'website',
-          pipeline_id: defaultPipelineId,
+          pipeline_id: null,
           entry_stage_id: 'new',
           allocation_mode: 'inherit_global',
           is_active: true,
@@ -311,13 +310,14 @@ export default function WebsiteFormsView() {
   const handleUpdateFormPipeline = async (formId, newPipelineId) => {
     const companyId = getActiveCompanyId();
     if (!companyId) return;
+    const normalizedPipelineId = newPipelineId || null;
     const previous = forms.find((f) => f.id === formId);
     setForms((prev) =>
-      prev.map((f) => (f.id === formId ? { ...f, pipeline_id: newPipelineId } : f))
+      prev.map((f) => (f.id === formId ? { ...f, pipeline_id: normalizedPipelineId } : f))
     );
     const { error } = await supabase
       .from('connected_forms')
-      .update({ pipeline_id: newPipelineId, updated_at: timestamp() })
+      .update({ pipeline_id: normalizedPipelineId, updated_at: timestamp() })
       .eq('id', formId)
       .eq('company_id', companyId);
     if (error) {
@@ -767,6 +767,7 @@ export default function WebsiteFormsView() {
                             aria-label={`Pipeline for ${form.form_name}`}
                             title="Pipeline for new leads"
                           >
+                            <option value="">Unassigned (Default)</option>
                             {pipelines.map((p) => (
                               <option key={p.id} value={p.id}>
                                 {p.name}

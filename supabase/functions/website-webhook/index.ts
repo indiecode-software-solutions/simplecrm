@@ -155,15 +155,7 @@ Deno.serve(async (req) => {
           if (existingPixelForm) {
             connectedForm = existingPixelForm;
           } else {
-            // Auto-register newly submitted form into workspace's primary pipeline
-            const { data: firstPipeline } = await adminClient
-              .from("pipelines")
-              .select("id")
-              .eq("company_id", resolvedCompanyId)
-              .order("created_at", { ascending: true })
-              .limit(1)
-              .maybeSingle();
-
+            // Auto-register newly submitted form unassigned; routing falls back to the default pipeline until linked
             const nowIso = new Date().toISOString();
             const { data: createdForm } = await adminClient
               .from("connected_forms")
@@ -172,7 +164,7 @@ Deno.serve(async (req) => {
                 form_id: scopedKey,
                 form_name: String(payload.form_name || formKey).slice(0, 120),
                 source: "website",
-                pipeline_id: firstPipeline?.id || null,
+                pipeline_id: null,
                 entry_stage_id: "new",
                 allocation_mode: "inherit_global",
                 is_active: true,

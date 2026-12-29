@@ -114,6 +114,10 @@ Deno.serve(async (req) => {
       payload.tracking_id = trackingId;
       const res = await processPixelHit(payload, req);
 
+      if (res?.success === false && res?.error === "Workspace not found for tracking_id") {
+        return jsonResponse(res, 404);
+      }
+
       return jsonResponse(res);
     } catch (err: any) {
       console.error("[Website Pixel] Error:", err);
@@ -180,17 +184,6 @@ async function processPixelHit(payload: Record<string, any>, req: Request) {
   }
 
   if (!companyId) {
-    // Fallback: look up default or single company
-    const { data: fallbackComp } = await adminClient
-      .from("companies")
-      .select("id")
-      .order("created_at", { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    companyId = fallbackComp?.id || null;
-  }
-
-  if (!companyId) {
     return { success: false, error: "Workspace not found for tracking_id" };
   }
 
@@ -229,14 +222,6 @@ async function processPixelHit(payload: Record<string, any>, req: Request) {
     if (existingForm?.id) {
       registeredFormId = existingForm.form_id;
     } else {
-      const { data: firstPipeline } = await adminClient
-        .from("pipelines")
-        .select("id")
-        .eq("company_id", companyId)
-        .order("created_at", { ascending: true })
-        .limit(1)
-        .maybeSingle();
-
       const nowIso = new Date().toISOString();
       const { data: createdForm, error: createFormErr } = await adminClient
         .from("connected_forms")
@@ -246,7 +231,7 @@ async function processPixelHit(payload: Record<string, any>, req: Request) {
           form_name: formName,
           source: "website",
           page_name: domain || String(payload.metadata.page_path || ""),
-          pipeline_id: firstPipeline?.id || null,
+          pipeline_id: null,
           entry_stage_id: "new",
           allocation_mode: "inherit_global",
           tags: fieldTags,

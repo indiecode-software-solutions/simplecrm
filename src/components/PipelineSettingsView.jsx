@@ -509,9 +509,13 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
 
   // Active editing pipeline object
   const activePipeline = pipelines.find(p => p.id === editingPipelineId);
-  const attachedForm = pipelineType === 'sales'
-    ? connectedForms.find(f => f.pipeline_id === editingPipelineId)
-    : null;
+  const attachedForms = useMemo(
+    () => (pipelineType === 'sales'
+      ? connectedForms.filter((f) => f.pipeline_id === editingPipelineId)
+      : []),
+    [pipelineType, connectedForms, editingPipelineId]
+  );
+  const attachedForm = attachedForms[0] || null;
 
   // Reset form changing state on pipeline or tab change
   useEffect(() => {
@@ -684,10 +688,14 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
         return l.pipeline_id === editingPipelineId;
       }
 
-      // 1. If this pipeline has a connected form, leads from that form strictly belong here
-      if (attachedForm) {
-        if (l.form_id && l.form_id === attachedForm.form_id) return true;
-        if (l.form_name && attachedForm.form_name && l.form_name.toLowerCase().trim() === attachedForm.form_name.toLowerCase().trim()) return true;
+      // 1. If this pipeline has connected forms, leads from any of them belong here
+      if (attachedForms.length > 0) {
+        const matchesAttached = attachedForms.some(
+          (f) =>
+            (l.form_id && l.form_id === f.form_id) ||
+            (l.form_name && f.form_name && l.form_name.toLowerCase().trim() === f.form_name.toLowerCase().trim())
+        );
+        if (matchesAttached) return true;
       }
 
       // 2. Direct pipeline_id match, excluding any lead belonging to another attached form
@@ -710,7 +718,7 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
 
       return false;
     });
-  }, [allLeads, editingPipelineId, attachedForm, connectedForms, activePipeline, pipelineType]);
+  }, [allLeads, editingPipelineId, attachedForms, connectedForms, activePipeline, pipelineType]);
 
   const availableFormQuestions = useMemo(() => {
     return extractPipelineFormQuestions(activePipelineLeads);
@@ -2149,11 +2157,17 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
   };
 
   // Form association
-  const handleFormChange = async (formId) => {
+  const handleFormChange = async (formId, unlinkFormId = null) => {
     const companyId = activeCompanyId;
     if (!companyId) return;
     try {
-      if (attachedForm) {
+      if (unlinkFormId) {
+        await supabase
+          .from('connected_forms')
+          .update({ pipeline_id: null })
+          .eq('form_id', unlinkFormId)
+          .eq('company_id', companyId);
+      } else if (!formId && attachedForm) {
         await supabase
           .from('connected_forms')
           .update({ pipeline_id: null })
@@ -3244,14 +3258,43 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                           <span className="pipeline-prop-name">Inbound Lead Form</span>
                         </div>
                         <div className="pipeline-prop-value-col">
-                          {attachedForm ? (
+                          {attachedForms.length === 1 ? (
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                               <span style={{ fontSize: 17, fontWeight: 400, color: 'var(--ink-primary)' }}>
-                                {formatFormName(attachedForm)}
+                                {formatFormName(attachedForms[0])}
                               </span>
                               <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-                                ({attachedForm.source === 'website' ? 'Website Form' : 'Meta Form'})
+                                ({attachedForms[0].source === 'website' ? 'Website Form' : 'Meta Form'})
                               </span>
+                            </div>
+                          ) : attachedForms.length > 1 ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
+                              {attachedForms.map((f) => (
+                                <div
+                                  key={f.form_id}
+                                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                                    <span style={{ fontSize: 17, fontWeight: 400, color: 'var(--ink-primary)' }}>
+                                      {formatFormName(f)}
+                                    </span>
+                                    <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                                      ({f.source === 'website' ? 'Website Form' : 'Meta Form'})
+                                    </span>
+                                  </div>
+                                  {canEdit && (
+                                    <button
+                                      type="button"
+                                      className="pipeline-prop-action-btn"
+                                      onClick={() => handleFormChange(null, f.form_id)}
+                                      title="Disconnect form"
+                                      aria-label={`Disconnect ${formatFormName(f)}`}
+                                    >
+                                      <Unlink size={18} />
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
                             </div>
                           ) : (
                             <select
@@ -3271,23 +3314,23 @@ export default function PipelineSettingsView({ currentUser, onConfigureStateChan
                           )}
                         </div>
                         <div className="pipeline-prop-action-col">
-                          {attachedForm ? (
+                          {attachedForms.length === 1 ? (
                             canEdit && (
                               <button
                                 type="button"
                                 className="pipeline-prop-action-btn"
-                                onClick={() => handleFormChange(null)}
+                                onClick={() => handleFormChange(null, attachedForms[0].form_id)}
                                 title="Disconnect form"
                                 aria-label="Disconnect form"
                               >
                                 <Unlink size={18} />
                               </button>
                             )
-                          ) : (
+                          ) : attachedForms.length === 0 ? (
                             <div className="pipeline-prop-action-btn" style={{ pointerEvents: 'none' }}>
                               <ChevronDown size={18} />
                             </div>
-                          )}
+                          ) : null}
                         </div>
                       </div>
                     )}
