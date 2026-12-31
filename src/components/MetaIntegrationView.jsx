@@ -1528,14 +1528,15 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
     verifyPageWebhookStatus(config.page_id, config.access_token, userTok);
   }, [config.is_connected, config.page_id, config.access_token, config.user_access_token, fbUserToken, activeCompanyId]);
 
-  const handleConnectWithFacebook = async () => {
+  const handleConnectWithFacebook = async (options) => {
+    const rerequest = Boolean(options && options.rerequest === true);
     setIsConnectingFb(true);
     setFbConnectError('');
     setFbSuccessBanner('');
 
     try {
       const targetAppId = config.app_id?.trim() || import.meta.env.VITE_META_APP_ID || '977193864751819';
-      const auth = await loginWithMeta(targetAppId);
+      const auth = await loginWithMeta(targetAppId, { rerequest });
       await completeMetaConnectionWithToken(auth.accessToken);
     } catch (err) {
       console.error('Facebook connect error:', err);
@@ -4024,6 +4025,37 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
                   searchPlaceholder="Search 25+ Facebook Pages..."
                   placeholder="Select a Facebook Page..."
                 />
+                <div
+                  style={{
+                    fontSize: '12px',
+                    color: 'var(--ink-muted)',
+                    marginTop: '6px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <span>Missing a Facebook Page?</span>
+                  <button
+                    type="button"
+                    onClick={() => handleConnectWithFacebook({ rerequest: true })}
+                    disabled={isConnectingFb || isSubmittingSelection}
+                    style={{
+                      color: 'var(--brand-meta)',
+                      fontWeight: 500,
+                      fontSize: '12px',
+                      cursor: isConnectingFb || isSubmittingSelection ? 'not-allowed' : 'pointer',
+                      opacity: isConnectingFb || isSubmittingSelection ? 0.6 : 1,
+                      background: 'none',
+                      border: 'none',
+                      padding: 0
+                    }}
+                  >
+                    {isConnectingFb ? 'Reconnecting...' : 'Edit Facebook Page access'}
+                  </button>
+                </div>
               </div>
 
               {/* Select Ad Account Custom Dropdown */}
@@ -4107,6 +4139,21 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
                   </div>
                 )}
               </div>
+
+              {fbConnectError && (
+                <div
+                  style={{
+                    fontSize: '12px',
+                    color: 'var(--status-danger-text, #dc2626)',
+                    background: 'var(--status-danger-bg, #fef2f2)',
+                    border: '1px solid var(--status-danger-border, #fecaca)',
+                    borderRadius: '8px',
+                    padding: '9px 12px'
+                  }}
+                >
+                  {fbConnectError}
+                </div>
+              )}
             </div>
 
             <div className="meta-modal-footer">

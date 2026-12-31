@@ -26,12 +26,13 @@ const getOAuthBrokerOrigin = () => {
   return OAUTH_BROKER_ORIGIN;
 };
 
-const openMetaOAuthPopup = ({ appId = DEFAULT_APP_ID, scope, forceReauth = false }) => {
+const openMetaOAuthPopup = ({ appId = DEFAULT_APP_ID, scope, forceReauth = false, authType = '' }) => {
   return new Promise((resolve, reject) => {
     const brokerOrigin = getOAuthBrokerOrigin();
     const redirectUri = `${brokerOrigin}/meta-oauth-callback.html`;
     const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
     const state = btoa(JSON.stringify({ origin: window.location.origin, nonce }));
+    const effectiveAuthType = authType || (forceReauth ? 'reauthorize' : '');
 
     const authUrl =
       `https://www.facebook.com/${API_VERSION}/dialog/oauth` +
@@ -40,7 +41,7 @@ const openMetaOAuthPopup = ({ appId = DEFAULT_APP_ID, scope, forceReauth = false
       `&response_type=token` +
       `&scope=${encodeURIComponent(scope)}` +
       `&state=${encodeURIComponent(state)}` +
-      (forceReauth ? '&auth_type=reauthorize' : '');
+      (effectiveAuthType ? `&auth_type=${encodeURIComponent(effectiveAuthType)}` : '');
 
     const width = 600;
     const height = 700;
@@ -132,64 +133,93 @@ export const loadMetaSdk = (appId = DEFAULT_APP_ID) => {
  * Trigger Facebook Login for Business dialog requesting lead retrieval permissions.
  * Uses central OAuth redirect broker so white-labeled custom domains work without per-domain Meta whitelist.
  */
-export const loginWithMeta = async (appId = DEFAULT_APP_ID) => {
+export const loginWithMeta = async (appId = DEFAULT_APP_ID, { rerequest = false } = {}) => {
   return openMetaOAuthPopup({
     appId,
-    scope: 'pages_show_list,pages_read_engagement,pages_manage_ads,leads_retrieval,pages_manage_metadata,ads_read'
+    scope: 'pages_show_list,pages_read_engagement,pages_manage_ads,leads_retrieval,pages_manage_metadata,ads_read',
+    authType: rerequest ? 'rerequest' : ''
   });
 };
 
 /**
- * Fetch Facebook Pages managed by the authenticated user (with pagination support)
+ * Resolve a fresh Page access token from a User access token
+ */
+const resolveFreshPageTokenFromUser = async (pageId, userAccessToken) => {
+  if (!pageId || !userAccessToken) return '';
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(pageId)}?fields=access_token&access_token=${encodeURIComponent(userAccessToken.trim())}`
+    );
+    const data = await res.json();
+    return data?.access_token ? String(data.access_token).trim() : '';
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * Fetch Facebook Pages managed by the authenticated user (with pagination + Business Portfolio merge)
  */
 export const fetchUserPages = async (userAccessToken) => {
-  let allPages = [];
-  let url = `https://graph.facebook.com/${API_VERSION}/me/accounts?fields=id,name,access_token,category&limit=100&access_token=${userAccessToken}`;
+  const pagesById = new Map();
+  let url = `https://graph.facebook.com/${API_VERSION}/me/accounts?fields=id,name,access_token,category&limit=100&access_token=${encodeURIComponent(userAccessToken)}`;
 
-  while (url && allPages.length < 500) {
+  while (url && pagesById.size < 500) {
     const res = await fetch(url);
     const data = await res.json();
     if (data.error) {
-      if (allPages.length > 0) break;
+      if (pagesById.size > 0) break;
       throw new Error(data.error.message || 'Failed to fetch Facebook Pages.');
     }
     if (Array.isArray(data.data)) {
-      allPages = allPages.concat(data.data);
+      data.data.forEach((page) => {
+        if (page?.id && !pagesById.has(page.id)) {
+          pagesById.set(page.id, page);
+        }
+      });
     }
     url = data.paging?.next || null;
   }
 
-  // Fallback for Business Portfolio-owned Pages if /me/accounts returned empty
-  if (allPages.length === 0) {
-    try {
-      const bizRes = await fetch(
-        `https://graph.facebook.com/${API_VERSION}/me/businesses?fields=id,name,owned_pages{id,name,access_token,category},client_pages{id,name,access_token,category}&limit=50&access_token=${userAccessToken}`
-      );
-      const bizData = await bizRes.json();
-      if (Array.isArray(bizData?.data)) {
-        const seenIds = new Set();
-        bizData.data.forEach((biz) => {
-          const candidates = [
-            ...(biz.owned_pages?.data || []),
-            ...(biz.client_pages?.data || [])
-          ];
-          candidates.forEach((page) => {
-            if (page?.id && !seenIds.has(page.id)) {
-              seenIds.add(page.id);
-              allPages.push({
-                ...page,
-                access_token: page.access_token || userAccessToken
-              });
-            }
-          });
+  // Always merge Business Portfolio owned/client Pages (even if /me/accounts already returned Pages)
+  try {
+    const bizRes = await fetch(
+      `https://graph.facebook.com/${API_VERSION}/me/businesses?fields=id,name,owned_pages{id,name,access_token,category},client_pages{id,name,access_token,category}&limit=50&access_token=${encodeURIComponent(userAccessToken)}`
+    );
+    const bizData = await bizRes.json();
+    if (Array.isArray(bizData?.data)) {
+      const missingTokenPages = [];
+      bizData.data.forEach((biz) => {
+        const candidates = [
+          ...(biz.owned_pages?.data || []),
+          ...(biz.client_pages?.data || [])
+        ];
+        candidates.forEach((page) => {
+          if (!page?.id || pagesById.has(page.id)) return;
+          pagesById.set(page.id, page);
+          if (!page.access_token) {
+            missingTokenPages.push(page);
+          }
         });
+      });
+
+      if (missingTokenPages.length > 0) {
+        await Promise.allSettled(
+          missingTokenPages.map(async (page) => {
+            const freshToken = await resolveFreshPageTokenFromUser(page.id, userAccessToken);
+            pagesById.set(page.id, {
+              ...page,
+              access_token: freshToken || userAccessToken
+            });
+          })
+        );
       }
-    } catch (err) {
-      console.warn('Business pages fallback check skipped:', err);
     }
+  } catch (err) {
+    console.warn('Business pages merge check skipped:', err);
   }
 
-  return allPages;
+  return Array.from(pagesById.values());
 };
 
 /**
@@ -234,22 +264,6 @@ export const diagnoseEmptyMetaPages = async (userAccessToken) => {
   }
 
   return result;
-};
-
-/**
- * Resolve a fresh Page access token from a User access token
- */
-const resolveFreshPageTokenFromUser = async (pageId, userAccessToken) => {
-  if (!pageId || !userAccessToken) return '';
-  try {
-    const res = await fetch(
-      `https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(pageId)}?fields=access_token&access_token=${encodeURIComponent(userAccessToken.trim())}`
-    );
-    const data = await res.json();
-    return data?.access_token ? String(data.access_token).trim() : '';
-  } catch {
-    return '';
-  }
 };
 
 /**
@@ -464,17 +478,26 @@ export const subscribeWhatsAppWebhook = async (wabaId, accessToken, appId = DEFA
 };
 
 /**
- * Fetch all active lead forms for a given Page from Meta Graph API
+ * Fetch all lead forms for a given Page from Meta Graph API (with pagination up to 500 forms)
  */
 export const fetchPageLeadForms = async (pageId, pageAccessToken) => {
-  const res = await fetch(
-    `https://graph.facebook.com/${API_VERSION}/${pageId}/leadgen_forms?fields=id,name,status,created_time&limit=100&access_token=${pageAccessToken}`
-  );
-  const data = await res.json();
-  if (data.error) {
-    throw new Error(data.error.message || 'Failed to fetch Lead Forms from Meta.');
+  let allForms = [];
+  let url = `https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(pageId)}/leadgen_forms?fields=id,name,status,created_time&limit=100&access_token=${encodeURIComponent(pageAccessToken)}`;
+
+  while (url && allForms.length < 500) {
+    const res = await fetch(url);
+    const data = await res.json();
+    if (data.error) {
+      if (allForms.length > 0) break;
+      throw new Error(data.error.message || 'Failed to fetch Lead Forms from Meta.');
+    }
+    if (Array.isArray(data.data)) {
+      allForms = allForms.concat(data.data);
+    }
+    url = data.paging?.next || null;
   }
-  return data.data || [];
+
+  return allForms;
 };
 
 /**
