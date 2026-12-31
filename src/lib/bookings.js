@@ -1,8 +1,24 @@
 import { supabase } from './supabase';
+import { isUserAssignedToPipeline, normalizePermissions } from './permissions';
+import {
+  getDefaultTimezone,
+  detectMeetingProvider,
+  buildGoogleCalendarUrl,
+  fetchPublicBookingProfile,
+  fetchPublicBookingSlots,
+  submitPublicBooking
+} from './publicBookingApi';
 
-const DEFAULT_TIMEZONE = 'Asia/Kolkata';
+export {
+  getDefaultTimezone,
+  detectMeetingProvider,
+  buildGoogleCalendarUrl,
+  fetchPublicBookingProfile,
+  fetchPublicBookingSlots,
+  submitPublicBooking
+};
 
-export const BOOKING_DURATIONS = [15, 30, 45, 60];
+export const BOOKING_DURATIONS = [10, 15, 20, 30, 45, 60, 75, 90, 105, 120];
 export const BOOKING_BUFFERS = [0, 10, 15, 30];
 
 export const COMMON_TIMEZONES = [
@@ -20,15 +36,6 @@ export const COMMON_TIMEZONES = [
   'Australia/Sydney',
   'UTC'
 ];
-
-export function getDefaultTimezone() {
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_TIMEZONE;
-    return tz === 'Asia/Calcutta' ? 'Asia/Kolkata' : tz;
-  } catch {
-    return DEFAULT_TIMEZONE;
-  }
-}
 
 export function slugifyHandle(input) {
   return String(input || '')
@@ -61,15 +68,6 @@ export function getBookingPublicUrl(handle, slug = '') {
     : `${origin}/book/${cleanHandle}`;
 }
 
-export function detectMeetingProvider(url) {
-  const raw = String(url || '').toLowerCase();
-  if (!raw) return 'Online Meeting';
-  if (raw.includes('meet.google.com')) return 'Google Meet';
-  if (raw.includes('zoom.us') || raw.includes('zoom.com')) return 'Zoom';
-  if (raw.includes('teams.microsoft.com') || raw.includes('teams.live.com')) return 'Microsoft Teams';
-  return 'Online Meeting';
-}
-
 export function formatBookingTimeRange(startIso, endIso, timeZone) {
   if (!startIso) return '';
   const start = new Date(startIso);
@@ -85,68 +83,6 @@ export function formatBookingTimeRange(startIso, endIso, timeZone) {
   if (Number.isNaN(end.getTime())) return startLabel;
   const endLabel = end.toLocaleTimeString('en-US', opts);
   return `${startLabel} – ${endLabel}`;
-}
-
-function formatIcsStamp(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-}
-
-function escapeIcsText(value) {
-  return String(value || '')
-    .replace(/\\/g, '\\\\')
-    .replace(/;/g, '\\;')
-    .replace(/,/g, '\\,')
-    .replace(/\r?\n/g, '\\n');
-}
-
-export function buildBookingIcs(booking) {
-  const start = formatIcsStamp(booking.start_time);
-  const end = formatIcsStamp(booking.end_time);
-  const now = formatIcsStamp(new Date().toISOString());
-  const uid = `${booking.id || Date.now()}@simplecrm`;
-  const summary = booking.host_name
-    ? `${booking.link_title || 'Meeting'} with ${booking.host_name}`
-    : booking.link_title || 'Online Meeting';
-  const descParts = [
-    booking.meeting_url ? `Join online: ${booking.meeting_url}` : '',
-    booking.guest_notes ? `Notes: ${booking.guest_notes}` : ''
-  ].filter(Boolean);
-
-  const lines = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//simplecrm//Booking Links//EN',
-    'CALSCALE:GREGORIAN',
-    'METHOD:PUBLISH',
-    'BEGIN:VEVENT',
-    `UID:${uid}`,
-    `DTSTAMP:${now}`,
-    `DTSTART:${start}`,
-    `DTEND:${end}`,
-    `SUMMARY:${escapeIcsText(summary)}`,
-    booking.meeting_url ? `LOCATION:${escapeIcsText(booking.meeting_url)}` : '',
-    descParts.length ? `DESCRIPTION:${escapeIcsText(descParts.join('\n'))}` : '',
-    'END:VEVENT',
-    'END:VCALENDAR'
-  ].filter(Boolean);
-
-  return lines.join('\r\n');
-}
-
-export function downloadBookingIcs(booking) {
-  const content = buildBookingIcs(booking);
-  const blob = new Blob([content], { type: 'text/calendar;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  const safeName = slugifyLink(booking.link_title || 'meeting') || 'meeting';
-  link.download = `${safeName}.ics`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function isMissingTableError(error) {
@@ -242,16 +178,64 @@ export async function upsertBookingProfile(userId, companyId, payload) {
   return data;
 }
 
-export async function fetchBookingPipelines(companyId) {
+export async function fetchBookingPipelines(companyId, currentUser = null) {
   if (!companyId) return [];
   const { data, error } = await supabase
     .from('pipelines')
-    .select('id, name, is_default, pipeline_type')
+    .select('id, name, is_default, pipeline_type, lead_distribution')
     .eq('company_id', companyId)
     .order('is_default', { ascending: false })
     .order('created_at', { ascending: true });
   if (error || !Array.isArray(data)) return [];
-  return data.filter((p) => !p.pipeline_type || p.pipeline_type === 'sales');
+
+  const salesPipelines = data.filter((p) => !p.pipeline_type || p.pipeline_type === 'sales');
+  if (salesPipelines.length === 0) return [];
+
+  const sanitize = (list) =>
+    list.map(({ id, name, is_default, pipeline_type }) => ({
+      id,
+      name,
+      is_default,
+      pipeline_type
+    }));
+
+  if (!currentUser) return sanitize(salesPipelines);
+
+  const isAdmin = currentUser.role === 'admin';
+  const canViewAllLeads = normalizePermissions(currentUser).leads?.scope === 'all';
+  if (isAdmin || canViewAllLeads) return sanitize(salesPipelines);
+
+  // Restricted member: only return pipelines they are assigned to via distribution roster or assigned leads
+  const [{ data: hintLeads }, { data: pipelineForms }] = await Promise.all([
+    supabase
+      .from('leads')
+      .select('pipeline_id, form_id, assigned_to')
+      .eq('company_id', companyId),
+    supabase
+      .from('connected_forms')
+      .select('form_id, pipeline_id')
+      .eq('company_id', companyId)
+  ]);
+
+  const assigned = salesPipelines.filter((pipe) =>
+    isUserAssignedToPipeline(
+      pipe,
+      currentUser,
+      Array.isArray(hintLeads) ? hintLeads : [],
+      Array.isArray(pipelineForms) ? pipelineForms : []
+    )
+  );
+
+  if (assigned.length > 0) return sanitize(assigned);
+
+  const fallback = salesPipelines.find((p) => p.is_default) || salesPipelines[0];
+  return fallback ? sanitize([fallback]) : [];
+}
+
+export function sanitizeBookingDuration(val) {
+  const num = Math.round(Number(val));
+  if (!Number.isFinite(num) || num <= 0) return 30;
+  return Math.max(5, Math.min(120, num));
 }
 
 export async function createBookingLink(userId, companyId, profileId, payload) {
@@ -266,12 +250,10 @@ export async function createBookingLink(userId, companyId, profileId, payload) {
     title: String(payload.title || '').trim(),
     slug: cleanSlug,
     description: String(payload.description || '').trim(),
-    duration_minutes: BOOKING_DURATIONS.includes(Number(payload.duration_minutes))
-      ? Number(payload.duration_minutes)
-      : 30,
+    duration_minutes: sanitizeBookingDuration(payload.duration_minutes),
     meeting_url: normalizeUrlInput(payload.meeting_url),
-    pipeline_id: payload.create_lead_and_followup === false ? null : (payload.pipeline_id || null),
-    create_lead_and_followup: payload.create_lead_and_followup !== false,
+    pipeline_id: payload.pipeline_id || null,
+    create_lead_and_followup: true,
     is_active: payload.is_active !== false,
     updated_at: new Date().toISOString()
   };
@@ -293,7 +275,8 @@ export async function createBookingLink(userId, companyId, profileId, payload) {
 
 export async function updateBookingLink(id, userId, payload) {
   const updates = {
-    updated_at: new Date().toISOString()
+    updated_at: new Date().toISOString(),
+    create_lead_and_followup: true
   };
   if (payload.title !== undefined) updates.title = String(payload.title || '').trim();
   if (payload.slug !== undefined) {
@@ -303,16 +286,11 @@ export async function updateBookingLink(id, userId, payload) {
   }
   if (payload.description !== undefined) updates.description = String(payload.description || '').trim();
   if (payload.duration_minutes !== undefined) {
-    updates.duration_minutes = BOOKING_DURATIONS.includes(Number(payload.duration_minutes))
-      ? Number(payload.duration_minutes)
-      : 30;
+    updates.duration_minutes = sanitizeBookingDuration(payload.duration_minutes);
   }
   if (payload.meeting_url !== undefined) updates.meeting_url = normalizeUrlInput(payload.meeting_url);
   if (payload.pipeline_id !== undefined) {
-    updates.pipeline_id = payload.create_lead_and_followup === false ? null : (payload.pipeline_id || null);
-  }
-  if (payload.create_lead_and_followup !== undefined) {
-    updates.create_lead_and_followup = Boolean(payload.create_lead_and_followup);
+    updates.pipeline_id = payload.pipeline_id || null;
   }
   if (payload.is_active !== undefined) updates.is_active = Boolean(payload.is_active);
 
@@ -380,55 +358,4 @@ export async function cancelCalendarBooking(booking, userId) {
     }
   }
   return true;
-}
-
-function getPublicBookingEndpoint() {
-  const base = String(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
-  return `${base}/functions/v1/public-booking`;
-}
-
-export async function fetchPublicBookingProfile(handle, slug = '') {
-  const params = new URLSearchParams({ handle: String(handle || '').toLowerCase().trim() });
-  if (slug) params.set('slug', String(slug).toLowerCase().trim());
-  const resp = await fetch(`${getPublicBookingEndpoint()}?${params.toString()}`, {
-    method: 'GET',
-    headers: { Accept: 'application/json' }
-  });
-  const json = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    throw new Error(json?.error || 'Booking link not found.');
-  }
-  return json;
-}
-
-export async function fetchPublicBookingSlots(handle, slug, dateKey) {
-  const params = new URLSearchParams({
-    handle: String(handle || '').toLowerCase().trim(),
-    slug: String(slug || '').toLowerCase().trim(),
-    date: dateKey
-  });
-  const resp = await fetch(`${getPublicBookingEndpoint()}?${params.toString()}`, {
-    method: 'GET',
-    headers: { Accept: 'application/json' }
-  });
-  const json = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    throw new Error(json?.error || 'Could not load available times.');
-  }
-  return Array.isArray(json?.slots) ? json.slots : [];
-}
-
-export async function submitPublicBooking(payload) {
-  const resp = await fetch(getPublicBookingEndpoint(), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(payload)
-  });
-  const json = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    const err = new Error(json?.error || 'Could not confirm booking.');
-    err.status = resp.status;
-    throw err;
-  }
-  return json?.booking;
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
@@ -6,20 +6,45 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Download,
   ExternalLink,
   Globe,
   Video
 } from 'lucide-react';
+import Skeleton from './common/Skeleton';
 import {
+  buildGoogleCalendarUrl,
   detectMeetingProvider,
-  downloadBookingIcs,
   fetchPublicBookingProfile,
   fetchPublicBookingSlots,
   getDefaultTimezone,
   submitPublicBooking
-} from '../lib/bookings';
+} from '../lib/publicBookingApi';
 import '../styles/booking.css';
+
+const PROFILE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function readCachedProfile(handle) {
+  try {
+    const key = `pbk_profile_${String(handle || '').toLowerCase().trim()}`;
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.ts || Date.now() - parsed.ts > PROFILE_CACHE_TTL_MS) return null;
+    if (!parsed?.profile) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedProfile(handle, profile, links) {
+  try {
+    const key = `pbk_profile_${String(handle || '').toLowerCase().trim()}`;
+    sessionStorage.setItem(key, JSON.stringify({ ts: Date.now(), profile, links }));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
@@ -49,14 +74,110 @@ function buildMonthGrid(year, month) {
   return cells;
 }
 
+function PhoneDigitBoxes({ value, onChange }) {
+  const inputRefs = useRef([]);
+  const digits = String(value || '').replace(/\D/g, '').slice(0, 10);
+  const slots = Array.from({ length: 10 }, (_, i) => digits[i] || '');
+
+  const focusSlot = (idx) => {
+    const clamped = Math.max(0, Math.min(9, idx));
+    inputRefs.current[clamped]?.focus();
+  };
+
+  const handleSlotChange = (idx, raw) => {
+    const cleaned = String(raw || '').replace(/\D/g, '');
+    if (!cleaned) {
+      const next = slots.slice();
+      next[idx] = '';
+      onChange(next.join(''));
+      return;
+    }
+
+    // Handle multi-digit autofill / mobile keyboard paste into a single box
+    if (cleaned.length > 1) {
+      const normalized = cleaned.length > 10 ? cleaned.slice(-10) : cleaned;
+      onChange(normalized.slice(0, 10));
+      focusSlot(Math.min(normalized.length, 9));
+      return;
+    }
+
+    const next = slots.slice();
+    next[idx] = cleaned;
+    onChange(next.join('').slice(0, 10));
+    if (idx < 9) focusSlot(idx + 1);
+  };
+
+  const handleKeyDown = (idx, e) => {
+    if (e.key === 'Backspace') {
+      if (slots[idx]) {
+        const next = slots.slice();
+        next[idx] = '';
+        onChange(next.join(''));
+      } else if (idx > 0) {
+        e.preventDefault();
+        const next = slots.slice();
+        next[idx - 1] = '';
+        onChange(next.join(''));
+        focusSlot(idx - 1);
+      }
+    } else if (e.key === 'ArrowLeft' && idx > 0) {
+      e.preventDefault();
+      focusSlot(idx - 1);
+    } else if (e.key === 'ArrowRight' && idx < 9) {
+      e.preventDefault();
+      focusSlot(idx + 1);
+    }
+  };
+
+  const handlePaste = (e) => {
+    e.preventDefault();
+    const pasted = (e.clipboardData?.getData('text') || '').replace(/\D/g, '');
+    if (!pasted) return;
+    const normalized = pasted.length > 10 ? pasted.slice(-10) : pasted;
+    onChange(normalized.slice(0, 10));
+    focusSlot(Math.min(normalized.length, 9));
+  };
+
+  return (
+    <div className="pbk-phone-row" role="group" aria-label="10-digit phone number">
+      <div className="pbk-phone-boxes">
+        {slots.map((ch, idx) => (
+          <input
+            key={idx}
+            ref={(el) => {
+              inputRefs.current[idx] = el;
+            }}
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={1}
+            autoComplete={idx === 0 ? 'tel-national' : 'off'}
+            aria-label={`Digit ${idx + 1} of phone number`}
+            className={`pbk-phone-box${ch ? ' is-filled' : ''}${idx === 4 ? ' is-mid-gap' : ''}`}
+            value={ch}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => handleSlotChange(idx, e.target.value)}
+            onKeyDown={(e) => handleKeyDown(idx, e)}
+            onPaste={handlePaste}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function PublicBookingView({ handle, slug = '', onNavigate }) {
   const visitorTz = useMemo(() => getDefaultTimezone(), []);
   const todayKey = useMemo(() => toDateKey(new Date()), []);
+  const initialCache = useMemo(() => readCachedProfile(handle), [handle]);
+  const latestSlugRef = useRef(slug || '');
+  latestSlugRef.current = slug || '';
+  const slotsCacheRef = useRef(new Map());
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCache);
   const [notFoundError, setNotFoundError] = useState('');
-  const [profile, setProfile] = useState(null);
-  const [links, setLinks] = useState([]);
+  const [profile, setProfile] = useState(() => initialCache?.profile || null);
+  const [links, setLinks] = useState(() => (Array.isArray(initialCache?.links) ? initialCache.links : []));
   const [selectedSlug, setSelectedSlug] = useState(slug || '');
 
   // Calendar state
@@ -87,16 +208,41 @@ export default function PublicBookingView({ handle, slug = '', onNavigate }) {
 
   useEffect(() => {
     let active = true;
-    async function load() {
+    slotsCacheRef.current = new Map();
+    const cached = readCachedProfile(handle);
+    if (cached) {
+      setProfile(cached.profile);
+      setLinks(Array.isArray(cached.links) ? cached.links : []);
+      setLoading(false);
+    } else {
+      setProfile(null);
+      setLinks([]);
       setLoading(true);
-      setNotFoundError('');
+    }
+    setNotFoundError('');
+
+    const slugForInitialFetch = latestSlugRef.current || '';
+    async function load() {
       try {
-        const res = await fetchPublicBookingProfile(handle, slug);
+        const res = await fetchPublicBookingProfile(handle, slugForInitialFetch);
         if (!active) return;
+        const nextLinks = Array.isArray(res.links) ? res.links : [];
         setProfile(res.profile);
-        setLinks(Array.isArray(res.links) ? res.links : []);
+        setLinks(nextLinks);
+        writeCachedProfile(handle, res.profile, nextLinks);
+
+        if (res.initial_slots?.date && slugForInitialFetch) {
+          const cacheKey = `${slugForInitialFetch}:${res.initial_slots.date}`;
+          const preloaded = Array.isArray(res.initial_slots.slots) ? res.initial_slots.slots : [];
+          slotsCacheRef.current.set(cacheKey, preloaded);
+          setSelectedDateKey((prev) => prev || res.initial_slots.date);
+          setSlots(preloaded);
+          setLoadingSlots(false);
+        }
       } catch (err) {
-        if (active) setNotFoundError(err?.message || 'This booking link is not available.');
+        if (active && !cached) {
+          setNotFoundError(err?.message || 'This booking link is not available.');
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -105,7 +251,7 @@ export default function PublicBookingView({ handle, slug = '', onNavigate }) {
     return () => {
       active = false;
     };
-  }, [handle, slug]);
+  }, [handle]);
 
   const activeLink = useMemo(() => {
     if (!selectedSlug) return null;
@@ -128,14 +274,22 @@ export default function PublicBookingView({ handle, slug = '', onNavigate }) {
     }
   }, [profile, activeLink, selectedDateKey]);
 
-  // Load slots for selectedDateKey
+  // Load slots for selectedDateKey (with in-memory cache per slug:date)
   useEffect(() => {
     if (!profile || !activeLink || !selectedDateKey) return;
+    const cacheKey = `${activeLink.slug}:${selectedDateKey}`;
+    if (slotsCacheRef.current.has(cacheKey)) {
+      setSlots(slotsCacheRef.current.get(cacheKey));
+      setLoadingSlots(false);
+      return;
+    }
+
     let active = true;
     async function loadSlots() {
       setLoadingSlots(true);
       try {
         const list = await fetchPublicBookingSlots(profile.handle, activeLink.slug, selectedDateKey);
+        slotsCacheRef.current.set(cacheKey, list);
         if (active) setSlots(list);
       } catch {
         if (active) setSlots([]);
@@ -193,6 +347,11 @@ export default function PublicBookingView({ handle, slug = '', onNavigate }) {
   const handleConfirm = async (e) => {
     e.preventDefault();
     if (!selectedSlot || !activeLink || !profile) return;
+    const cleanDigits = String(guestPhone || '').replace(/\D/g, '').slice(0, 10);
+    if (cleanDigits.length !== 10) {
+      setSubmitError('Please enter a valid 10-digit phone number.');
+      return;
+    }
     setSubmitting(true);
     setSubmitError('');
     try {
@@ -202,7 +361,7 @@ export default function PublicBookingView({ handle, slug = '', onNavigate }) {
         start_time: selectedSlot.start,
         guest_name: guestName.trim(),
         guest_email: guestEmail.trim(),
-        guest_phone: guestPhone.trim(),
+        guest_phone: cleanDigits,
         guest_notes: guestNotes.trim(),
         guest_timezone: visitorTz
       });
@@ -239,12 +398,82 @@ export default function PublicBookingView({ handle, slug = '', onNavigate }) {
     return `${datePart} · ${timePart}`;
   };
 
-  if (loading) {
+  if (loading && !profile) {
+    if (selectedSlug) {
+      return (
+        <div className="pbk-page">
+          <div className="pbk-card" aria-busy="true" aria-label="Loading booking page">
+            <div className="pbk-grid">
+              <div className="pbk-info-col">
+                <div className="pbk-host-row" style={{ marginTop: 8 }}>
+                  <Skeleton width="36px" height="36px" circle />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+                    <Skeleton width="120px" height="14px" />
+                    <Skeleton width="76px" height="11px" />
+                  </div>
+                </div>
+                <Skeleton width="75%" height="20px" style={{ marginTop: 10 }} />
+                <Skeleton width="100%" height="12px" />
+                <Skeleton width="68%" height="12px" />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
+                  <Skeleton width="90px" height="13px" />
+                  <Skeleton width="110px" height="13px" />
+                </div>
+              </div>
+
+              <div className="pbk-cal-col">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
+                  <Skeleton width="130px" height="18px" />
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <Skeleton width="30px" height="30px" borderRadius="8px" />
+                    <Skeleton width="30px" height="30px" borderRadius="8px" />
+                  </div>
+                </div>
+                <div className="pbk-skeleton-cal-grid">
+                  {Array.from({ length: 28 }).map((_, i) => (
+                    <Skeleton key={i} width="100%" height="36px" borderRadius="8px" />
+                  ))}
+                </div>
+              </div>
+
+              <div className="pbk-slots-col">
+                <Skeleton width="110px" height="14px" style={{ marginBottom: 14 }} />
+                <div className="pbk-slots-list">
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+                    <Skeleton key={i} width="100%" height="40px" borderRadius="8px" />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="pbk-footer">Powered by simplecrm</div>
+        </div>
+      );
+    }
+
     return (
       <div className="pbk-page">
-        <div className="pbk-card is-hub" style={{ padding: 36, textAlign: 'center', color: '#71717a', fontSize: 14 }}>
-          Loading availability...
+        <div className="pbk-card is-hub" aria-busy="true" aria-label="Loading booking profile">
+          <div className="pbk-hub-head">
+            <Skeleton width="48px" height="48px" circle />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 7, flex: 1 }}>
+              <Skeleton width="145px" height="18px" />
+              <Skeleton width="88px" height="12px" />
+            </div>
+          </div>
+          <div className="pbk-hub-list">
+            {[1, 2].map((i) => (
+              <div key={i} className="pbk-skeleton-row">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
+                  <Skeleton width={i === 1 ? '48%' : '62%'} height="15px" />
+                  <Skeleton width="140px" height="12px" />
+                </div>
+                <Skeleton width="14px" height="14px" borderRadius="4px" />
+              </div>
+            ))}
+          </div>
         </div>
+        <div className="pbk-footer">Powered by simplecrm</div>
       </div>
     );
   }
@@ -307,14 +536,15 @@ export default function PublicBookingView({ handle, slug = '', onNavigate }) {
                 <ExternalLink size={14} />
               </a>
             )}
-            <button
-              type="button"
+            <a
+              href={buildGoogleCalendarUrl(confirmedBooking)}
+              target="_blank"
+              rel="noreferrer"
               className="pbk-btn-secondary"
-              onClick={() => downloadBookingIcs(confirmedBooking)}
             >
-              <Download size={14} />
-              <span>Add to Calendar (.ics)</span>
-            </button>
+              <Calendar size={14} />
+              <span>Add to Calendar</span>
+            </a>
           </div>
         </div>
         <div className="pbk-footer">Powered by simplecrm</div>
@@ -390,7 +620,7 @@ export default function PublicBookingView({ handle, slug = '', onNavigate }) {
 
   return (
     <div className="pbk-page">
-      <div className="pbk-card">
+      <div className={`pbk-card${step === 'form' ? ' is-form-card' : ''}`}>
         <div className={`pbk-grid ${step === 'form' ? 'is-form' : ''}`}>
           {/* Left Info Column */}
           <div className="pbk-info-col">
@@ -499,7 +729,11 @@ export default function PublicBookingView({ handle, slug = '', onNavigate }) {
               <div className="pbk-slots-col">
                 <div className="pbk-slots-date">{selectedDateLabel}</div>
                 {loadingSlots ? (
-                  <div className="pbk-slots-empty">Loading times...</div>
+                  <div className="pbk-slots-list" aria-busy="true" aria-label="Loading available times">
+                    {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+                      <Skeleton key={i} width="100%" height="40px" borderRadius="8px" />
+                    ))}
+                  </div>
                 ) : slots.length === 0 ? (
                   <div className="pbk-slots-empty">
                     No open slots on this date. Please pick another day.
@@ -558,21 +792,21 @@ export default function PublicBookingView({ handle, slug = '', onNavigate }) {
                   />
                 </label>
 
-                <label className="pbk-field">
-                  <span>Phone (optional)</span>
-                  <input
-                    type="tel"
-                    className="pbk-input"
+                <div className="pbk-field">
+                  <span>Phone Number *</span>
+                  <PhoneDigitBoxes
                     value={guestPhone}
-                    onChange={(e) => setGuestPhone(e.target.value)}
-                    placeholder="+91 98765 43210"
+                    onChange={(nextDigits) => {
+                      setGuestPhone(nextDigits);
+                      if (submitError) setSubmitError('');
+                    }}
                   />
-                </label>
+                </div>
 
                 <label className="pbk-field">
                   <span>Notes (optional)</span>
                   <textarea
-                    rows={3}
+                    rows={2}
                     className="pbk-input pbk-textarea"
                     value={guestNotes}
                     onChange={(e) => setGuestNotes(e.target.value)}

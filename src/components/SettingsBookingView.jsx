@@ -1,12 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronDown,
-  Clock,
   Copy,
   ExternalLink,
   Link2,
+  MoreHorizontal,
   Pencil,
   Plus,
   Trash2,
@@ -15,16 +15,13 @@ import {
 } from 'lucide-react';
 import Skeleton from './common/Skeleton';
 import {
-  BOOKING_BUFFERS,
   BOOKING_DURATIONS,
-  COMMON_TIMEZONES,
   createBookingLink,
   deleteBookingLink,
   detectMeetingProvider,
   fetchBookingPipelines,
   fetchMyBookingSetup,
   getBookingPublicUrl,
-  getDefaultTimezone,
   slugifyHandle,
   slugifyLink,
   updateBookingLink,
@@ -54,6 +51,540 @@ const TIME_OPTIONS = Array.from({ length: 33 }, (_, i) => {
   const label = `${h12}:${String(mm).padStart(2, '0')} ${period}`;
   return { value, label };
 });
+
+function toMinutes(timeStr) {
+  const [h, m] = String(timeStr || '00:00').split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function formatDurationRange(start, end) {
+  const diff = toMinutes(end) - toMinutes(start);
+  if (diff <= 0) return '';
+  const hrs = Math.floor(diff / 60);
+  const mins = diff % 60;
+  if (hrs === 0) return `${mins} min`;
+  if (mins === 0) return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'}`;
+  return `${hrs}h ${mins}m`;
+}
+
+function BookingTimeSelect({ value, onChange, minValue = null, ariaLabel, isOpen, onOpenChange }) {
+  const triggerRef = useRef(null);
+  const popoverRef = useRef(null);
+  const [pos, setPos] = useState({ top: 0, left: 0, width: 152, openUp: false });
+
+  const selected = TIME_OPTIONS.find((t) => t.value === value) || TIME_OPTIONS[0];
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const updatePosition = () => {
+      const btn = triggerRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const popWidth = 152;
+      const maxHeight = 240;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const openUp = spaceBelow < 256 && rect.top > maxHeight;
+      const left = Math.max(12, Math.min(rect.left, window.innerWidth - popWidth - 12));
+      setPos({
+        top: openUp ? rect.top - 6 : rect.bottom + 6,
+        left,
+        width: popWidth,
+        openUp
+      });
+    };
+
+    updatePosition();
+
+    const rafId = window.requestAnimationFrame(() => {
+      const activeEl = popoverRef.current?.querySelector('.booking-time-option.is-selected');
+      if (activeEl) {
+        activeEl.scrollIntoView({ block: 'center' });
+      }
+    });
+
+    const handleMouseDown = (e) => {
+      if (
+        triggerRef.current?.contains(e.target) ||
+        popoverRef.current?.contains(e.target)
+      ) {
+        return;
+      }
+      onOpenChange(false);
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        onOpenChange(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleResize = () => onOpenChange(false);
+
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [isOpen, onOpenChange]);
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`booking-time-trigger${isOpen ? ' is-open' : ''}`}
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        aria-label={ariaLabel}
+        onClick={() => onOpenChange(!isOpen)}
+      >
+        <span>{selected?.label || value}</span>
+        <ChevronDown
+          size={13}
+          strokeWidth={2}
+          className={`booking-time-chevron${isOpen ? ' is-open' : ''}`}
+        />
+      </button>
+
+      {isOpen &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            className="booking-time-popover"
+            role="listbox"
+            aria-label={ariaLabel}
+            style={{
+              left: pos.left,
+              width: pos.width,
+              top: pos.openUp ? undefined : pos.top,
+              bottom: pos.openUp ? window.innerHeight - pos.top : undefined
+            }}
+          >
+            {TIME_OPTIONS.map((t) => {
+              const isSelected = t.value === value;
+              const isDisabled = Boolean(minValue && t.value <= minValue);
+              return (
+                <button
+                  key={t.value}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  disabled={isDisabled}
+                  className={`booking-time-option${isSelected ? ' is-selected' : ''}`}
+                  onClick={() => {
+                    onChange(t.value);
+                    onOpenChange(false);
+                  }}
+                >
+                  <span>{t.label}</span>
+                  {isSelected && <Check size={13} strokeWidth={2.5} />}
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
+
+function BookingLinkMenu({ url, linkTitle, isOpen, onOpenChange, onEdit, onDelete }) {
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  const [pos, setPos] = useState({ top: 0, right: 0, openUp: false });
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const updatePosition = () => {
+      const btn = triggerRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const menuHeight = 136;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const openUp = spaceBelow < menuHeight + 12 && rect.top > menuHeight;
+      const right = Math.max(12, window.innerWidth - rect.right);
+      setPos({
+        top: openUp ? rect.top - 6 : rect.bottom + 6,
+        right,
+        openUp
+      });
+    };
+
+    updatePosition();
+
+    const handleMouseDown = (e) => {
+      if (triggerRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) {
+        return;
+      }
+      onOpenChange(false);
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        onOpenChange(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleResize = () => onOpenChange(false);
+
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [isOpen, onOpenChange]);
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="booking-icon-btn"
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        aria-label={`More actions for ${linkTitle}`}
+        title="More actions"
+        onClick={() => onOpenChange(!isOpen)}
+      >
+        <MoreHorizontal size={15} />
+      </button>
+
+      {isOpen &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="booking-action-menu"
+            role="menu"
+            style={{
+              right: pos.right,
+              top: pos.openUp ? undefined : pos.top,
+              bottom: pos.openUp ? window.innerHeight - pos.top : undefined
+            }}
+          >
+            {url && (
+              <a
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                className="booking-action-menu-item"
+                role="menuitem"
+                onClick={() => onOpenChange(false)}
+              >
+                <ExternalLink size={13} />
+                <span>Open preview</span>
+              </a>
+            )}
+            <button
+              type="button"
+              className="booking-action-menu-item"
+              role="menuitem"
+              onClick={() => {
+                onOpenChange(false);
+                onEdit();
+              }}
+            >
+              <Pencil size={13} />
+              <span>Edit</span>
+            </button>
+            <div className="booking-action-menu-divider" />
+            <button
+              type="button"
+              className="booking-action-menu-item is-danger"
+              role="menuitem"
+              onClick={() => {
+                onOpenChange(false);
+                onDelete();
+              }}
+            >
+              <Trash2 size={13} />
+              <span>Delete</span>
+            </button>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
+
+function formatDurationLabel(mins) {
+  const total = Number(mins) || 30;
+  const hrs = Math.floor(total / 60);
+  const rem = total % 60;
+  if (hrs === 0) return `${rem} min`;
+  if (rem === 0) return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'}`;
+  return `${hrs} hr ${rem} min`;
+}
+
+function formatShortDuration(mins) {
+  const total = Number(mins) || 30;
+  const hrs = Math.floor(total / 60);
+  const rem = total % 60;
+  if (hrs === 0) return `${rem}m`;
+  if (rem === 0) return `${hrs}h`;
+  return `${hrs}h ${rem}m`;
+}
+
+function BookingDurationSelect({ value, onChange, isOpen, onOpenChange }) {
+  const triggerRef = useRef(null);
+  const popoverRef = useRef(null);
+  const [pos, setPos] = useState({ top: 0, left: 0, width: 220, openUp: false });
+
+  const numericValue = Number(value) || 30;
+  const durationList = BOOKING_DURATIONS.includes(numericValue)
+    ? BOOKING_DURATIONS
+    : [...BOOKING_DURATIONS, numericValue].sort((a, b) => a - b);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const updatePosition = () => {
+      const btn = triggerRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const popWidth = Math.max(220, rect.width);
+      const maxHeight = 240;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const openUp = spaceBelow < maxHeight + 16 && rect.top > maxHeight;
+      const left = Math.max(12, Math.min(rect.left, window.innerWidth - popWidth - 12));
+      setPos({
+        top: openUp ? rect.top - 6 : rect.bottom + 6,
+        left,
+        width: popWidth,
+        openUp
+      });
+    };
+
+    updatePosition();
+
+    const rafId = window.requestAnimationFrame(() => {
+      const activeEl = popoverRef.current?.querySelector('.booking-time-option.is-selected');
+      if (activeEl) {
+        activeEl.scrollIntoView({ block: 'center' });
+      }
+    });
+
+    const handleMouseDown = (e) => {
+      if (triggerRef.current?.contains(e.target) || popoverRef.current?.contains(e.target)) {
+        return;
+      }
+      onOpenChange(false);
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onOpenChange(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleResize = () => onOpenChange(false);
+
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [isOpen, onOpenChange]);
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`booking-time-trigger booking-pipeline-trigger${isOpen ? ' is-open' : ''}`}
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        aria-label="Meeting Duration"
+        onClick={() => onOpenChange(!isOpen)}
+      >
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {formatDurationLabel(numericValue)}
+        </span>
+        <ChevronDown
+          size={13}
+          strokeWidth={2}
+          className={`booking-time-chevron${isOpen ? ' is-open' : ''}`}
+        />
+      </button>
+
+      {isOpen &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            className="booking-time-popover booking-pipeline-popover"
+            role="listbox"
+            aria-label="Meeting Duration"
+            style={{
+              left: pos.left,
+              width: pos.width,
+              top: pos.openUp ? undefined : pos.top,
+              bottom: pos.openUp ? window.innerHeight - pos.top : undefined
+            }}
+          >
+            {durationList.map((mins) => {
+              const isSelected = mins === numericValue;
+              return (
+                <button
+                  key={mins}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  className={`booking-time-option${isSelected ? ' is-selected' : ''}`}
+                  onClick={() => {
+                    onChange(mins);
+                    onOpenChange(false);
+                  }}
+                >
+                  <span>{formatDurationLabel(mins)}</span>
+                  {isSelected && <Check size={13} strokeWidth={2.5} style={{ flexShrink: 0 }} />}
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
+
+function BookingPipelineSelect({ value, pipelines, onChange, isOpen, onOpenChange }) {
+  const triggerRef = useRef(null);
+  const popoverRef = useRef(null);
+  const [pos, setPos] = useState({ top: 0, left: 0, width: 220, openUp: false });
+
+  const options = pipelines.map((p) => ({
+    value: p.id,
+    label: `${p.name}${p.is_default && pipelines.length > 1 ? ' (Default)' : ''}`
+  }));
+  const selected = options.find((o) => o.value === value) || options[0] || { value: '', label: 'Default Pipeline' };
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const updatePosition = () => {
+      const btn = triggerRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const popWidth = Math.max(220, rect.width);
+      const maxHeight = 220;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const openUp = spaceBelow < maxHeight + 16 && rect.top > maxHeight;
+      const left = Math.max(12, Math.min(rect.left, window.innerWidth - popWidth - 12));
+      setPos({
+        top: openUp ? rect.top - 6 : rect.bottom + 6,
+        left,
+        width: popWidth,
+        openUp
+      });
+    };
+
+    updatePosition();
+
+    const handleMouseDown = (e) => {
+      if (triggerRef.current?.contains(e.target) || popoverRef.current?.contains(e.target)) {
+        return;
+      }
+      onOpenChange(false);
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onOpenChange(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleResize = () => onOpenChange(false);
+
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [isOpen, onOpenChange]);
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`booking-time-trigger booking-pipeline-trigger${isOpen ? ' is-open' : ''}`}
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        aria-label="Target Pipeline"
+        onClick={() => onOpenChange(!isOpen)}
+      >
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {selected.label}
+        </span>
+        <ChevronDown
+          size={13}
+          strokeWidth={2}
+          className={`booking-time-chevron${isOpen ? ' is-open' : ''}`}
+        />
+      </button>
+
+      {isOpen &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            className="booking-time-popover booking-pipeline-popover"
+            role="listbox"
+            aria-label="Target Pipeline"
+            style={{
+              left: pos.left,
+              width: pos.width,
+              top: pos.openUp ? undefined : pos.top,
+              bottom: pos.openUp ? window.innerHeight - pos.top : undefined
+            }}
+          >
+            {options.map((opt) => {
+              const isSelected = opt.value === (value || '');
+              return (
+                <button
+                  key={opt.value || '__default__'}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  className={`booking-time-option${isSelected ? ' is-selected' : ''}`}
+                  onClick={() => {
+                    onChange(opt.value);
+                    onOpenChange(false);
+                  }}
+                >
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {opt.label}
+                  </span>
+                  {isSelected && <Check size={13} strokeWidth={2.5} style={{ flexShrink: 0 }} />}
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
 
 function SquareSwitch({ checked, onClick, ariaLabel, disabled = false }) {
   return (
@@ -95,6 +626,8 @@ function SquareSwitch({ checked, onClick, ariaLabel, disabled = false }) {
   );
 }
 
+const DEFAULT_BOOKING_TIMEZONE = 'Asia/Kolkata';
+
 const EMPTY_LINK_FORM = {
   title: '',
   duration_minutes: 30,
@@ -108,11 +641,6 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
   const userId = currentUser?.id;
   const companyId = currentUser?.company_id || currentUser?.companyId;
 
-  const browserTz = getDefaultTimezone();
-  const timezoneChoices = COMMON_TIMEZONES.includes(browserTz)
-    ? COMMON_TIMEZONES
-    : [browserTz, ...COMMON_TIMEZONES];
-
   const [loading, setLoading] = useState(!isTourDemo);
   const [missingTable, setMissingTable] = useState(false);
 
@@ -121,11 +649,23 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
   const [handle, setHandle] = useState(() => slugifyHandle(currentUser?.name || currentUser?.email?.split('@')[0] || ''));
   const [displayName, setDisplayName] = useState(() => currentUser?.name || '');
   const [headline, setHeadline] = useState(() => currentUser?.job_title || '');
-  const [timezone, setTimezone] = useState(() => currentUser?.timezone || browserTz);
+  const [timezone, setTimezone] = useState(() => currentUser?.timezone || DEFAULT_BOOKING_TIMEZONE);
   const [availableDays, setAvailableDays] = useState([1, 2, 3, 4, 5]);
   const [startTime, setStartTime] = useState('10:00');
   const [endTime, setEndTime] = useState('18:00');
-  const [bufferMinutes, setBufferMinutes] = useState(15);
+  const [openTimePicker, setOpenTimePicker] = useState(null);
+
+  const handleStartTimeChange = (nextStart) => {
+    setStartTime(nextStart);
+    if (nextStart >= endTime) {
+      const targetMin = toMinutes(nextStart) + 60;
+      const nextEnd =
+        TIME_OPTIONS.find((t) => toMinutes(t.value) >= targetMin) ||
+        TIME_OPTIONS.find((t) => t.value > nextStart) ||
+        TIME_OPTIONS[TIME_OPTIONS.length - 1];
+      if (nextEnd) setEndTime(nextEnd.value);
+    }
+  };
   const [isAccepting, setIsAccepting] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSavedFlash, setProfileSavedFlash] = useState(false);
@@ -135,7 +675,10 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
   const [links, setLinks] = useState([]);
   const [pipelines, setPipelines] = useState([]);
   const [copiedId, setCopiedId] = useState(null);
+  const [openLinkMenuId, setOpenLinkMenuId] = useState(null);
   const [isLinkModalOpen, setIsLinkModalOpen] = useState(false);
+  const [isDurationPickerOpen, setIsDurationPickerOpen] = useState(false);
+  const [isPipelinePickerOpen, setIsPipelinePickerOpen] = useState(false);
   const [editingLink, setEditingLink] = useState(null);
   const [linkForm, setLinkForm] = useState(EMPTY_LINK_FORM);
   const [savingLink, setSavingLink] = useState(false);
@@ -151,11 +694,11 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
         handle: demoHandle,
         display_name: currentUser?.name || 'Alex Mehta',
         headline: 'Product Specialist',
-        timezone: browserTz,
+        timezone: DEFAULT_BOOKING_TIMEZONE,
         available_days: [1, 2, 3, 4, 5],
         start_time: '10:00',
         end_time: '18:00',
-        buffer_minutes: 15,
+        buffer_minutes: 0,
         is_active: true
       });
       setPipelines([{ id: 'demo-pipe', name: 'Sales Pipeline', is_default: true }]);
@@ -186,7 +729,7 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
       try {
         const [res, pipeList] = await Promise.all([
           fetchMyBookingSetup(userId, companyId),
-          fetchBookingPipelines(companyId)
+          fetchBookingPipelines(companyId, currentUser)
         ]);
         if (!active) return;
         setPipelines(Array.isArray(pipeList) ? pipeList : []);
@@ -196,7 +739,7 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
           setHandle(res.profile.handle || '');
           setDisplayName(res.profile.display_name || currentUser?.name || '');
           setHeadline(res.profile.headline || '');
-          setTimezone(res.profile.timezone || browserTz);
+          setTimezone(res.profile.timezone || DEFAULT_BOOKING_TIMEZONE);
           setAvailableDays(
             Array.isArray(res.profile.available_days) && res.profile.available_days.length > 0
               ? res.profile.available_days.map(Number)
@@ -204,7 +747,6 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
           );
           setStartTime(res.profile.start_time || '10:00');
           setEndTime(res.profile.end_time || '18:00');
-          setBufferMinutes(Number(res.profile.buffer_minutes) || 0);
           setIsAccepting(res.profile.is_active !== false);
         }
         setLinks(Array.isArray(res.links) ? res.links : []);
@@ -257,7 +799,7 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
         available_days: availableDays,
         start_time: startTime,
         end_time: endTime,
-        buffer_minutes: bufferMinutes,
+        buffer_minutes: 0,
         is_active: isAccepting
       });
       setSavedProfile(saved);
@@ -272,24 +814,72 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
     }
   };
 
+  const handleToggleAccepting = async () => {
+    const nextVal = !isAccepting;
+    setIsAccepting(nextVal);
+    setProfileError('');
+    if (isTourDemo) {
+      setProfileSavedFlash(true);
+      setTimeout(() => setProfileSavedFlash(false), 1600);
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      const saved = await upsertBookingProfile(userId, companyId, {
+        handle,
+        display_name: displayName,
+        headline,
+        timezone,
+        available_days: availableDays,
+        start_time: startTime,
+        end_time: endTime,
+        buffer_minutes: 0,
+        is_active: nextVal
+      });
+      setSavedProfile(saved);
+      setHandle(saved.handle);
+      setProfileSavedFlash(true);
+      setTimeout(() => setProfileSavedFlash(false), 1600);
+      window.dispatchEvent(new CustomEvent('crm-booking-setup-updated'));
+    } catch (err) {
+      setIsAccepting(!nextVal);
+      setProfileError(err?.message || 'Could not update booking availability.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const getDefaultAccessiblePipelineId = (pipeList) => {
+    if (!Array.isArray(pipeList) || pipeList.length === 0) return '';
+    return (pipeList.find((p) => p.is_default) || pipeList[0])?.id || '';
+  };
+
   const openCreateLink = () => {
     setEditingLink(null);
-    setLinkForm({ ...EMPTY_LINK_FORM });
+    setLinkForm({
+      ...EMPTY_LINK_FORM,
+      pipeline_id: getDefaultAccessiblePipelineId(pipelines)
+    });
     setLinkError('');
+    setIsDurationPickerOpen(false);
+    setIsPipelinePickerOpen(false);
     setIsLinkModalOpen(true);
   };
 
   const openEditLink = (link) => {
     setEditingLink(link);
+    const hasAccessToExisting = pipelines.some((p) => p.id === link.pipeline_id);
     setLinkForm({
       title: link.title || '',
       duration_minutes: Number(link.duration_minutes) || 30,
       meeting_url: link.meeting_url || '',
       description: link.description || '',
-      pipeline_id: link.pipeline_id || '',
-      create_lead_and_followup: link.create_lead_and_followup !== false
+      pipeline_id: hasAccessToExisting ? link.pipeline_id : getDefaultAccessiblePipelineId(pipelines),
+      create_lead_and_followup: true
     });
     setLinkError('');
+    setIsDurationPickerOpen(false);
+    setIsPipelinePickerOpen(false);
     setIsLinkModalOpen(true);
   };
 
@@ -298,6 +888,11 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
     const derivedSlug = slugifyLink(linkForm.title);
     if (!linkForm.title.trim() || !derivedSlug) {
       setLinkError('Please enter a meeting title.');
+      return;
+    }
+    const parsedDuration = Math.round(Number(linkForm.duration_minutes));
+    if (!Number.isFinite(parsedDuration) || parsedDuration < 5 || parsedDuration > 120) {
+      setLinkError('Please select a duration between 5 minutes and 2 hours.');
       return;
     }
     if (isTourDemo) {
@@ -311,7 +906,13 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
     setSavingLink(true);
     setLinkError('');
     try {
-      const payload = { ...linkForm, slug: derivedSlug };
+      const payload = {
+        ...linkForm,
+        pipeline_id: linkForm.pipeline_id || getDefaultAccessiblePipelineId(pipelines) || null,
+        duration_minutes: parsedDuration,
+        create_lead_and_followup: true,
+        slug: derivedSlug
+      };
       if (editingLink) {
         const updated = await updateBookingLink(editingLink.id, userId, payload);
         setLinks((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
@@ -406,7 +1007,7 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
         <div className="lead-admin-panel">
           <div
             className="lead-admin-list-head"
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingRight: 16 }}
           >
             <span
               className="lead-admin-list-head-cell"
@@ -415,35 +1016,41 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
               <Link2 size={14} strokeWidth={2.2} style={{ color: 'var(--ink-primary)' }} />
               Booking Profile
             </span>
-            <span
-              className="lead-admin-list-head-cell"
-              style={{
-                minWidth: 80,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'flex-end'
-              }}
-            >
+            <div className="booking-head-right">
               {profileSavedFlash ? (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    color: 'var(--status-success-text-green)',
-                    fontWeight: 600
-                  }}
-                >
+                <span className="booking-saved-flash">
                   <Check size={13} strokeWidth={2.5} />
                   Saved
                 </span>
               ) : (
-                'Availability'
+                <span className="lead-admin-list-head-cell">
+                  {isAccepting ? 'Availability' : 'Paused'}
+                </span>
               )}
-            </span>
+              <SquareSwitch
+                checked={isAccepting}
+                onClick={handleToggleAccepting}
+                disabled={savingProfile || missingTable}
+                ariaLabel="Accepting bookings"
+              />
+            </div>
           </div>
 
-          <div className="lead-admin-rows profile-table-rows">
+          {!isAccepting && (
+            <div
+              className="booking-paused-bar"
+              style={profileError ? { color: 'var(--status-danger-text, #dc2626)' } : undefined}
+            >
+              {profileError || 'Bookings are paused — turn on availability to accept meetings and manage links.'}
+            </div>
+          )}
+
+          <div
+            className={`booking-collapsible${isAccepting ? '' : ' is-collapsed'}`}
+            aria-hidden={!isAccepting}
+          >
+            <div className="booking-collapsible-inner">
+              <div className="lead-admin-rows profile-table-rows">
             {/* Booking URL */}
             <div className="lead-admin-row">
               <div className="lead-admin-field">Booking URL</div>
@@ -454,32 +1061,35 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
                     type="text"
                     className="booking-url-input"
                     value={handle}
+                    size={Math.max((handle || 'your-name').length, 6)}
                     onChange={(e) => setHandle(e.target.value)}
                     onBlur={() => setHandle((h) => slugifyHandle(h))}
                     placeholder="your-name"
                     aria-label="Booking handle"
                   />
-                </div>
-                {activeProfileUrl && (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  {activeProfileUrl && (
                     <button
                       type="button"
-                      className="booking-outline-btn"
+                      className={`booking-inline-copy-btn${copiedId === 'profile' ? ' is-copied' : ''}`}
                       onClick={() => handleCopy(activeProfileUrl, 'profile')}
+                      title={copiedId === 'profile' ? 'Copied!' : 'Copy booking URL'}
+                      aria-label="Copy booking URL"
                     >
-                      {copiedId === 'profile' ? <Check size={13} /> : <Copy size={13} />}
-                      <span>{copiedId === 'profile' ? 'Copied' : 'Copy'}</span>
+                      {copiedId === 'profile' ? <Check size={13} strokeWidth={2.4} /> : <Copy size={13} />}
                     </button>
-                    <a
-                      href={activeProfileUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="booking-icon-btn"
-                      title="Open booking page"
-                    >
-                      <ExternalLink size={13} />
-                    </a>
-                  </div>
+                  )}
+                </div>
+                {activeProfileUrl && (
+                  <a
+                    href={activeProfileUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="booking-icon-btn"
+                    title="Open booking page"
+                    style={{ flexShrink: 0 }}
+                  >
+                    <ExternalLink size={13} />
+                  </a>
                 )}
               </div>
             </div>
@@ -498,9 +1108,9 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
               </div>
             </div>
 
-            {/* Headline */}
+            {/* Job Title */}
             <div className="lead-admin-row">
-              <div className="lead-admin-field">Headline</div>
+              <div className="lead-admin-field">Job Title</div>
               <div className="lead-admin-val">
                 <input
                   type="text"
@@ -533,104 +1143,37 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
             </div>
 
             {/* Working Hours */}
-            <div className="lead-admin-row">
+            <div className="lead-admin-row" style={{ borderBottom: 'none' }}>
               <div className="lead-admin-field">Working Hours</div>
               <div className="lead-admin-val booking-inline-row-pad" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                <div className="booking-settings-select-wrap">
-                  <select
-                    className="booking-settings-select"
-                    value={startTime}
-                    onChange={(e) => setStartTime(e.target.value)}
-                    aria-label="Start time"
-                    style={{ width: 118 }}
-                  >
-                    {TIME_OPTIONS.map((t) => (
-                      <option key={t.value} value={t.value}>{t.label}</option>
-                    ))}
-                  </select>
-                  <ChevronDown size={14} className="booking-settings-select-chevron" />
-                </div>
-                <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>to</span>
-                <div className="booking-settings-select-wrap">
-                  <select
-                    className="booking-settings-select"
-                    value={endTime}
-                    onChange={(e) => setEndTime(e.target.value)}
-                    aria-label="End time"
-                    style={{ width: 118 }}
-                  >
-                    {TIME_OPTIONS.map((t) => (
-                      <option key={t.value} value={t.value}>{t.label}</option>
-                    ))}
-                  </select>
-                  <ChevronDown size={14} className="booking-settings-select-chevron" />
-                </div>
-              </div>
-            </div>
-
-            {/* Buffer Time */}
-            <div className="lead-admin-row">
-              <div className="lead-admin-field">Buffer Time</div>
-              <div className="lead-admin-val booking-inline-row-pad" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                {BOOKING_BUFFERS.map((buf) => {
-                  const active = bufferMinutes === buf;
-                  return (
-                    <button
-                      key={buf}
-                      type="button"
-                      className={`booking-buffer-btn ${active ? 'is-active' : ''}`}
-                      onClick={() => setBufferMinutes(buf)}
-                    >
-                      {buf}m
-                    </button>
-                  );
-                })}
-                <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginLeft: 6 }}>
-                  between meetings
-                </span>
-              </div>
-            </div>
-
-            {/* Timezone */}
-            <div className="lead-admin-row">
-              <div className="lead-admin-field">Timezone</div>
-              <div className="lead-admin-val booking-inline-row-pad">
-                <div className="booking-settings-select-wrap">
-                  <select
-                    className="booking-settings-select"
-                    value={timezone}
-                    onChange={(e) => setTimezone(e.target.value)}
-                    aria-label="Timezone"
-                    style={{ minWidth: 220 }}
-                  >
-                    {timezoneChoices.map((tz) => (
-                      <option key={tz} value={tz}>{tz.replace(/_/g, ' ')}</option>
-                    ))}
-                  </select>
-                  <ChevronDown size={14} className="booking-settings-select-chevron" />
-                </div>
-              </div>
-            </div>
-
-            {/* Accepting Bookings */}
-            <div className="lead-admin-row" style={{ borderBottom: 'none' }}>
-              <div className="lead-admin-field">Accepting Bookings</div>
-              <div className="lead-admin-val booking-inline-row-pad" style={{ gap: 10 }}>
-                <SquareSwitch
-                  checked={isAccepting}
-                  onClick={() => setIsAccepting((prev) => !prev)}
-                  ariaLabel="Accepting bookings"
+                <BookingTimeSelect
+                  value={startTime}
+                  onChange={handleStartTimeChange}
+                  ariaLabel="Start time"
+                  isOpen={openTimePicker === 'start'}
+                  onOpenChange={(next) => setOpenTimePicker(next ? 'start' : null)}
                 />
-                <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-                  {isAccepting ? 'Public booking page is live' : 'Public booking page is paused'}
-                </span>
+                <span className="booking-hours-sep" aria-hidden="true">to</span>
+                <BookingTimeSelect
+                  value={endTime}
+                  onChange={setEndTime}
+                  minValue={startTime}
+                  ariaLabel="End time"
+                  isOpen={openTimePicker === 'end'}
+                  onOpenChange={(next) => setOpenTimePicker(next ? 'end' : null)}
+                />
+                {formatDurationRange(startTime, endTime) && (
+                  <span className="booking-hours-duration">
+                    {formatDurationRange(startTime, endTime)}
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
           <div className="profile-card-footer">
-            <div style={{ fontSize: 12.5, color: profileError ? 'var(--status-danger-text, #dc2626)' : 'var(--ink-muted)' }}>
-              {profileError || 'Guests only see slots during your available hours.'}
+            <div style={{ fontSize: 12.5, color: 'var(--status-danger-text, #dc2626)' }}>
+              {profileError || ''}
             </div>
             <button
               type="button"
@@ -641,10 +1184,17 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
               {savingProfile ? 'Saving...' : 'Save Profile'}
             </button>
           </div>
+            </div>
+          </div>
         </div>
 
         {/* Panel 2: Online Meeting Links */}
-        <div className="lead-admin-panel" style={{ marginTop: 18 }}>
+        <div
+          className={`booking-collapsible booking-links-collapsible${isAccepting ? '' : ' is-collapsed'}`}
+          aria-hidden={!isAccepting}
+        >
+          <div className="booking-collapsible-inner">
+        <div className="lead-admin-panel">
           <div
             className="lead-admin-list-head"
             style={{
@@ -692,68 +1242,63 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
                 const url = savedProfile?.handle ? getBookingPublicUrl(savedProfile.handle, link.slug) : '';
                 const provider = detectMeetingProvider(link.meeting_url);
                 const isActive = link.is_active !== false;
+                const targetPipe = link.pipeline_id
+                  ? pipelines.find((p) => p.id === link.pipeline_id)
+                  : null;
+                const metaParts = [
+                  `/book/${savedProfile?.handle}/${link.slug}`
+                ];
+                if (provider && provider !== 'Online Meeting') {
+                  metaParts.push(provider);
+                }
+                if (targetPipe?.name) {
+                  metaParts.push(targetPipe.name);
+                }
                 return (
                   <div
                     key={link.id}
                     className="booking-link-row"
-                    style={{ opacity: isActive ? 1 : 0.65 }}
+                    style={{ opacity: isActive ? 1 : 0.6 }}
                   >
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 240px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-primary)' }}>
-                          {link.title}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: '1 1 240px' }}>
+                      <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--ink-primary)' }}>
+                        {link.title}
+                        <span style={{ color: 'var(--ink-muted)', fontWeight: 400 }}>
+                          {' '}- {formatShortDuration(link.duration_minutes)}
                         </span>
+                      </span>
+                      <div
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          minWidth: 0,
+                          maxWidth: '100%'
+                        }}
+                      >
                         <span
                           style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                            fontSize: 11.5,
-                            fontWeight: 500,
-                            padding: '2px 7px',
-                            borderRadius: 6,
-                            background: 'var(--surface-subtle)',
-                            border: '1px solid var(--border-default)',
-                            color: 'var(--ink-secondary)'
+                            fontSize: 12.5,
+                            color: 'var(--ink-muted)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap'
                           }}
                         >
-                          <Clock size={11} />
-                          {link.duration_minutes}m
+                          {metaParts.join(' · ')}
                         </span>
-                        <span
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                            fontSize: 11.5,
-                            color: 'var(--ink-muted)'
-                          }}
-                        >
-                          <Video size={11} />
-                          {provider}
-                        </span>
-                        {link.create_lead_and_followup !== false && (
-                          <span
-                            style={{
-                              fontSize: 11,
-                              color: 'var(--ink-muted)',
-                              padding: '1px 6px',
-                              borderRadius: 5,
-                              border: '1px solid var(--border-subtle)'
-                            }}
+                        {url && (
+                          <button
+                            type="button"
+                            className={`booking-inline-copy-btn${copiedId === link.id ? ' is-copied' : ''}`}
+                            onClick={() => handleCopy(url, link.id)}
+                            title={copiedId === link.id ? 'Copied!' : 'Copy booking link'}
+                            aria-label={`Copy link for ${link.title}`}
                           >
-                            {(() => {
-                              const targetPipe = link.pipeline_id
-                                ? pipelines.find((p) => p.id === link.pipeline_id)
-                                : null;
-                              return targetPipe ? `Auto-Lead · ${targetPipe.name}` : 'Auto-Lead';
-                            })()}
-                          </span>
+                            {copiedId === link.id ? <Check size={13} strokeWidth={2.4} /> : <Copy size={13} />}
+                          </button>
                         )}
                       </div>
-                      <span style={{ fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        /book/{savedProfile?.handle}/{link.slug}
-                      </span>
                     </div>
 
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
@@ -762,46 +1307,14 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
                         onClick={() => handleToggleLinkActive(link)}
                         ariaLabel={`Toggle ${link.title}`}
                       />
-                      {url && (
-                        <>
-                          <button
-                            type="button"
-                            className="booking-outline-btn"
-                            onClick={() => handleCopy(url, link.id)}
-                            title="Copy booking link"
-                          >
-                            {copiedId === link.id ? <Check size={13} /> : <Copy size={13} />}
-                            <span>{copiedId === link.id ? 'Copied' : 'Copy'}</span>
-                          </button>
-                          <a
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="booking-icon-btn"
-                            title="Open link"
-                          >
-                            <ExternalLink size={13} />
-                          </a>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        className="booking-icon-btn"
-                        onClick={() => openEditLink(link)}
-                        title="Edit link"
-                        aria-label={`Edit ${link.title}`}
-                      >
-                        <Pencil size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="booking-icon-btn is-danger"
-                        onClick={() => setDeleteTarget(link)}
-                        title="Delete link"
-                        aria-label={`Delete ${link.title}`}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      <BookingLinkMenu
+                        url={url}
+                        linkTitle={link.title}
+                        isOpen={openLinkMenuId === link.id}
+                        onOpenChange={(next) => setOpenLinkMenuId(next ? link.id : null)}
+                        onEdit={() => openEditLink(link)}
+                        onDelete={() => setDeleteTarget(link)}
+                      />
                     </div>
                   </div>
                 );
@@ -809,174 +1322,192 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
             </div>
           )}
         </div>
+          </div>
+        </div>
       </div>
 
       {/* Create / Edit Meeting Link Modal */}
       {isLinkModalOpen &&
         createPortal(
-          <div className="meta-modal-backdrop" onClick={() => !savingLink && setIsLinkModalOpen(false)}>
-            <div className="meta-modal" style={{ maxWidth: 440, width: '100%' }} onClick={(e) => e.stopPropagation()}>
-              <div className="meta-modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 20px' }}>
-                <h3 className="meta-modal-title" style={{ margin: 0, fontSize: 16 }}>
-                  {editingLink ? 'Edit Meeting Link' : 'New Meeting Link'}
-                </h3>
+          <div
+            className="meta-modal-backdrop"
+            onClick={() => {
+              if (!savingLink) {
+                setIsDurationPickerOpen(false);
+                setIsPipelinePickerOpen(false);
+                setIsLinkModalOpen(false);
+              }
+            }}
+          >
+            <div className="meta-modal booking-link-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="booking-link-modal-header">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <Video size={15} strokeWidth={2.2} style={{ color: 'var(--ink-primary)' }} />
+                  <h3 className="meta-modal-title" style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>
+                    {editingLink ? 'Edit Meeting Link' : 'New Meeting Link'}
+                  </h3>
+                </span>
                 <button
                   type="button"
-                  onClick={() => setIsLinkModalOpen(false)}
+                  onClick={() => {
+                    setIsDurationPickerOpen(false);
+                    setIsPipelinePickerOpen(false);
+                    setIsLinkModalOpen(false);
+                  }}
                   aria-label="Close modal"
-                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--ink-muted)', padding: 4 }}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    cursor: 'pointer',
+                    color: 'var(--ink-muted)',
+                    padding: 4,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: 6
+                  }}
                 >
                   <X size={18} />
                 </button>
               </div>
 
-              <form onSubmit={handleSaveLink} style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '16px 20px 18px' }}>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12.5, fontWeight: 500, color: 'var(--ink-primary)' }}>
-                  <span>Title</span>
-                  <input
-                    type="text"
-                    required
-                    className="booking-modal-input"
-                    value={linkForm.title}
-                    onChange={(e) => setLinkForm((prev) => ({ ...prev, title: e.target.value }))}
-                    placeholder="e.g. 30 Min Product Demo"
-                  />
-                  <span style={{ fontSize: 11.5, fontWeight: 400, color: 'var(--ink-muted)' }}>
-                    /book/{savedProfile?.handle || 'your-handle'}/{slugifyLink(linkForm.title) || 'meeting'}
-                  </span>
-                </label>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12.5, fontWeight: 500, color: 'var(--ink-primary)' }}>
-                  <span>Duration</span>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {BOOKING_DURATIONS.map((mins) => {
-                      const active = Number(linkForm.duration_minutes) === mins;
-                      return (
-                        <button
-                          key={mins}
-                          type="button"
-                          onClick={() => setLinkForm((prev) => ({ ...prev, duration_minutes: mins }))}
-                          style={{
-                            flex: 1,
-                            height: 34,
-                            borderRadius: 7,
-                            border: active ? '1px solid var(--accent-solid)' : '1px solid var(--border-default)',
-                            background: active ? 'var(--accent-solid)' : 'var(--surface-card)',
-                            color: active ? 'var(--accent-on-solid)' : 'var(--ink-secondary)',
-                            fontSize: 12.5,
-                            fontWeight: 500,
-                            cursor: 'pointer',
-                            fontFamily: 'inherit'
-                          }}
-                        >
-                          {mins}m
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12.5, fontWeight: 500, color: 'var(--ink-primary)' }}>
-                  <span>Meeting URL</span>
-                  <input
-                    type="url"
-                    className="booking-modal-input"
-                    value={linkForm.meeting_url}
-                    onChange={(e) => setLinkForm((prev) => ({ ...prev, meeting_url: e.target.value }))}
-                    placeholder="https://meet.google.com/... or Zoom link"
-                  />
-                </label>
-
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12.5, fontWeight: 500, color: 'var(--ink-primary)' }}>
-                  <span>Note (optional)</span>
-                  <input
-                    type="text"
-                    className="booking-modal-input"
-                    value={linkForm.description}
-                    onChange={(e) => setLinkForm((prev) => ({ ...prev, description: e.target.value }))}
-                    placeholder="Short note shown to guests (optional)"
-                  />
-                </label>
-
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    paddingTop: 4,
-                    flexWrap: 'wrap'
-                  }}
-                >
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                    <SquareSwitch
-                      checked={linkForm.create_lead_and_followup}
-                      onClick={() =>
-                        setLinkForm((prev) => ({
-                          ...prev,
-                          create_lead_and_followup: !prev.create_lead_and_followup
-                        }))
-                      }
-                      ariaLabel="Auto-create Lead"
-                    />
-                    <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ink-primary)' }}>
-                      Auto-create Lead
-                    </span>
+              <form onSubmit={handleSaveLink}>
+                <div className="lead-admin-rows profile-table-rows booking-modal-table">
+                  {/* Title */}
+                  <div className="lead-admin-row">
+                    <label htmlFor="booking-link-title" className="lead-admin-field">
+                      Title
+                    </label>
+                    <div className="lead-admin-val">
+                      <input
+                        id="booking-link-title"
+                        type="text"
+                        required
+                        className="profile-inline-input"
+                        value={linkForm.title}
+                        onChange={(e) => setLinkForm((prev) => ({ ...prev, title: e.target.value }))}
+                        placeholder="e.g. 30 Min Product Demo"
+                      />
+                    </div>
                   </div>
 
-                  {linkForm.create_lead_and_followup && pipelines.length > 0 && (
-                    <div className="booking-settings-select-wrap" style={{ maxWidth: 190, flex: '0 1 190px' }}>
-                      <select
-                        className="booking-settings-select"
-                        value={linkForm.pipeline_id || ''}
-                        onChange={(e) => setLinkForm((prev) => ({ ...prev, pipeline_id: e.target.value }))}
-                        aria-label="Target Pipeline"
-                        style={{ height: 32, width: '100%' }}
-                      >
-                        <option value="">Default Pipeline</option>
-                        {pipelines.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}{p.is_default ? ' (Default)' : ''}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown size={13} className="booking-settings-select-chevron" />
+                  {/* Duration */}
+                  <div className="lead-admin-row">
+                    <div className="lead-admin-field">Duration</div>
+                    <div className="lead-admin-val booking-inline-row-pad">
+                      <BookingDurationSelect
+                        value={linkForm.duration_minutes}
+                        onChange={(mins) => {
+                          setLinkForm((prev) => ({ ...prev, duration_minutes: mins }));
+                          if (linkError) setLinkError('');
+                        }}
+                        isOpen={isDurationPickerOpen}
+                        onOpenChange={(next) => {
+                          setIsDurationPickerOpen(next);
+                          if (next) setIsPipelinePickerOpen(false);
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Meeting URL */}
+                  <div className="lead-admin-row">
+                    <label htmlFor="booking-link-url" className="lead-admin-field">
+                      Meeting URL
+                    </label>
+                    <div className="lead-admin-val">
+                      <input
+                        id="booking-link-url"
+                        type="url"
+                        className="profile-inline-input"
+                        value={linkForm.meeting_url}
+                        onChange={(e) => setLinkForm((prev) => ({ ...prev, meeting_url: e.target.value }))}
+                        placeholder="https://meet.google.com/... or Zoom link"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Note */}
+                  <div
+                    className="lead-admin-row"
+                    style={pipelines.length === 0 ? { borderBottom: 'none' } : undefined}
+                  >
+                    <label htmlFor="booking-link-note" className="lead-admin-field">
+                      Note
+                    </label>
+                    <div className="lead-admin-val">
+                      <input
+                        id="booking-link-note"
+                        type="text"
+                        className="profile-inline-input"
+                        value={linkForm.description}
+                        onChange={(e) => setLinkForm((prev) => ({ ...prev, description: e.target.value }))}
+                        placeholder="Short note shown to guests (optional)"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Target Pipeline */}
+                  {pipelines.length > 0 && (
+                    <div className="lead-admin-row" style={{ borderBottom: 'none' }}>
+                      <div className="lead-admin-field">Pipeline</div>
+                      <div className="lead-admin-val booking-inline-row-pad">
+                        {pipelines.length === 1 ? (
+                          <span style={{ fontSize: 14, color: 'var(--ink-heading)' }}>
+                            {pipelines[0].name}
+                          </span>
+                        ) : (
+                          <BookingPipelineSelect
+                            value={linkForm.pipeline_id}
+                            pipelines={pipelines}
+                            onChange={(nextVal) => setLinkForm((prev) => ({ ...prev, pipeline_id: nextVal }))}
+                            isOpen={isPipelinePickerOpen}
+                            onOpenChange={(next) => {
+                              setIsPipelinePickerOpen(next);
+                              if (next) setIsDurationPickerOpen(false);
+                            }}
+                          />
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
 
-                {linkError && (
-                  <div style={{ fontSize: 12.5, color: 'var(--status-danger-text, #dc2626)' }}>
-                    {linkError}
+                <div className="profile-card-footer" style={{ gap: 12 }}>
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      color: linkError ? 'var(--status-danger-text, #dc2626)' : 'var(--ink-muted)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      minWidth: 0
+                    }}
+                  >
+                    {linkError || `/book/${savedProfile?.handle || 'your-handle'}/${slugifyLink(linkForm.title) || 'meeting'}`}
                   </div>
-                )}
-
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'flex-end',
-                    gap: 8,
-                    marginTop: 4,
-                    paddingTop: 12,
-                    borderTop: '1px solid var(--border-panel-soft)'
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="booking-outline-btn"
-                    onClick={() => setIsLinkModalOpen(false)}
-                    disabled={savingLink}
-                    style={{ height: 34, padding: '0 14px' }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="booking-save-btn"
-                    disabled={savingLink}
-                  >
-                    {savingLink ? 'Saving...' : editingLink ? 'Save Changes' : 'Create Link'}
-                  </button>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="booking-outline-btn"
+                      onClick={() => {
+                        setIsDurationPickerOpen(false);
+                        setIsPipelinePickerOpen(false);
+                        setIsLinkModalOpen(false);
+                      }}
+                      disabled={savingLink}
+                      style={{ height: 34, padding: '0 14px' }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="booking-save-btn"
+                      disabled={savingLink}
+                    >
+                      {savingLink ? 'Saving...' : editingLink ? 'Save Changes' : 'Create Link'}
+                    </button>
+                  </div>
                 </div>
               </form>
             </div>

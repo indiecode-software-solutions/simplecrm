@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { Capacitor } from '@capacitor/core';
 import LoginView from './components/LoginView';
 import DashboardView from './components/DashboardView';
@@ -6,7 +6,7 @@ import DownloadView from './components/DownloadView';
 import LandingView from './components/landing/LandingView';
 import PricingView from './components/landing/PricingView';
 import LegalView from './components/landing/LegalView';
-import PublicBookingView from './components/PublicBookingView';
+const PublicBookingView = lazy(() => import('./components/PublicBookingView'));
 import SecurityUpgradeModal from './components/common/SecurityUpgradeModal';
 import MemberTrialSurveyView from './components/billing/MemberTrialSurveyView';
 import MasterAdminRoot from './components/master/MasterAdminRoot';
@@ -281,11 +281,13 @@ export default function App() {
       .filter(Boolean);
     if (segments.length >= 1) {
       return (
-        <PublicBookingView
-          handle={segments[0]}
-          slug={segments[1] || ''}
-          onNavigate={navigateTo}
-        />
+        <Suspense fallback={null}>
+          <PublicBookingView
+            handle={segments[0]}
+            slug={segments[1] || ''}
+            onNavigate={navigateTo}
+          />
+        </Suspense>
       );
     }
   }

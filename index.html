@@ -6,6 +6,7 @@
     <meta name="description" content="simplecrm - Modern Monochrome CRM Platform" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="%VITE_SUPABASE_URL%" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Serif:wght@400;500&family=Inter:wght@300;400;500;600&family=Poppins:wght@300;400;500;600&display=swap" rel="stylesheet">
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
@@ -20,8 +21,9 @@
           var p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
           var lightOnly = { '/': 1, '/home': 1, '/landing': 1, '/pricing': 1, '/trial': 1, '/free-trial': 1, '/download': 1 };
           var isNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+          var isBookRoute = /^\/book(\/|$)/.test(p);
           var hasSession = !!localStorage.getItem('simplecrm_user_session');
-          var forceLight = !isNative && !hasSession && !!lightOnly[p];
+          var forceLight = isBookRoute || (!isNative && !hasSession && !!lightOnly[p]);
           var effective = forceLight
             ? 'light'
             : mode === 'dark'
@@ -32,7 +34,65 @@
           document.documentElement.setAttribute('data-theme', effective);
           document.documentElement.dataset.themeMode = mode;
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', effective === 'dark' ? '#0c0d10' : '#f3f4f4');
+          if (meta) meta.setAttribute('content', isBookRoute ? '#f8f8ff' : effective === 'dark' ? '#0c0d10' : '#f3f4f4');
+        } catch (e) {}
+      })();
+    </script>
+    <script>
+      (function () {
+        try {
+          var m = /^\/book\/([^/]+)(?:\/([^/]+))?\/?$/.exec(window.location.pathname || '');
+          if (!m) return;
+          var base = '%VITE_SUPABASE_URL%'.replace(/\/+$/, '');
+          var anonKey = '%VITE_SUPABASE_ANON_KEY%';
+          if (!anonKey || anonKey.indexOf('VITE_') !== -1) {
+            anonKey = '%VITE_SUPABASE_PUBLISHABLE_KEY%';
+          }
+          if (!base || base.indexOf('VITE_') !== -1 || !anonKey || anonKey.indexOf('VITE_') !== -1) return;
+          var safeDecode = function (s) {
+            try { return decodeURIComponent(s || ''); } catch (e) { return s || ''; }
+          };
+          var handle = safeDecode(m[1]).toLowerCase().trim();
+          var slug = safeDecode(m[2] || '').toLowerCase().trim();
+          if (!handle) return;
+          var key = handle + '|' + slug;
+          var fallbackEdge = function () {
+            var qs = 'handle=' + encodeURIComponent(handle) + (slug ? '&slug=' + encodeURIComponent(slug) : '');
+            return fetch(base + '/functions/v1/public-booking?' + qs, {
+              method: 'GET',
+              headers: { Accept: 'application/json' }
+            }).then(function (r2) {
+              return r2.json().catch(function () { return {}; }).then(function (j2) {
+                return { ok: r2.ok, status: r2.status, data: j2, error: j2 && j2.error };
+              });
+            });
+          };
+          var promise = fetch(base + '/rest/v1/rpc/get_public_booking_profile', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              apikey: anonKey,
+              Authorization: 'Bearer ' + anonKey
+            },
+            body: JSON.stringify({ p_handle: handle, p_slug: slug || null })
+          }).then(function (resp) {
+            return resp.json().catch(function () { return null; }).then(function (json) {
+              if (resp.ok && json && json.ok === true && json.profile) {
+                return { ok: true, status: 200, data: json };
+              }
+              if (resp.ok && json && json.ok === false) {
+                return { ok: false, status: json.status || 404, error: json.error || 'Booking link not found.' };
+              }
+              if (resp.status === 404 || (json && json.code === 'PGRST202')) {
+                window.__PBK_RPC_UNAVAILABLE = true;
+              }
+              return fallbackEdge();
+            });
+          }).catch(function () {
+            return fallbackEdge();
+          });
+          window.__PBK_PREFETCH = { key: key, promise: promise };
         } catch (e) {}
       })();
     </script>

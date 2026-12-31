@@ -1,19 +1,20 @@
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import './index.css'
-import App from './App.jsx'
-import { initCapacitor } from './lib/capacitor.js'
-import { installGlobalHaptics } from './lib/haptics.js'
-import { applyReducedAnimationsClass } from './lib/motionSettings.js'
-import { initThemeListener } from './lib/themeSettings.js'
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import './index.css';
 
-initThemeListener();
-applyReducedAnimationsClass();
-initCapacitor();
-installGlobalHaptics();
+const rootEl = document.getElementById('root');
+const path = window.location.pathname || '/';
 
-createRoot(document.getElementById('root')).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+if (/^\/book\/[^/]+/.test(path)) {
+  import('./components/PublicBookingShell.jsx').then(({ default: PublicBookingShell }) => {
+    createRoot(rootEl).render(
+      <StrictMode>
+        <PublicBookingShell />
+      </StrictMode>
+    );
+  });
+} else {
+  import('./bootstrapCrm.jsx').then(({ mountCrmApp }) => {
+    mountCrmApp(rootEl);
+  });
+}
