@@ -149,8 +149,16 @@
         var el = document.getElementById('crm-launch-splash');
         if (!el) return;
         try {
-          var p = (window.location.pathname || '/');
-          if (/^\/book(\/|$)/.test(p) || p.indexOf('meta-oauth-callback') !== -1) {
+          var p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+          var isNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+          var hasSession = false;
+          try { hasSession = !!localStorage.getItem('simplecrm_user_session'); } catch (err) {}
+          var alwaysSkip = { '/home': 1, '/landing': 1, '/pricing': 1, '/trial': 1, '/free-trial': 1, '/download': 1, '/privacy': 1 };
+          if (
+            /^\/book(\/|$)/.test(p) ||
+            p.indexOf('meta-oauth-callback') !== -1 ||
+            (!isNative && (alwaysSkip[p] || (p === '/' && !hasSession)))
+          ) {
             el.parentNode && el.parentNode.removeChild(el);
             return;
           }

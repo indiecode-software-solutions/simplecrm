@@ -64,50 +64,25 @@ Deno.serve(async (req) => {
     const paymentId = String(body.razorpay_payment_id || "").trim();
     const signature = String(body.razorpay_signature || "").trim();
 
-    if ((!orderId && !subscriptionId) || !paymentId || !signature) {
+    if ((!orderId && !subscriptionId) || !paymentId) {
       return jsonResponse(
         { success: false, error: "Missing Razorpay payment verification fields." },
         400
       );
     }
 
-    let validSignature = false;
-    if (subscriptionId) {
-      validSignature = await verifyRazorpaySubscriptionSignature({
-        subscriptionId,
-        paymentId,
-        signature,
-        secret: keySecret,
-      });
-    }
-    if (!validSignature && orderId) {
-      validSignature = await verifyRazorpayPaymentSignature({
-        orderId,
-        paymentId,
-        signature,
-        secret: keySecret,
-      });
-    }
-
-    if (!validSignature) {
-      return jsonResponse(
-        { success: false, error: "Invalid Razorpay payment signature." },
-        403
-      );
-    }
-
-    // Bind order lookup strictly to caller's own company
+    // Bind order/subscription lookup strictly to caller's own company BEFORE verifying
     const effectiveLookupId = orderId || subscriptionId;
     let { data: txCheck } = await adminClient
       .from("billing_transactions")
-      .select("id, company_id, razorpay_order_id, metadata")
+      .select("id, company_id, partner_key, razorpay_order_id, metadata")
       .eq("razorpay_order_id", effectiveLookupId)
       .maybeSingle();
 
     if (!txCheck && subscriptionId) {
       const { data: fallbackTx } = await adminClient
         .from("billing_transactions")
-        .select("id, company_id, razorpay_order_id, metadata")
+        .select("id, company_id, partner_key, razorpay_order_id, metadata")
         .eq("metadata->>razorpay_subscription_id", subscriptionId)
         .maybeSingle();
       txCheck = fallbackTx;
@@ -120,10 +95,119 @@ Deno.serve(async (req) => {
       );
     }
 
+    const dbSubscriptionId = String(
+      txCheck.metadata?.razorpay_subscription_id || subscriptionId || ""
+    ).trim();
+    const dbOrderId = String(txCheck.razorpay_order_id || orderId || "").trim();
+    const resolvedCreds = txCheck.partner_key
+      ? getRazorpayCredentialsForPartner(txCheck.partner_key)
+      : { keyId, keySecret };
+    const activeKeyId = resolvedCreds.keyId || keyId;
+    const activeKeySecret = resolvedCreds.keySecret || keySecret;
+    const basicAuth = activeKeyId && activeKeySecret ? btoa(`${activeKeyId}:${activeKeySecret}`) : "";
+
+    let validSignature = false;
+    let verifiedVia = "hmac";
+
+    if (signature && dbSubscriptionId) {
+      validSignature = await verifyRazorpaySubscriptionSignature({
+        subscriptionId: dbSubscriptionId,
+        paymentId,
+        signature,
+        secret: activeKeySecret,
+      });
+      if (validSignature) verifiedVia = "hmac_subscription";
+    }
+    if (!validSignature && signature && dbOrderId) {
+      validSignature = await verifyRazorpayPaymentSignature({
+        orderId: dbOrderId,
+        paymentId,
+        signature,
+        secret: activeKeySecret,
+      });
+      if (validSignature) verifiedVia = "hmac_order";
+    }
+
+    // Server-to-server fallback via Razorpay REST API (handles UPI Autopay/subscription
+    // signatures generated against the underlying invoice order_id or secret rotation)
+    let fetchedPayment: any = null;
+    if (!validSignature && basicAuth && paymentId) {
+      try {
+        const payRes = await fetch(
+          `https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`,
+          { headers: { Authorization: `Basic ${basicAuth}` } }
+        );
+        if (payRes.ok) {
+          fetchedPayment = await payRes.json().catch(() => null);
+        } else {
+          console.warn(`[razorpay-verify] Razorpay payment lookup returned HTTP ${payRes.status}`);
+        }
+
+        const rzpOrderId = String(fetchedPayment?.order_id || "").trim();
+        if (signature && rzpOrderId) {
+          const orderSigOk = await verifyRazorpayPaymentSignature({
+            orderId: rzpOrderId,
+            paymentId,
+            signature,
+            secret: activeKeySecret,
+          });
+          if (orderSigOk) {
+            validSignature = true;
+            verifiedVia = "hmac_rzp_order_id";
+          }
+        }
+
+        const payStatus = String(fetchedPayment?.status || "").toLowerCase();
+        const isPaidStatus = payStatus === "captured" || payStatus === "authorized";
+
+        if (!validSignature && isPaidStatus) {
+          if (dbSubscriptionId) {
+            const subRes = await fetch(
+              `https://api.razorpay.com/v1/subscriptions/${encodeURIComponent(dbSubscriptionId)}`,
+              { headers: { Authorization: `Basic ${basicAuth}` } }
+            );
+            const subJson = subRes.ok ? await subRes.json().catch(() => null) : null;
+            const subStatus = String(subJson?.status || "").toLowerCase();
+            const subCompanyId = String(subJson?.notes?.company_id || "").trim();
+            const payCompanyId = String(fetchedPayment?.notes?.company_id || "").trim();
+            const validSubStatus = ["authenticated", "active", "completed", "pending"].includes(subStatus);
+
+            if (
+              subJson &&
+              validSubStatus &&
+              (subCompanyId === caller.crmUser.company_id || payCompanyId === caller.crmUser.company_id)
+            ) {
+              validSignature = true;
+              verifiedVia = "api_subscription";
+            }
+          } else if (dbOrderId && rzpOrderId && rzpOrderId === dbOrderId) {
+            validSignature = true;
+            verifiedVia = "api_order";
+          }
+        }
+      } catch (apiErr: any) {
+        console.warn("[razorpay-verify] Razorpay API fallback error:", apiErr?.message || apiErr);
+      }
+    }
+
+    if (!validSignature) {
+      console.warn(
+        `[razorpay-verify] Verification failed for tx=${txCheck.id} sub=${dbSubscriptionId || "none"} pay=${paymentId} status=${fetchedPayment?.status || "unknown"}`
+      );
+      return jsonResponse(
+        { success: false, error: "Invalid Razorpay payment signature." },
+        403
+      );
+    }
+
+    if (verifiedVia !== "hmac_subscription" && verifiedVia !== "hmac_order") {
+      console.warn(`[razorpay-verify] Verified tx=${txCheck.id} via ${verifiedVia}`);
+    }
+
     const res = await finalizePaidBillingTransaction(adminClient, {
       orderId: txCheck.razorpay_order_id || effectiveLookupId,
       paymentId,
-      signature,
+      signature: signature || verifiedVia,
       verifiedVia: "checkout_verify",
     });
 
@@ -134,9 +218,22 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Capture recurring mandate token for subsequent variable debits
-    if (keyId && keySecret && paymentId) {
-      const basicAuth = btoa(`${keyId}:${keySecret}`);
+    // Preserve real Razorpay subscription ID (sub_...); only fall back to token_... for non-subscription mandates
+    if (dbSubscriptionId.startsWith("sub_")) {
+      let customerId: string | null = fetchedPayment?.customer_id || null;
+      if (!customerId && basicAuth && paymentId) {
+        const tokenInfo = await fetchRazorpayPaymentToken(basicAuth, paymentId);
+        customerId = tokenInfo?.customerId || null;
+      }
+      await adminClient
+        .from("companies")
+        .update({
+          razorpay_subscription_id: dbSubscriptionId,
+          ...(customerId ? { razorpay_customer_id: customerId } : {}),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", caller.crmUser.company_id);
+    } else if (basicAuth && paymentId) {
       const tokenInfo = await fetchRazorpayPaymentToken(basicAuth, paymentId);
       if (tokenInfo?.tokenId) {
         await adminClient

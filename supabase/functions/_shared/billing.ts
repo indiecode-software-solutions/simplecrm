@@ -161,6 +161,29 @@ export async function createOrFetchRazorpayPlan(
 ): Promise<{ id: string; amount: number } | null> {
   const amountPaise = Math.round(unitPriceInr * 100);
   try {
+    // Reuse an existing matching monthly plan so checkouts don't create duplicates
+    const listRes = await fetch("https://api.razorpay.com/v1/plans?count=100", {
+      method: "GET",
+      headers: { Authorization: `Basic ${basicAuth}` },
+    });
+    if (listRes.ok) {
+      const listData = await listRes.json().catch(() => null);
+      const items = Array.isArray(listData?.items) ? listData.items : [];
+      const matched = items.find(
+        (p: any) =>
+          p?.id &&
+          p?.period === "monthly" &&
+          Number(p?.interval) === 1 &&
+          Number(p?.item?.amount) === amountPaise &&
+          String(p?.item?.currency || "").toUpperCase() === "INR" &&
+          (p?.notes?.service === "simplecrm" ||
+            String(p?.item?.name || "").startsWith("simplecrm Seat Plan"))
+      );
+      if (matched?.id) {
+        return { id: matched.id, amount: matched.item?.amount || amountPaise };
+      }
+    }
+
     const res = await fetch("https://api.razorpay.com/v1/plans", {
       method: "POST",
       headers: {

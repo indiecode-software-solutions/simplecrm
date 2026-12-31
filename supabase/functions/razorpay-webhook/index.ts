@@ -120,12 +120,22 @@ Deno.serve(async (req) => {
           .maybeSingle();
 
         if (!existingTxByPayment) {
-          const { data: pendingTx } = await adminClient
+          let { data: pendingTx } = await adminClient
             .from("billing_transactions")
             .select("id")
             .eq("razorpay_order_id", subscriptionId)
             .eq("status", "created")
             .maybeSingle();
+
+          if (!pendingTx) {
+            const { data: fallbackPending } = await adminClient
+              .from("billing_transactions")
+              .select("id")
+              .eq("metadata->>razorpay_subscription_id", subscriptionId)
+              .eq("status", "created")
+              .maybeSingle();
+            pendingTx = fallbackPending;
+          }
 
           if (pendingTx) {
             await adminClient
@@ -169,16 +179,71 @@ Deno.serve(async (req) => {
     if (eventName === "subscription.activated" || eventName === "subscription.authenticated") {
       if (subscriptionId) {
         const companyId = subscriptionEntity?.notes?.company_id;
+        let company: { id: string; partner_key?: string | null } | null = null;
         if (companyId) {
+          const { data: compById } = await adminClient
+            .from("companies")
+            .select("id, partner_key")
+            .eq("id", companyId)
+            .maybeSingle();
+          company = compById;
+        }
+        if (!company) {
+          const { data: compBySub } = await adminClient
+            .from("companies")
+            .select("id, partner_key")
+            .eq("razorpay_subscription_id", subscriptionId)
+            .maybeSingle();
+          company = compBySub;
+        }
+
+        if (company && (!company.partner_key || normalizePartnerKey(company.partner_key) === webhookPartner)) {
+          const endSeconds = Number(subscriptionEntity?.current_end || 0);
+          const periodEndIso = endSeconds > 0
+            ? new Date(endSeconds * 1000).toISOString()
+            : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+
           await adminClient
             .from("companies")
             .update({
               subscription_status: "active",
               razorpay_subscription_id: subscriptionId,
+              current_period_end: periodEndIso,
               updated_at: new Date().toISOString(),
             })
-            .eq("id", companyId)
-            .eq("partner_key", webhookPartner);
+            .eq("id", company.id);
+
+          let { data: pendingTx } = await adminClient
+            .from("billing_transactions")
+            .select("id")
+            .eq("razorpay_order_id", subscriptionId)
+            .eq("status", "created")
+            .maybeSingle();
+
+          if (!pendingTx) {
+            const { data: fallbackPending } = await adminClient
+              .from("billing_transactions")
+              .select("id")
+              .eq("metadata->>razorpay_subscription_id", subscriptionId)
+              .eq("status", "created")
+              .maybeSingle();
+            pendingTx = fallbackPending;
+          }
+
+          if (pendingTx) {
+            await adminClient
+              .from("billing_transactions")
+              .update({
+                status: "paid",
+                ...(paymentId ? { razorpay_payment_id: paymentId } : {}),
+                updated_at: new Date().toISOString(),
+                metadata: {
+                  razorpay_subscription_id: subscriptionId,
+                  verified_via: eventName,
+                },
+              })
+              .eq("id", pendingTx.id);
+          }
         }
       }
       return jsonResponse({ received: true, event: eventName });
@@ -187,14 +252,29 @@ Deno.serve(async (req) => {
     // 3. Subscription halted (autopay debit repeatedly failed)
     if (eventName === "subscription.halted") {
       if (subscriptionId) {
-        await adminClient
+        const companyId = subscriptionEntity?.notes?.company_id;
+        let { data: company } = await adminClient
           .from("companies")
-          .update({
-            subscription_status: "past_due",
-            updated_at: new Date().toISOString(),
-          })
+          .select("id, partner_key")
           .eq("razorpay_subscription_id", subscriptionId)
-          .eq("partner_key", webhookPartner);
+          .maybeSingle();
+        if (!company && companyId) {
+          const { data: compById } = await adminClient
+            .from("companies")
+            .select("id, partner_key")
+            .eq("id", companyId)
+            .maybeSingle();
+          company = compById;
+        }
+        if (company && (!company.partner_key || normalizePartnerKey(company.partner_key) === webhookPartner)) {
+          await adminClient
+            .from("companies")
+            .update({
+              subscription_status: "past_due",
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", company.id);
+        }
       }
       return jsonResponse({ received: true, event: eventName });
     }
@@ -202,14 +282,29 @@ Deno.serve(async (req) => {
     // 4. Subscription cancelled
     if (eventName === "subscription.cancelled") {
       if (subscriptionId) {
-        await adminClient
+        const companyId = subscriptionEntity?.notes?.company_id;
+        let { data: company } = await adminClient
           .from("companies")
-          .update({
-            subscription_status: "cancelled",
-            updated_at: new Date().toISOString(),
-          })
+          .select("id, partner_key")
           .eq("razorpay_subscription_id", subscriptionId)
-          .eq("partner_key", webhookPartner);
+          .maybeSingle();
+        if (!company && companyId) {
+          const { data: compById } = await adminClient
+            .from("companies")
+            .select("id, partner_key")
+            .eq("id", companyId)
+            .maybeSingle();
+          company = compById;
+        }
+        if (company && (!company.partner_key || normalizePartnerKey(company.partner_key) === webhookPartner)) {
+          await adminClient
+            .from("companies")
+            .update({
+              subscription_status: "cancelled",
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", company.id);
+        }
       }
       return jsonResponse({ received: true, event: eventName });
     }
