@@ -42,12 +42,6 @@ export const initCapacitor = async () => {
     return;
   }
 
-  try {
-    await StatusBar.setOverlaysWebView({ overlay: false });
-  } catch (err) {
-    console.warn('StatusBar overlay config error:', err);
-  }
-
   const currentTheme =
     typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark'
       ? 'dark'

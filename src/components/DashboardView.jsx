@@ -885,6 +885,8 @@ export default function DashboardView({
   const [dashboardWaMessages, setDashboardWaMessages] = useState(() => getStoredWhatsAppMessages());
   const [waReadMap, setWaReadMap] = useState(() => readTenantCache('simplecrm_wa_read_map', {}));
   const [isLoadingData, setIsLoadingData] = useState(true);
+  const [isLoadingUnreadMessages, setIsLoadingUnreadMessages] = useState(true);
+  const unreadLoadedCompanyRef = useRef(null);
   const [isDealModalOpen, setIsDealModalOpen] = useState(false);
   const [isSubmittingDeal, setIsSubmittingDeal] = useState(false);
   const [tourPhase, setTourPhase] = useState(null); // null | 'welcome' | 'intro' | 'active' | 'complete'
@@ -1328,7 +1330,10 @@ export default function DashboardView({
 
   // Load WhatsApp messages & keep unread state live on Dashboard
   useEffect(() => {
-    if (!canViewMessages || !activeCompanyId) return;
+    if (!canViewMessages || !activeCompanyId) {
+      setIsLoadingUnreadMessages(false);
+      return;
+    }
     let isMounted = true;
 
     const refreshReadMap = () => {
@@ -1340,10 +1345,22 @@ export default function DashboardView({
       refreshReadMap();
     }
 
+    const isInitialCompanyLoad = unreadLoadedCompanyRef.current !== activeCompanyId;
+    if (isInitialCompanyLoad) {
+      setIsLoadingUnreadMessages(true);
+    }
+
     (async () => {
-      const fetched = await fetchWhatsAppMessages();
-      if (isMounted && Array.isArray(fetched)) {
-        setDashboardWaMessages(fetched);
+      try {
+        const fetched = await fetchWhatsAppMessages();
+        if (isMounted && Array.isArray(fetched)) {
+          setDashboardWaMessages(fetched);
+        }
+      } finally {
+        if (isMounted && isInitialCompanyLoad) {
+          unreadLoadedCompanyRef.current = activeCompanyId;
+          setIsLoadingUnreadMessages(false);
+        }
       }
     })();
 
@@ -1550,6 +1567,7 @@ export default function DashboardView({
   const effectiveWaReadMap = acmeDemoData ? acmeDemoData.waReadMap : waReadMap;
   const effectiveUsers = acmeDemoData ? acmeDemoData.usersList : usersList;
   const effectiveLoadingData = isTourDemoActive ? false : isLoadingData;
+  const effectiveUnreadLoading = isTourDemoActive ? false : (isLoadingData || isLoadingUnreadMessages);
 
   const canViewWorkReports = hasPermission(user, 'work_reports', 'view');
   const tourSteps = useMemo(
@@ -2098,11 +2116,9 @@ export default function DashboardView({
   const [hasConfiguredAdAccount, setHasConfiguredAdAccount] = useState(() => {
     return Boolean(readTenantCache('crm_cached_meta_config', null)?.ad_account_id);
   });
-  const [isLoadingAdBudget, setIsLoadingAdBudget] = useState(() => {
-    return !readTenantCache('crm_cached_ad_budget', null);
-  });
+  const [isLoadingAdBudget, setIsLoadingAdBudget] = useState(true);
   const [adBudgetError, setAdBudgetError] = useState('');
-  const isBudgetLoading = isLoadingAdBudget && !adBudget;
+  const isBudgetLoading = isLoadingAdBudget || isLoadingData;
   const effectiveAdBudget = acmeDemoData ? acmeDemoData.adBudget : adBudget;
   const effectiveBudgetLoading = isTourDemoActive ? false : isBudgetLoading;
 
@@ -2449,8 +2465,6 @@ export default function DashboardView({
                   {formatCurrency(effectiveAdBudget.prepaidBalance ?? effectiveAdBudget.remainingSpendCap ?? 0, effectiveAdBudget.currency)}
                 </strong>
               </div>
-            ) : (effectiveBudgetLoading && hasConfiguredAdAccount) ? (
-              <Skeleton width="130px" height="28px" borderRadius="14px" className="header-meta-budget-skeleton" />
             ) : null
           )}
           {canManageBilling && (
@@ -2937,7 +2951,7 @@ export default function DashboardView({
                                 <Inbox size={18} strokeWidth={1.5} />
                                 <h2 className="card-title">Incoming Leads Today</h2>
                               </div>
-                              <span className={`dash-card-count-pill ${incomingLeadsToday.length > 0 ? 'is-accent' : ''}`}>
+                              <span className={`dash-card-count-pill ${!isLoadingData && incomingLeadsToday.length > 0 ? 'is-accent' : ''}`}>
                                 {isLoadingData ? '—' : incomingLeadsToday.length}
                               </span>
                             </div>
@@ -3045,8 +3059,38 @@ export default function DashboardView({
                                 </div>
 
                                 <div className="card-buttons-row">
-                                  <Skeleton width="86px" height="34px" borderRadius="8px" />
-                                  {hasAdminAccess && <Skeleton width="115px" height="34px" borderRadius="8px" />}
+                                  {(hasConfiguredAdAccount || effectiveAdBudget) ? (
+                                    <>
+                                      <a
+                                        href={
+                                          effectiveAdBudget?.accountId
+                                            ? `https://adsmanager.facebook.com/billing_hub/payment_settings?act=${effectiveAdBudget.accountId.replace(/^act_/, '')}`
+                                            : 'https://adsmanager.facebook.com/'
+                                        }
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="card-btn-primary"
+                                        style={{ textDecoration: 'none' }}
+                                      >
+                                        <span>Top Up</span>
+                                        <ArrowUpRight size={14} />
+                                      </a>
+                                      {hasAdminAccess && (
+                                        <button
+                                          type="button"
+                                          className="card-btn-secondary"
+                                          onClick={() => navigateTo('Admin', 'integrations')}
+                                        >
+                                          <span>Meta Settings</span>
+                                        </button>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Skeleton width="86px" height="34px" borderRadius="8px" />
+                                      {hasAdminAccess && <Skeleton width="115px" height="34px" borderRadius="8px" />}
+                                    </>
+                                  )}
                                 </div>
                               </>
                             ) : !effectiveAdBudget ? (
@@ -3165,13 +3209,13 @@ export default function DashboardView({
                                 <MessageSquare size={18} strokeWidth={1.5} />
                                 <h2 className="card-title">Unread Messages</h2>
                               </div>
-                              <span className={`dash-card-count-pill ${unreadMessageData.totalUnread > 0 ? 'is-accent' : ''}`}>
-                                {unreadMessageData.totalUnread}
+                              <span className={`dash-card-count-pill ${!effectiveUnreadLoading && unreadMessageData.totalUnread > 0 ? 'is-accent' : ''}`}>
+                                {effectiveUnreadLoading ? '—' : unreadMessageData.totalUnread}
                               </span>
                             </div>
 
                             <div className="deals-list">
-                              {isLoadingData && dashboardWaMessages.length === 0 ? (
+                              {effectiveUnreadLoading ? (
                                 [1, 2, 3].map((i) => (
                                   <div key={i} className="deal-row-skeleton">
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>

@@ -37,9 +37,24 @@
       })();
     </script>
     <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+      }
+      html.crm-splash-active,
+      html.crm-splash-active body {
+        overflow: hidden;
+        height: 100%;
+      }
       #crm-launch-splash {
         position: fixed;
-        inset: 0;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        box-sizing: border-box;
         z-index: 99999;
         display: flex;
         align-items: center;
@@ -69,6 +84,7 @@
         width: min(82vw, 440px);
         height: auto;
         overflow: visible;
+        display: block;
       }
       .crm-launch-text {
         font-family: 'Poppins', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -84,10 +100,16 @@
         stroke-opacity: 1;
         stroke-dasharray: 320;
         stroke-dashoffset: 320;
+        opacity: 0;
         animation:
           crmDrawStroke 1.35s cubic-bezier(0.37, 0, 0.2, 1) forwards,
           crmFillInk 0.48s ease-out 1.05s forwards,
           crmFadeStroke 0.42s ease-out 1.18s forwards;
+        animation-play-state: paused;
+      }
+      #crm-launch-splash.is-ready .crm-launch-text {
+        opacity: 1;
+        animation-play-state: running;
       }
       @keyframes crmDrawStroke {
         to { stroke-dashoffset: 0; }
@@ -100,6 +122,7 @@
       }
       @media (prefers-reduced-motion: reduce) {
         .crm-launch-text {
+          opacity: 1;
           fill-opacity: 1;
           stroke-opacity: 0;
           animation: none;
@@ -141,7 +164,7 @@
   <body>
     <div id="crm-launch-splash" aria-hidden="true">
       <svg viewBox="0 0 460 100" class="crm-launch-svg">
-        <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" class="crm-launch-text">simplecrm</text>
+        <text x="50%" y="50%" dy="0.34em" text-anchor="middle" class="crm-launch-text">simplecrm</text>
       </svg>
     </div>
     <script>
@@ -153,7 +176,7 @@
           var isNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
           var hasSession = false;
           try { hasSession = !!localStorage.getItem('simplecrm_user_session'); } catch (err) {}
-          var alwaysSkip = { '/home': 1, '/landing': 1, '/pricing': 1, '/trial': 1, '/free-trial': 1, '/download': 1, '/privacy': 1 };
+          var alwaysSkip = { '/home': 1, '/landing': 1, '/pricing': 1, '/trial': 1, '/free-trial': 1, '/download': 1, '/privacy': 1, '/terms': 1, '/refunds': 1 };
           if (
             /^\/book(\/|$)/.test(p) ||
             p.indexOf('meta-oauth-callback') !== -1 ||
@@ -165,13 +188,31 @@
           document.documentElement.classList.add('crm-splash-active');
           var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
           var delay = reduced ? 450 : 1750;
-          setTimeout(function () {
-            document.documentElement.classList.remove('crm-splash-active');
-            el.classList.add('is-exiting');
+          var started = false;
+          var startSplash = function () {
+            if (started) return;
+            started = true;
+            el.classList.add('is-ready');
             setTimeout(function () {
-              if (el.parentNode) el.parentNode.removeChild(el);
-            }, 360);
-          }, delay);
+              document.documentElement.classList.remove('crm-splash-active');
+              el.classList.add('is-exiting');
+              setTimeout(function () {
+                if (el.parentNode) el.parentNode.removeChild(el);
+              }, 360);
+            }, delay);
+          };
+          if (reduced || !document.fonts || typeof document.fonts.load !== 'function') {
+            startSplash();
+          } else {
+            var fontFallback = setTimeout(startSplash, 300);
+            document.fonts.load('500 64px Poppins').then(function () {
+              clearTimeout(fontFallback);
+              startSplash();
+            }, function () {
+              clearTimeout(fontFallback);
+              startSplash();
+            });
+          }
         } catch (e) {
           document.documentElement.classList.remove('crm-splash-active');
           if (el.parentNode) el.parentNode.removeChild(el);
