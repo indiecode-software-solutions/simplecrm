@@ -185,6 +185,10 @@
   font-weight: 350;
 }
 
+.pricing-subtitle-mobile {
+  display: none;
+}
+
 .pricing-highlight-price {
   position: relative;
   display: inline-block;
@@ -454,6 +458,7 @@
     border: none;
     box-shadow: none;
     padding-bottom: 40px;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.58) 0%, rgba(255, 255, 255, 0.86) 58%, #FAFAFA 100%), url('/pricing_hero_bg2.jpg');
   }
 
   .pricing-header {
@@ -477,16 +482,28 @@
   }
 
   .pricing-hero-content {
-    padding: 26px 16px 0;
+    padding: 64px 16px 0;
   }
 
   .pricing-hero-h1 {
-    font-size: 1.9rem;
+    font-size: 2.25rem;
+    font-weight: 350;
+    letter-spacing: 0;
+    margin-bottom: 18px;
   }
 
   .pricing-hero-subtitle {
-    font-size: 0.975rem;
-    margin-bottom: 28px;
+    font-size: 1rem;
+    color: #334155;
+    margin-bottom: 52px;
+  }
+
+  .pricing-subtitle-desktop {
+    display: none;
+  }
+
+  .pricing-subtitle-mobile {
+    display: inline;
   }
 
   .pricing-table-card {
@@ -575,17 +592,15 @@
     width: 100%;
   }
 
-  .pricing-table thead {
+  .pricing-table thead,
+  .pricing-table tbody tr:not(.pricing-calculator-row) {
     display: none;
   }
 
-  .pricing-table tbody tr {
+  .pricing-table tbody tr.pricing-calculator-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    border-bottom: 1px solid #E2E8F0;
-  }
-
-  .pricing-table tbody tr:last-child {
+    border-top: none;
     border-bottom: none;
   }
 
@@ -597,19 +612,20 @@
 
   .pricing-table tbody tr td:first-child {
     grid-column: 1 / -1;
-    padding: 14px 16px 8px;
+    padding: 20px 16px 14px;
     background: #FFFFFF;
   }
 
   .pricing-table tbody tr td:nth-child(2) {
-    padding: 8px 12px 14px 16px;
-    border-top: 1px dashed #F1F5F9;
+    padding: 12px 12px 18px 16px;
+    border-top: 1px solid #F1F5F9;
+    background: #FFFFFF;
   }
 
   .pricing-table tbody tr td:nth-child(2)::before {
     content: 'Traditional CRMs';
     display: block;
-    font-size: 10px;
+    font-size: 10.5px;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -618,16 +634,16 @@
   }
 
   .pricing-table tbody tr td.pricing-td-teamstuff {
-    padding: 8px 16px 14px 12px;
-    background-color: #F0FDF4;
-    border-top: 1px dashed #DCFCE7;
-    border-left: 1px solid #DCFCE7;
+    padding: 12px 16px 18px 12px;
+    background-color: #FAFAFA;
+    border-top: 1px solid #F1F5F9;
+    border-left: 1px solid #E4E4E7;
   }
 
   .pricing-table tbody tr td.pricing-td-teamstuff::before {
     content: 'simplecrm';
     display: block;
-    font-size: 10px;
+    font-size: 10.5px;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -635,41 +651,9 @@
     margin-bottom: 4px;
   }
 
-  .pricing-feature-name {
-    font-size: 14.5px;
-    line-height: 1.35;
-  }
-
-  .pricing-trad-val {
-    font-size: 12.5px;
-  }
-
-  .pricing-trad-note {
-    font-size: 11px;
-    line-height: 1.35;
-  }
-
-  .pricing-teamstuff-val-box {
-    gap: 5px;
-    align-items: flex-start;
-  }
-
-  .pricing-teamstuff-val-box svg {
-    flex-shrink: 0;
-    margin-top: 1px;
-    width: 14px;
-    height: 14px;
-  }
-
-  .pricing-teamstuff-val {
-    font-size: 13.5px;
-    line-height: 1.3;
-  }
-
-  .pricing-teamstuff-note {
-    margin: 3px 0 0 0;
-    font-size: 11.5px;
-    line-height: 1.35;
+  .pricing-trad-note,
+  .pricing-total-savings {
+    display: none;
   }
 
   .pricing-calc-label-box {
@@ -926,12 +910,12 @@
   font-size: 13px;
   font-weight: 500;
   color: #1E293B;
-  background: rgba(255, 255, 255, 0.75);
+  background: #FFFFFF;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   padding: 6px 14px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.9);
+  border: 1px solid #E2E8F0;
   box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.05);
 }
 
@@ -1266,20 +1250,6 @@
       animation-range: entry 13% cover 33%;
     }
 
-    [data-scroll-reveal="trust-bar"] .pricing-trust-item {
-      animation: kineticOrbitalPop linear both;
-      animation-timeline: view();
-      animation-range: entry 2% cover 22%;
-    }
-
-    [data-scroll-reveal="trust-bar"] .pricing-trust-item:nth-child(2) {
-      animation-range: entry 6% cover 26%;
-    }
-
-    [data-scroll-reveal="trust-bar"] .pricing-trust-item:nth-child(3) {
-      animation-range: entry 10% cover 30%;
-    }
-
     [data-scroll-reveal="faq-header"] {
       animation: kineticTypoCurtain linear both;
       animation-timeline: view();
@@ -1326,13 +1296,6 @@
       animation: kineticSiblingRise 0.54s cubic-bezier(0.16, 1, 0.3, 1) both;
       animation-delay: calc(0.12s + var(--sibling-index, 1) * var(--stagger-time));
       animation-delay: calc(0.12s + sibling-index() * var(--stagger-time));
-    }
-
-    [data-scroll-reveal="trust-bar"][data-revealed="true"] .pricing-trust-item {
-      --stagger-time: 85ms;
-      animation: kineticOrbitalPop 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
-      animation-delay: calc(var(--sibling-index, 1) * var(--stagger-time));
-      animation-delay: calc(sibling-index() * var(--stagger-time));
     }
 
     [data-scroll-reveal="faq-header"][data-revealed="true"] {

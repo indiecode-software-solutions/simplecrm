@@ -368,26 +368,50 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
             </h1>
 
             <p className="pricing-hero-subtitle">
-              Start with a 14-day free trial and zero upfront cost. After your trial, pay flat{' '}
-              <span className="pricing-highlight-price">
-                ₹999 per seat
-                <svg
-                  viewBox="0 0 160 14"
-                  fill="none"
-                  xmlns="http://www.w3.org/2000/svg"
-                  className="pricing-svg-underline"
-                >
-                  <path
-                    pathLength="1"
-                    d="M3 8.5C38 3.5 118 2 157 9.5C132 12.5 75 13 42 11"
-                    strokeWidth="3.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="pricing-svg-path"
-                  />
-                </svg>
-              </span>{' '}
-              per month — add more seats anytime at the same flat rate.
+              <span className="pricing-subtitle-desktop">
+                Start with a 14-day free trial and zero upfront cost. After your trial, pay flat{' '}
+                <span className="pricing-highlight-price">
+                  ₹999 per seat
+                  <svg
+                    viewBox="0 0 160 14"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="pricing-svg-underline"
+                  >
+                    <path
+                      pathLength="1"
+                      d="M3 8.5C38 3.5 118 2 157 9.5C132 12.5 75 13 42 11"
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="pricing-svg-path"
+                    />
+                  </svg>
+                </span>{' '}
+                per month — add more seats anytime at the same flat rate.
+              </span>
+              <span className="pricing-subtitle-mobile">
+                14-day free trial, then{' '}
+                <span className="pricing-highlight-price">
+                  ₹999/seat
+                  <svg
+                    viewBox="0 0 160 14"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="pricing-svg-underline"
+                  >
+                    <path
+                      pathLength="1"
+                      d="M3 8.5C38 3.5 118 2 157 9.5C132 12.5 75 13 42 11"
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="pricing-svg-path"
+                    />
+                  </svg>
+                </span>{' '}
+                per month.
+              </span>
             </p>
 
             {/* Comparison & Calculator Table */}
