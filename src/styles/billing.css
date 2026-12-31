@@ -411,6 +411,12 @@
   color: var(--status-danger-text-deep);
 }
 
+.billing-alert-box.warning {
+  background-color: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  color: var(--status-warning-text-deep);
+}
+
 /* Workspace Plan Overview Card matching Dashboard */
 .billing-overview-card {
   background-color: var(--bg-card);
@@ -1179,6 +1185,166 @@
 .billing-modal-body {
   padding: 16px 20px;
   overflow: auto;
+}
+
+.billing-method-backdrop {
+  backdrop-filter: blur(6px);
+}
+
+.billing-method-modal-card {
+  max-width: 580px;
+  border-radius: 16px;
+  padding: 32px;
+  gap: 26px;
+}
+
+.billing-method-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.billing-method-title {
+  margin: 0;
+  font-size: 1.375rem;
+  font-weight: var(--font-weight-semibold, 600);
+  letter-spacing: -0.025em;
+  color: var(--ink-mono-black);
+  line-height: 1.2;
+}
+
+.billing-method-subtitle {
+  margin: 6px 0 0 0;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.billing-method-close-btn {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.billing-method-close-btn:hover {
+  background-color: var(--surface-gray-100-mono);
+  color: var(--ink-mono-black);
+}
+
+.billing-method-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.billing-method-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 22px;
+  min-height: 176px;
+  border-radius: 14px;
+  border: 1px solid var(--border-gray-200-mono);
+  background-color: var(--surface-elevated);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+}
+
+.billing-method-card.is-recommended {
+  border-color: var(--ink-mono-black);
+}
+
+.billing-method-card:hover,
+.billing-method-card:focus-visible {
+  border-color: var(--ink-mono-black);
+  background-color: var(--surface-gray-100-mono);
+  transform: translateY(-1px);
+  outline: none;
+}
+
+.billing-method-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--ink-mono-black);
+}
+
+.billing-method-badge {
+  font-size: 0.6875rem;
+  font-weight: var(--font-weight-semibold, 600);
+  letter-spacing: 0.01em;
+  color: var(--surface-elevated);
+  background-color: var(--ink-mono-black);
+  border-radius: 999px;
+  padding: 3px 9px;
+  line-height: 1.3;
+}
+
+.billing-method-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.billing-method-card-title {
+  font-size: 1rem;
+  font-weight: var(--font-weight-semibold, 600);
+  letter-spacing: -0.015em;
+  color: var(--ink-mono-black);
+}
+
+.billing-method-card-desc {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.billing-method-card-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  font-weight: var(--font-weight-medium, 500);
+  color: var(--ink-mono-black);
+}
+
+.billing-method-card-cta svg {
+  transition: transform 0.16s ease;
+}
+
+.billing-method-card:hover .billing-method-card-cta svg,
+.billing-method-card:focus-visible .billing-method-card-cta svg {
+  transform: translateX(3px);
+}
+
+.billing-method-footer {
+  margin: 0;
+  text-align: center;
+  font-size: 0.78125rem;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 560px) {
+  .billing-method-modal-card {
+    padding: 24px;
+  }
+
+  .billing-method-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .billing-survey-table {

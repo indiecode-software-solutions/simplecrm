@@ -5,7 +5,9 @@ import {
   jsonResponse,
 } from "../_shared/authBridge.ts";
 import {
+  DEFAULT_MANDATE_MAX_AMOUNT_INR,
   cancelRazorpaySubscription,
+  deleteRazorpayToken,
   finalizePaidBillingTransaction,
   getRazorpayCredentialsForPartner,
   hasBillingAccess,
@@ -43,10 +45,11 @@ Deno.serve(async (req) => {
 
     const { data: compRow } = await adminClient
       .from("companies")
-      .select("partner_key, razorpay_subscription_id")
+      .select("partner_key, razorpay_subscription_id, razorpay_customer_id, razorpay_token_id")
       .eq("id", caller.crmUser.company_id)
       .maybeSingle();
     const previousSubscriptionId = String(compRow?.razorpay_subscription_id || "").trim();
+    const previousTokenId = String(compRow?.razorpay_token_id || "").trim();
 
     const { keyId, keySecret } = getRazorpayCredentialsForPartner(compRow?.partner_key);
     if (!keySecret) {
@@ -220,8 +223,76 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Preserve real Razorpay subscription ID (sub_...); only fall back to token_... for non-subscription mandates
-    if (dbSubscriptionId.startsWith("sub_")) {
+    let responseCompany = res.company;
+    const isVariableMandate =
+      txCheck.metadata?.mode === "variable_mandate" ||
+      txCheck.metadata?.billing_model === "variable_mandate";
+
+    if (isVariableMandate && basicAuth && paymentId) {
+      const tokenInfo = await fetchRazorpayPaymentToken(basicAuth, paymentId);
+      const resolvedCustomerId =
+        tokenInfo.customerId ||
+        String(txCheck.metadata?.razorpay_customer_id || compRow?.razorpay_customer_id || "").trim() ||
+        null;
+      const resolvedMaxAmountInr =
+        (tokenInfo.maxAmountPaise ? Math.round(tokenInfo.maxAmountPaise / 100) : null) ||
+        Number(txCheck.metadata?.mandate_max_amount_inr || DEFAULT_MANDATE_MAX_AMOUNT_INR);
+
+      const mandateUpdate: Record<string, unknown> = {
+        razorpay_customer_id: resolvedCustomerId,
+        razorpay_mandate_max_amount_inr: resolvedMaxAmountInr,
+        razorpay_mandate_method: tokenInfo.method || null,
+        razorpay_mandate_status: tokenInfo.tokenId
+          ? (tokenInfo.tokenStatus || "confirmed")
+          : "pending",
+        razorpay_subscription_id: null,
+        updated_at: new Date().toISOString(),
+      };
+      if (tokenInfo.tokenId) {
+        mandateUpdate.razorpay_token_id = tokenInfo.tokenId;
+      }
+
+      const { data: refreshedCompany } = await adminClient
+        .from("companies")
+        .update(mandateUpdate)
+        .eq("id", caller.crmUser.company_id)
+        .select(
+          "id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_customer_id, razorpay_subscription_id, razorpay_token_id, razorpay_mandate_max_amount_inr, razorpay_mandate_method, razorpay_mandate_status"
+        )
+        .maybeSingle();
+
+      if (refreshedCompany) {
+        responseCompany = refreshedCompany;
+      }
+
+      // Cancel any legacy fixed subscription so upgrading to variable mandate never double-bills
+      if (previousSubscriptionId.startsWith("sub_")) {
+        const cancelRes = await cancelRazorpaySubscription(basicAuth, previousSubscriptionId);
+        if (!cancelRes.ok) {
+          console.warn(
+            `[razorpay-verify] Could not cancel legacy subscription ${previousSubscriptionId}:`,
+            cancelRes.error
+          );
+        }
+      }
+
+      // Delete replaced recurring token so old mandate never double-charges
+      if (
+        previousTokenId &&
+        tokenInfo.tokenId &&
+        previousTokenId !== tokenInfo.tokenId &&
+        resolvedCustomerId
+      ) {
+        const delRes = await deleteRazorpayToken(basicAuth, resolvedCustomerId, previousTokenId);
+        if (!delRes.ok) {
+          console.warn(
+            `[razorpay-verify] Could not delete replaced token ${previousTokenId}:`,
+            delRes.error
+          );
+        }
+      }
+    } else if (dbSubscriptionId.startsWith("sub_")) {
+      // Legacy fixed Razorpay subscription branch
       let customerId: string | null = fetchedPayment?.customer_id || null;
       if (!customerId && basicAuth && paymentId) {
         const tokenInfo = await fetchRazorpayPaymentToken(basicAuth, paymentId);
@@ -236,7 +307,6 @@ Deno.serve(async (req) => {
         })
         .eq("id", caller.crmUser.company_id);
 
-      // Cancel any previous Razorpay subscription so upgrading or changing payment method never double-bills
       if (
         previousSubscriptionId.startsWith("sub_") &&
         previousSubscriptionId !== dbSubscriptionId &&
@@ -256,7 +326,9 @@ Deno.serve(async (req) => {
         await adminClient
           .from("companies")
           .update({
-            razorpay_subscription_id: tokenInfo.tokenId,
+            razorpay_token_id: tokenInfo.tokenId,
+            razorpay_mandate_status: tokenInfo.tokenStatus || "confirmed",
+            razorpay_mandate_method: tokenInfo.method || null,
             ...(tokenInfo.customerId ? { razorpay_customer_id: tokenInfo.customerId } : {}),
             updated_at: new Date().toISOString(),
           })
@@ -267,7 +339,7 @@ Deno.serve(async (req) => {
     return jsonResponse({
       success: true,
       alreadyPaid: Boolean(res.alreadyPaid),
-      company: res.company,
+      company: responseCompany,
       transaction: res.transaction,
     });
   } catch (err: any) {

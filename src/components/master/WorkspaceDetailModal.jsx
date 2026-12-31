@@ -6,6 +6,7 @@ import {
   recordMasterOfflinePayment,
   resetCrmUserPassword,
   storeSupportHandoff,
+  triggerMasterVariableRenewal,
   updateMasterCompanyBilling,
   updateMasterCompanyDomain,
 } from '../../lib/masterAdmin';
@@ -68,6 +69,7 @@ export default function WorkspaceDetailModal({
   const [detail, setDetail] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isApplying, setIsApplying] = useState(false);
+  const [isTriggeringRenewal, setIsTriggeringRenewal] = useState(false);
   const [priceInput, setPriceInput] = useState(
     String(companySummary?.price_per_seat_inr || 999)
   );
@@ -126,6 +128,38 @@ export default function WorkspaceDetailModal({
     setPriceInput(String(res.company.price_per_seat_inr || 999));
     setFeedback({ type: 'success', text: 'Workspace billing state updated.' });
     if (onUpdated) onUpdated(res.company);
+  };
+
+  const handleTriggerTestRenewal = async () => {
+    if (!company?.id || isTriggeringRenewal) return;
+    const activeUsersCount = Math.max(1, users.length || 1);
+    const unitPrice = Math.max(1, Number(company?.price_per_seat_inr || 999));
+    const totalInr = activeUsersCount * unitPrice;
+
+    const confirmed = window.confirm(
+      `Trigger a live recurring renewal debit of ₹${totalInr.toLocaleString('en-IN')} (${activeUsersCount} user${activeUsersCount === 1 ? '' : 's'} × ₹${unitPrice}) on ${company?.name}'s saved Autopay mandate? (Live Indian mandates dispatch a 24h Pre-Debit Notification before funds debit.)`
+    );
+    if (!confirmed) return;
+
+    setFeedback({ type: '', text: '' });
+    setIsTriggeringRenewal(true);
+    const res = await triggerMasterVariableRenewal(token, company.id);
+    setIsTriggeringRenewal(false);
+
+    if (!res?.success) {
+      setFeedback({
+        type: 'error',
+        text: res?.error || 'Could not trigger recurring renewal debit.',
+      });
+      return;
+    }
+
+    setFeedback({
+      type: 'success',
+      text: `Queued ₹${Number(res.amountInr || totalInr).toLocaleString('en-IN')} recurring renewal (${res.activeUsers} user${res.activeUsers === 1 ? '' : 's'}) · Payment ${res.paymentId || res.orderId} (${res.paymentStatus}). Live Indian mandates auto-debit ~24h after Pre-Debit Notification.`,
+    });
+    await loadDetail();
+    if (onUpdated && company) onUpdated(company);
   };
 
   const handleRecordOfflinePayment = async (e) => {
@@ -476,6 +510,64 @@ export default function WorkspaceDetailModal({
                     Save Rate
                   </button>
                 </div>
+              </div>
+
+              <div className="master-section-block">
+                <span className="master-section-label">Variable Autopay Mandate</span>
+                {company?.razorpay_token_id ? (
+                  (() => {
+                    const liveUsers = Math.max(1, users.length || 1);
+                    const unitPrice = Math.max(1, Number(company?.price_per_seat_inr || 999));
+                    const liveTotal = liveUsers * unitPrice;
+                    const mandateMaxInr = Math.max(
+                      1,
+                      Number(company?.razorpay_mandate_max_amount_inr || 15000)
+                    );
+                    const mandateStatus = String(company?.razorpay_mandate_status || 'confirmed').toLowerCase();
+                    const isMandateDisabled =
+                      isTriggeringRenewal ||
+                      isApplying ||
+                      mandateStatus === 'cancelled' ||
+                      mandateStatus === 'rejected';
+                    const methodLabel =
+                      company?.razorpay_mandate_method === 'upi'
+                        ? 'UPI'
+                        : company?.razorpay_mandate_method === 'card'
+                          ? 'Card'
+                          : company?.razorpay_mandate_method || 'Mandate';
+
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                          <strong>{methodLabel}</strong> · Status: <strong>{mandateStatus}</strong> · Token: <code>{company.razorpay_token_id}</code> · Cap: <strong>₹{mandateMaxInr.toLocaleString('en-IN')}</strong>
+                          <br />
+                          Live renewal: <strong>{liveUsers} active user{liveUsers === 1 ? '' : 's'} × ₹{unitPrice.toLocaleString('en-IN')} = ₹{liveTotal.toLocaleString('en-IN')}</strong>
+                        </div>
+                        <div>
+                          <button
+                            type="button"
+                            className="billing-header-cta-btn"
+                            disabled={isMandateDisabled}
+                            onClick={handleTriggerTestRenewal}
+                          >
+                            {isTriggeringRenewal ? (
+                              <>
+                                <Loader2 size={14} className="animate-spin" style={{ marginRight: 6 }} />
+                                Triggering...
+                              </>
+                            ) : (
+                              `Trigger Test Renewal · ₹${liveTotal.toLocaleString('en-IN')}`
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                    No variable Autopay mandate token saved yet. Activate Autopay (Card or UPI) from this workspace&apos;s Billing page to enable automatic &amp; test renewals.
+                  </p>
+                )}
               </div>
 
               <div className="master-divider" />

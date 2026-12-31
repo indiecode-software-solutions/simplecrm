@@ -8,7 +8,14 @@ import {
   verifyPbkdf2,
 } from "../_shared/authBridge.ts";
 import { provisionCompany } from "../_shared/companyProvisioner.ts";
-import { normalizePartnerKey } from "../_shared/billing.ts";
+import {
+  DEFAULT_MANDATE_MAX_AMOUNT_INR,
+  createRecurringChargeOrder,
+  executeRecurringPayment,
+  finalizePaidBillingTransaction,
+  getRazorpayCredentialsForPartner,
+  normalizePartnerKey,
+} from "../_shared/billing.ts";
 
 const MASTER_CORS_HEADERS = {
   ...corsHeaders,
@@ -988,6 +995,233 @@ Deno.serve(async (req) => {
         success: true,
         company: updatedCompany,
         transaction: txRow,
+      });
+    }
+
+    if (action === "trigger_variable_renewal") {
+      const companyId = String(body.companyId || "").trim();
+      if (!companyId) {
+        return masterJsonResponse({ success: false, error: "companyId is required." }, 400);
+      }
+
+      const [{ data: company, error: compErr }, { count: activeUserCount }] = await Promise.all([
+        adminClient
+          .from("companies")
+          .select(
+            "id, name, partner_key, price_per_seat_inr, owner_email, owner_phone, razorpay_customer_id, razorpay_token_id, razorpay_mandate_max_amount_inr, razorpay_mandate_method, razorpay_mandate_status"
+          )
+          .eq("id", companyId)
+          .maybeSingle(),
+        adminClient
+          .from("crm_users")
+          .select("id", { count: "exact", head: true })
+          .eq("company_id", companyId),
+      ]);
+
+      if (compErr || !company) {
+        return masterJsonResponse({ success: false, error: "Workspace not found." }, 404);
+      }
+
+      if (!company.razorpay_token_id || !company.razorpay_customer_id) {
+        return masterJsonResponse(
+          {
+            success: false,
+            error: "No variable Autopay mandate token is saved for this workspace yet.",
+          },
+          400
+        );
+      }
+
+      const mandateStatus = String(company.razorpay_mandate_status || "confirmed").toLowerCase();
+      if (mandateStatus === "cancelled" || mandateStatus === "rejected") {
+        return masterJsonResponse(
+          {
+            success: false,
+            error: `Mandate status is '${mandateStatus}'. Re-authorize Autopay first.`,
+          },
+          400
+        );
+      }
+
+      const activeUsers = Math.max(1, Number(activeUserCount || 1));
+      const unitPriceInr = Math.max(1, Number(company.price_per_seat_inr || 999));
+      const amountInr = activeUsers * unitPriceInr;
+      const amountPaise = Math.round(amountInr * 100);
+      const mandateMaxInr = Math.max(
+        1,
+        Number(company.razorpay_mandate_max_amount_inr || DEFAULT_MANDATE_MAX_AMOUNT_INR)
+      );
+
+      if (amountInr > mandateMaxInr) {
+        return masterJsonResponse(
+          {
+            success: false,
+            error: `Calculated total ₹${amountInr} exceeds the approved mandate cap of ₹${mandateMaxInr}.`,
+          },
+          400
+        );
+      }
+
+      const { partnerKey, keyId, keySecret } = getRazorpayCredentialsForPartner(company.partner_key);
+      if (!keyId || !keySecret) {
+        return masterJsonResponse(
+          {
+            success: false,
+            error: `Razorpay credentials are not configured for partner '${partnerKey}'.`,
+          },
+          503
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const basicAuth = btoa(`${keyId}:${keySecret}`);
+      const receipt = `scrm_tst_${company.id.slice(0, 8)}_${Date.now()}`.slice(0, 40);
+      const notes = {
+        company_id: company.id,
+        company_name: company.name || "simplecrm",
+        partner_key: partnerKey,
+        transaction_type: "renewal",
+        seats_delta: String(activeUsers),
+        unit_price_inr: String(unitPriceInr),
+        billing_model: "variable_mandate",
+        triggered_by: "master_admin_test_renewal",
+      };
+
+      const orderRes = await createRecurringChargeOrder(basicAuth, {
+        amountPaise,
+        receipt,
+        notes,
+      });
+
+      if (!orderRes.ok) {
+        return masterJsonResponse(
+          { success: false, error: orderRes.error || "Could not create Razorpay renewal order." },
+          502
+        );
+      }
+
+      const { data: txRow, error: txInsertErr } = await adminClient
+        .from("billing_transactions")
+        .insert([{
+          company_id: company.id,
+          transaction_type: "renewal",
+          seats_delta: activeUsers,
+          amount_inr: amountInr,
+          unit_price_inr: unitPriceInr,
+          currency: "INR",
+          razorpay_order_id: orderRes.orderId,
+          partner_key: partnerKey,
+          status: "created",
+          metadata: {
+            receipt,
+            partner_key: partnerKey,
+            mode: "variable_mandate",
+            billing_model: "variable_mandate",
+            triggered_by: "master_admin_test_renewal",
+            triggered_by_admin: caller.email,
+            razorpay_token_id: company.razorpay_token_id,
+            razorpay_customer_id: company.razorpay_customer_id,
+          },
+        }])
+        .select("id")
+        .single();
+
+      if (txInsertErr || !txRow) {
+        return masterJsonResponse(
+          { success: false, error: txInsertErr?.message || "Could not record renewal transaction." },
+          500
+        );
+      }
+
+      const payRes = await executeRecurringPayment(basicAuth, {
+        email: company.owner_email || "billing@simplecrm.app",
+        contact: company.owner_phone || undefined,
+        amountPaise,
+        orderId: orderRes.orderId,
+        customerId: company.razorpay_customer_id,
+        tokenId: company.razorpay_token_id,
+        description: `${company.name || "simplecrm"} · ${activeUsers} Active User${activeUsers > 1 ? "s" : ""} Renewal Test`,
+        notes,
+      });
+
+      if (!payRes.ok) {
+        await adminClient
+          .from("billing_transactions")
+          .update({
+            status: "failed",
+            updated_at: new Date().toISOString(),
+            metadata: {
+              receipt,
+              partner_key: partnerKey,
+              mode: "variable_mandate",
+              billing_model: "variable_mandate",
+              triggered_by: "master_admin_test_renewal",
+              triggered_by_admin: caller.email,
+              razorpay_token_id: company.razorpay_token_id,
+              razorpay_customer_id: company.razorpay_customer_id,
+              failure_reason: payRes.error || "recurring_charge_failed",
+            },
+          })
+          .eq("id", txRow.id);
+
+        return masterJsonResponse(
+          {
+            success: false,
+            error: payRes.error || "Razorpay rejected the recurring payment.",
+            orderId: orderRes.orderId,
+          },
+          502
+        );
+      }
+
+      await adminClient
+        .from("billing_transactions")
+        .update({
+          ...(payRes.paymentId ? { razorpay_payment_id: payRes.paymentId } : {}),
+          updated_at: nowIso,
+        })
+        .eq("id", txRow.id);
+
+      await adminClient
+        .from("companies")
+        .update({ last_billing_attempt_at: nowIso, updated_at: nowIso })
+        .eq("id", company.id);
+
+      if (String(payRes.status || "").toLowerCase() === "captured") {
+        await finalizePaidBillingTransaction(adminClient, {
+          orderId: orderRes.orderId,
+          paymentId: payRes.paymentId || null,
+          signature: "master_admin_test_captured",
+          verifiedVia: "razorpay_webhook",
+        });
+      }
+
+      await adminClient.from("platform_admin_audit_logs").insert({
+        admin_id: caller.id,
+        admin_email: caller.email,
+        company_id: companyId,
+        action: "billing.trigger_test_renewal",
+        details: {
+          order_id: orderRes.orderId,
+          payment_id: payRes.paymentId || null,
+          payment_status: payRes.status || "created",
+          active_users: activeUsers,
+          unit_price_inr: unitPriceInr,
+          amount_inr: amountInr,
+          partner_key: partnerKey,
+        },
+      });
+
+      return masterJsonResponse({
+        success: true,
+        orderId: orderRes.orderId,
+        paymentId: payRes.paymentId || null,
+        paymentStatus: payRes.status || "created",
+        activeUsers,
+        unitPriceInr,
+        amountInr,
+        partnerKey,
+        mandateMethod: company.razorpay_mandate_method || null,
       });
     }
 

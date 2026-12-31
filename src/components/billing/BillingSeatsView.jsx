@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CreditCard,
+  Smartphone,
   Users,
   Loader2,
   CheckCircle2,
@@ -87,6 +88,7 @@ export default function BillingSeatsView({
     () => cachedSnapshot?.surveySummary || EMPTY_SURVEY_SUMMARY
   );
   const [isSurveyModalOpen, setIsSurveyModalOpen] = useState(false);
+  const [isMethodModalOpen, setIsMethodModalOpen] = useState(false);
 
   const continuePercent = surveySummary.totalResponses > 0
     ? Math.round((surveySummary.wantsToContinueCount / surveySummary.totalResponses) * 100)
@@ -197,11 +199,37 @@ export default function BillingSeatsView({
   const inRenewalGrace = isWithinRenewalGrace(company);
   const status = String(company?.subscription_status || 'trialing').toLowerCase();
   const isTrialStatus = status === 'trialing' || status === 'pilot_extended';
-  const hasPaidBefore = Boolean(company?.current_period_end) || status === 'active' || status === 'past_due';
-  const hasAutopay = Boolean(company?.razorpay_subscription_id);
+  const hasPaidHistory = transactions.some((t) => t.status === 'paid');
+  const hasPaidBefore =
+    Boolean(company?.current_period_end) ||
+    ['active', 'past_due', 'cancelled'].includes(status) ||
+    hasPaidHistory;
+  const mandateStatus = String(company?.razorpay_mandate_status || '').toLowerCase();
+  const hasVariableMandate =
+    Boolean(company?.razorpay_token_id) &&
+    !['cancelled', 'rejected'].includes(mandateStatus);
+  const isMandatePending = !hasVariableMandate && mandateStatus === 'pending';
+  const hasLegacySub =
+    !hasVariableMandate && !isMandatePending && Boolean(company?.razorpay_subscription_id);
+  const hasAutopay = hasVariableMandate || isMandatePending || hasLegacySub;
+  const hasActiveAutopay = hasAutopay && status === 'active';
+  const showChangeMethodInMenu = !isExempt && hasActiveAutopay;
+  const showLegacyAddonInMenu = hasLegacySub && !isExempt && status === 'active';
+  const mandateMaxAmountInr = Math.max(
+    15000,
+    Number(company?.razorpay_mandate_max_amount_inr || 15000)
+  );
+  const exceedsMandateCap =
+    !isExempt && hasVariableMandate && monthlyTotalInr > mandateMaxAmountInr;
   const paidSeatLimit = Math.max(1, Number(company?.seat_limit || 1));
-  const hasUnbilledSeats = !isExempt && status === 'active' && billableUsersCount > paidSeatLimit;
-  const isAutopayHealthy = hasAutopay && status === 'active' && !inRenewalGrace && !hasUnbilledSeats;
+  const hasUnbilledSeats =
+    !isExempt && hasLegacySub && status === 'active' && billableUsersCount > paidSeatLimit;
+  const isAutopayHealthy =
+    hasAutopay &&
+    status === 'active' &&
+    !inRenewalGrace &&
+    !hasUnbilledSeats &&
+    !exceedsMandateCap;
 
   const formattedPeriodEnd = company?.current_period_end
     ? new Date(company.current_period_end).toLocaleDateString('en-IN', {
@@ -214,7 +242,14 @@ export default function BillingSeatsView({
   const showPrimaryPayCta =
     !isExempt &&
     !isAutopayHealthy &&
-    (hasUnbilledSeats || !hasPaidBefore || isConversionMode || inRenewalGrace || status === 'past_due' || status === 'expired' || status === 'cancelled');
+    (exceedsMandateCap ||
+      hasUnbilledSeats ||
+      !hasPaidBefore ||
+      isConversionMode ||
+      inRenewalGrace ||
+      status === 'past_due' ||
+      status === 'expired' ||
+      status === 'cancelled');
 
   const handleBuyExtraSeat = async () => {
     if (isTourDemo) return;
@@ -246,16 +281,19 @@ export default function BillingSeatsView({
     });
   };
 
-  const handleActivateOrRenew = async () => {
+  const handleActivateOrRenew = async (mandateMethod = 'upi') => {
     if (isTourDemo) return;
     setErrorMsg('');
     setSuccessMsg('');
     setIsPaying(true);
 
     const transactionType = hasPaidBefore ? 'renewal' : 'initial_activation';
+    const maxAmountInr = Math.max(15000, monthlyTotalInr);
     await launchRazorpayCheckout({
       transactionType,
       seatsRequested: billableUsersCount,
+      maxAmountInr,
+      mandateMethod,
       description: `${company?.name || 'simplecrm'} · ${billableUsersCount} Active User${billableUsersCount > 1 ? 's' : ''} Monthly`,
       onSuccess: async (res) => {
         setIsPaying(false);
@@ -265,9 +303,11 @@ export default function BillingSeatsView({
           if (onCompanyUpdated) onCompanyUpdated(res.company);
         }
         setSuccessMsg(
-          hasPaidBefore
-            ? `Autopay updated for ${billableUsersCount} active user${billableUsersCount > 1 ? 's' : ''}!`
-            : `Autopay activated for ${billableUsersCount} active user${billableUsersCount > 1 ? 's' : ''}!`
+          exceedsMandateCap
+            ? `Autopay limit raised to ₹${maxAmountInr.toLocaleString('en-IN')}/mo!`
+            : hasPaidBefore
+              ? `Autopay updated for ${billableUsersCount} active user${billableUsersCount > 1 ? 's' : ''}!`
+              : `Autopay activated for ${billableUsersCount} active user${billableUsersCount > 1 ? 's' : ''}!`
         );
         await loadSnapshot({ silent: true });
       },
@@ -316,6 +356,14 @@ export default function BillingSeatsView({
         </span>
       );
     }
+    if (status === 'cancelled') {
+      return (
+        <span className="billing-plan-status expired">
+          <span className="billing-plan-status-dot" aria-hidden="true" />
+          <span>Autopay Cancelled</span>
+        </span>
+      );
+    }
     return (
       <span className="billing-plan-status expired">
         <span className="billing-plan-status-dot" aria-hidden="true" />
@@ -358,6 +406,11 @@ export default function BillingSeatsView({
                 Monthly renewal is due — 3-day grace active.{' '}
                 <span className="billing-story-subtext">Renew below to keep your workspace uninterrupted before grace ends.</span>
               </p>
+            ) : status === 'cancelled' ? (
+              <p className="billing-story-text">
+                Your Autopay mandate was cancelled.{' '}
+                <span className="billing-story-subtext">Set up Autopay below to continue automatic monthly billing.</span>
+              </p>
             ) : (
               <p className="billing-story-text">
                 {hasPaidBefore ? 'Monthly subscription expired.' : 'Your 14-day free trial has ended.'}{' '}
@@ -377,6 +430,15 @@ export default function BillingSeatsView({
         {errorMsg && (
           <div className="billing-alert-box error" role="alert">
             <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {!isLoading && exceedsMandateCap && (
+          <div className="billing-alert-box warning" role="alert">
+            <AlertTriangle size={15} aria-hidden="true" />
+            <span>
+              Your current team total (₹{monthlyTotalInr.toLocaleString('en-IN')}/mo) exceeds your approved Autopay cap of ₹{mandateMaxAmountInr.toLocaleString('en-IN')}/mo. Click <strong>Raise Autopay Limit</strong> once to approve the higher limit so renewals keep running automatically.
+            </span>
           </div>
         )}
 
@@ -443,7 +505,11 @@ export default function BillingSeatsView({
                   {isExempt ? 'Exempt' : `₹${monthlyTotalInr.toLocaleString('en-IN')}`}
                 </span>
                 <span className="billing-tile-lbl">
-                  {hasAutopay ? 'Next Autopay Debit / mo' : hasPaidBefore ? 'Next Renewal Estimate / mo' : 'Plan Total / mo'}
+                  {hasActiveAutopay
+                    ? 'Next Autopay Debit / mo'
+                    : hasPaidBefore && status === 'active'
+                      ? 'Next Renewal Estimate / mo'
+                      : 'Plan Total / mo'}
                 </span>
               </div>
             </div>
@@ -458,7 +524,11 @@ export default function BillingSeatsView({
 
                 {!isExempt && isAutopayHealthy && (
                   <p className="billing-plan-footnote">
-                    Autopay active via e-mandate · Next debit of ₹{monthlyTotalInr.toLocaleString('en-IN')} on {formattedPeriodEnd}.
+                    {hasVariableMandate
+                      ? `Variable Autopay active (up to ₹${mandateMaxAmountInr.toLocaleString('en-IN')}/mo) · Next auto-debit of ₹${monthlyTotalInr.toLocaleString('en-IN')} on ${formattedPeriodEnd}.`
+                      : isMandatePending
+                        ? `Autopay mandate confirming with your bank · Next auto-debit of ₹${monthlyTotalInr.toLocaleString('en-IN')} on ${formattedPeriodEnd}.`
+                        : `Autopay active via e-mandate · Next debit of ₹${monthlyTotalInr.toLocaleString('en-IN')} on ${formattedPeriodEnd}.`}
                   </p>
                 )}
 
@@ -466,7 +536,7 @@ export default function BillingSeatsView({
                   <button
                     type="button"
                     className="billing-plan-cta-btn"
-                    onClick={handleActivateOrRenew}
+                    onClick={() => setIsMethodModalOpen(true)}
                     disabled={isPaying}
                   >
                     {isPaying ? (
@@ -478,79 +548,94 @@ export default function BillingSeatsView({
                       <>
                         <CreditCard size={15} strokeWidth={1.9} aria-hidden="true" />
                         <span>
-                          {hasUnbilledSeats
-                            ? `Update Autopay · ₹${monthlyTotalInr.toLocaleString('en-IN')}`
-                            : hasPaidBefore
-                              ? hasAutopay
-                                ? `Reactivate Autopay · ₹${monthlyTotalInr.toLocaleString('en-IN')}`
-                                : `Renew Plan · ₹${monthlyTotalInr.toLocaleString('en-IN')}`
-                              : `Set up Autopay · ₹${monthlyTotalInr.toLocaleString('en-IN')}`}
+                          {exceedsMandateCap
+                            ? `Raise Autopay Limit · ₹${monthlyTotalInr.toLocaleString('en-IN')}`
+                            : hasUnbilledSeats
+                              ? `Update Autopay · ₹${monthlyTotalInr.toLocaleString('en-IN')}`
+                              : hasPaidBefore
+                                ? hasAutopay
+                                  ? `Reactivate Autopay · ₹${monthlyTotalInr.toLocaleString('en-IN')}`
+                                  : `Renew Plan · ₹${monthlyTotalInr.toLocaleString('en-IN')}`
+                                : `Set up Autopay · ₹${monthlyTotalInr.toLocaleString('en-IN')}`}
                         </span>
                       </>
                     )}
                   </button>
                 )}
 
-                <div className="billing-manage-menu-container" ref={manageMenuRef}>
+                {showChangeMethodInMenu || showLegacyAddonInMenu ? (
+                  <div className="billing-manage-menu-container" ref={manageMenuRef}>
+                    <button
+                      type="button"
+                      className="billing-secondary-btn billing-plan-manage-btn"
+                      onClick={() => setShowManageMenu((prev) => !prev)}
+                      aria-expanded={showManageMenu}
+                      aria-haspopup="true"
+                    >
+                      <UserCog size={14} aria-hidden="true" />
+                      <span>Manage</span>
+                      <ChevronDown size={13} className={`billing-manage-chevron ${showManageMenu ? 'open' : ''}`} aria-hidden="true" />
+                    </button>
+
+                    {showManageMenu && (
+                      <div className="billing-manage-dropdown" role="menu">
+                        {showLegacyAddonInMenu && (
+                          <button
+                            type="button"
+                            className="billing-dropdown-item"
+                            onClick={() => {
+                              setShowManageMenu(false);
+                              handleBuyExtraSeat();
+                            }}
+                            role="menuitem"
+                          >
+                            <Plus size={14} aria-hidden="true" />
+                            <span>Add Extra Seat (+1 · ₹{unitPriceInr.toLocaleString('en-IN')})</span>
+                          </button>
+                        )}
+
+                        {showChangeMethodInMenu && (
+                          <button
+                            type="button"
+                            className="billing-dropdown-item"
+                            onClick={() => {
+                              setShowManageMenu(false);
+                              setIsMethodModalOpen(true);
+                            }}
+                            role="menuitem"
+                          >
+                            <CreditCard size={14} aria-hidden="true" />
+                            <span>Change Payment Method</span>
+                          </button>
+                        )}
+
+                        {typeof onNavigateToUsers === 'function' && (
+                          <button
+                            type="button"
+                            className="billing-dropdown-item"
+                            onClick={() => {
+                              setShowManageMenu(false);
+                              onNavigateToUsers();
+                            }}
+                            role="menuitem"
+                          >
+                            <Users size={14} aria-hidden="true" />
+                            <span>Manage Users</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : typeof onNavigateToUsers === 'function' ? (
                   <button
                     type="button"
                     className="billing-secondary-btn billing-plan-manage-btn"
-                    onClick={() => setShowManageMenu((prev) => !prev)}
-                    aria-expanded={showManageMenu}
-                    aria-haspopup="true"
+                    onClick={onNavigateToUsers}
                   >
-                    <UserCog size={14} aria-hidden="true" />
-                    <span>Manage</span>
-                    <ChevronDown size={13} className={`billing-manage-chevron ${showManageMenu ? 'open' : ''}`} aria-hidden="true" />
+                    <Users size={14} aria-hidden="true" />
+                    <span>Manage Users</span>
                   </button>
-
-                  {showManageMenu && (
-                    <div className="billing-manage-dropdown" role="menu">
-                      {!isExempt && status === 'active' && (
-                        <button
-                          type="button"
-                          className="billing-dropdown-item"
-                          onClick={() => {
-                            setShowManageMenu(false);
-                            handleBuyExtraSeat();
-                          }}
-                          role="menuitem"
-                        >
-                          <Plus size={14} aria-hidden="true" />
-                          <span>Add Extra Seat (+1 · ₹{unitPriceInr.toLocaleString('en-IN')})</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        className="billing-dropdown-item"
-                        onClick={() => {
-                          setShowManageMenu(false);
-                          handleActivateOrRenew();
-                        }}
-                        role="menuitem"
-                      >
-                        <CreditCard size={14} aria-hidden="true" />
-                        <span>Change Payment Method</span>
-                      </button>
-
-                      {typeof onNavigateToUsers === 'function' && (
-                        <button
-                          type="button"
-                          className="billing-dropdown-item"
-                          onClick={() => {
-                            setShowManageMenu(false);
-                            onNavigateToUsers();
-                          }}
-                          role="menuitem"
-                        >
-                          <Users size={14} aria-hidden="true" />
-                          <span>Manage Users</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
+                ) : null}
               </div>
             )}
 
@@ -869,6 +954,93 @@ export default function BillingSeatsView({
             )}
           </section>
         )}
+
+        {/* Choose Autopay Method Modal */}
+        {isMethodModalOpen &&
+          createPortal(
+            <div
+              className="billing-modal-backdrop billing-method-backdrop"
+              role="presentation"
+              onClick={() => setIsMethodModalOpen(false)}
+            >
+              <div
+                className="billing-modal-card billing-method-modal-card"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="billing-method-modal-title"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="billing-method-header">
+                  <div>
+                    <h3 id="billing-method-modal-title" className="billing-method-title">
+                      {hasActiveAutopay ? 'Change Payment Method' : 'Set up Autopay'}
+                    </h3>
+                    <p className="billing-method-subtitle">
+                      ₹{monthlyTotalInr.toLocaleString('en-IN')} / month · {billableUsersCount} active user{billableUsersCount === 1 ? '' : 's'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="billing-method-close-btn"
+                    onClick={() => setIsMethodModalOpen(false)}
+                    aria-label="Close payment method picker"
+                  >
+                    <X size={18} aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="billing-method-grid">
+                  <button
+                    type="button"
+                    className="billing-method-card is-recommended"
+                    onClick={() => {
+                      setIsMethodModalOpen(false);
+                      handleActivateOrRenew('card');
+                    }}
+                  >
+                    <div className="billing-method-card-top">
+                      <CreditCard size={22} strokeWidth={1.6} aria-hidden="true" />
+                      <span className="billing-method-badge">Recommended</span>
+                    </div>
+                    <div className="billing-method-card-body">
+                      <span className="billing-method-card-title">Credit / Debit Card</span>
+                      <span className="billing-method-card-desc">Visa, Mastercard, RuPay</span>
+                    </div>
+                    <span className="billing-method-card-cta">
+                      <span>Continue</span>
+                      <ArrowRight size={14} aria-hidden="true" />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="billing-method-card"
+                    onClick={() => {
+                      setIsMethodModalOpen(false);
+                      handleActivateOrRenew('upi');
+                    }}
+                  >
+                    <div className="billing-method-card-top">
+                      <Smartphone size={22} strokeWidth={1.6} aria-hidden="true" />
+                    </div>
+                    <div className="billing-method-card-body">
+                      <span className="billing-method-card-title">UPI Autopay</span>
+                      <span className="billing-method-card-desc">GPay, PhonePe, Paytm</span>
+                    </div>
+                    <span className="billing-method-card-cta">
+                      <span>Continue</span>
+                      <ArrowRight size={14} aria-hidden="true" />
+                    </span>
+                  </button>
+                </div>
+
+                <p className="billing-method-footer">
+                  Auto-adjusts with your active team size · Secured by Razorpay
+                </p>
+              </div>
+            </div>,
+            document.body
+          )}
 
         {/* Team Feedback Details Modal */}
         {isSurveyModalOpen &&

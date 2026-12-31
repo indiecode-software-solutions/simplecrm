@@ -148,7 +148,7 @@ export async function fetchCompanyBillingSnapshot(companyId) {
   const [companyRes, countRes, txRes] = await Promise.all([
     supabase
       .from('companies')
-      .select('id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_subscription_id, branding, custom_domain')
+      .select('id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_customer_id, razorpay_subscription_id, razorpay_token_id, razorpay_mandate_max_amount_inr, razorpay_mandate_method, razorpay_mandate_status, branding, custom_domain')
       .eq('id', companyId)
       .maybeSingle(),
     supabase
@@ -179,7 +179,14 @@ export async function fetchCompanyBillingSnapshot(companyId) {
 /**
  * Creates a server-computed Razorpay Order via Edge Function.
  */
-export async function createRazorpayOrder({ transactionType, seatsRequested, billingName, gstin }) {
+export async function createRazorpayOrder({
+  transactionType,
+  seatsRequested,
+  billingName,
+  gstin,
+  maxAmountInr,
+  mandateMethod
+}) {
   const { data: sessionData } = await supabase.auth.getSession();
   const token = sessionData?.session?.access_token;
   if (!token) {
@@ -188,7 +195,7 @@ export async function createRazorpayOrder({ transactionType, seatsRequested, bil
 
   const { data, error } = await supabase.functions.invoke('razorpay-create-order', {
     headers: { Authorization: `Bearer ${token}` },
-    body: { transactionType, seatsRequested, billingName, gstin }
+    body: { transactionType, seatsRequested, billingName, gstin, maxAmountInr, mandateMethod }
   });
 
   return parseEdgeFunctionResult(data, error);
@@ -257,6 +264,8 @@ export async function launchRazorpayCheckout({
   seatsRequested,
   billingName,
   gstin,
+  maxAmountInr,
+  mandateMethod,
   description,
   onSuccess,
   onError,
@@ -266,7 +275,9 @@ export async function launchRazorpayCheckout({
     transactionType,
     seatsRequested,
     billingName,
-    gstin
+    gstin,
+    maxAmountInr,
+    mandateMethod
   });
 
   if (!orderRes.success) {
@@ -285,15 +296,22 @@ export async function launchRazorpayCheckout({
   }
 
   const isSubscription = Boolean(orderRes.subscriptionId);
+  const isVariableMandate =
+    orderRes.mode === 'variable_mandate' || Boolean(orderRes.recurring);
+
+  const prefill = {
+    name: billingName || orderRes.prefill?.name || '',
+    email: orderRes.prefill?.email || ''
+  };
+  if (orderRes.prefill?.contact) {
+    prefill.contact = orderRes.prefill.contact;
+  }
 
   const rzpConfig = {
     key: orderRes.keyId,
     name: 'simplecrm',
     description: description || `${orderRes.companyName} · Seat Subscription`,
-    prefill: {
-      name: billingName || orderRes.prefill?.name || '',
-      email: orderRes.prefill?.email || ''
-    },
+    prefill,
     notes: {
       company_name: orderRes.companyName || '',
       transaction_type: transactionType,
@@ -324,6 +342,12 @@ export async function launchRazorpayCheckout({
 
   if (isSubscription) {
     rzpConfig.subscription_id = orderRes.subscriptionId;
+  } else if (isVariableMandate) {
+    rzpConfig.order_id = orderRes.orderId;
+    rzpConfig.customer_id = orderRes.customerId;
+    rzpConfig.recurring = '1';
+    rzpConfig.amount = orderRes.amountPaise;
+    rzpConfig.currency = orderRes.currency || 'INR';
   } else {
     rzpConfig.order_id = orderRes.orderId;
     rzpConfig.amount = orderRes.amountPaise;

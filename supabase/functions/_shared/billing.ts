@@ -43,6 +43,20 @@ export function getRazorpayCredentialsForPartner(partnerKey: unknown): {
   };
 }
 
+export const DEFAULT_MANDATE_MAX_AMOUNT_INR = 15000;
+
+export function sanitizeRazorpayContact(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const digits = String(raw).replace(/\D/g, "");
+  if (digits.length === 10 && /^[6-9]/.test(digits)) {
+    return digits;
+  }
+  if (digits.length === 12 && digits.startsWith("91") && /^[6-9]/.test(digits.slice(2))) {
+    return digits.slice(2);
+  }
+  return undefined;
+}
+
 export interface CompanyBillingRecord {
   id: string;
   name?: string;
@@ -58,6 +72,12 @@ export interface CompanyBillingRecord {
   current_period_end?: string | null;
   owner_email?: string | null;
   owner_phone?: string | null;
+  razorpay_customer_id?: string | null;
+  razorpay_subscription_id?: string | null;
+  razorpay_token_id?: string | null;
+  razorpay_mandate_max_amount_inr?: number | null;
+  razorpay_mandate_method?: string | null;
+  razorpay_mandate_status?: string | null;
 }
 
 export const PAST_DUE_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
@@ -264,31 +284,37 @@ export async function createRazorpaySubscription(
 export async function createOrFetchRazorpayCustomer(
   basicAuth: string,
   params: { name: string; email: string; contact?: string; companyId?: string }
-): Promise<{ id: string; name?: string; email?: string } | null> {
+): Promise<{ id?: string; name?: string; email?: string; error?: string } | null> {
+  const cleanContact = sanitizeRazorpayContact(params.contact);
   try {
+    const payload: Record<string, any> = {
+      name: params.name || "Workspace Admin",
+      email: params.email,
+      fail_existing: "0",
+      notes: {
+        company_id: params.companyId || "",
+        source: "simplecrm",
+      },
+    };
+    if (cleanContact) {
+      payload.contact = cleanContact;
+    }
+
     const res = await fetch("https://api.razorpay.com/v1/customers", {
       method: "POST",
       headers: {
         Authorization: `Basic ${basicAuth}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        name: params.name || "Workspace Admin",
-        email: params.email,
-        contact: params.contact || undefined,
-        notes: {
-          company_id: params.companyId || "",
-          source: "simplecrm",
-        },
-      }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => null);
     if (res.ok && data?.id) {
       return { id: data.id, name: data.name, email: data.email };
     }
-    // If customer already exists with this email/contact, fetch it
-    if (data?.error?.code === "BAD_REQUEST_ERROR" && params.email) {
-      const searchRes = await fetch(`https://api.razorpay.com/v1/customers?count=1`, {
+    // If customer already exists with this email/contact, fetch from recent customers
+    if (params.email) {
+      const searchRes = await fetch("https://api.razorpay.com/v1/customers?count=100", {
         headers: { Authorization: `Basic ${basicAuth}` },
       });
       const searchData = await searchRes.json().catch(() => null);
@@ -300,10 +326,12 @@ export async function createOrFetchRazorpayCustomer(
       }
     }
     console.error("[createOrFetchRazorpayCustomer] Error:", data);
-    return null;
-  } catch (err) {
+    return {
+      error: data?.error?.description || data?.error?.reason || "Could not create Razorpay customer.",
+    };
+  } catch (err: any) {
     console.error("[createOrFetchRazorpayCustomer] Network error:", err);
-    return null;
+    return { error: err?.message || "Network error creating Razorpay customer." };
   }
 }
 
@@ -314,34 +342,48 @@ export async function createVariableMandateOrder(
     customerId?: string | null;
     companyId: string;
     companyName: string;
+    partnerKey?: string;
     transactionType: string;
     seatsToBill: number;
     unitPriceInr: number;
     receipt: string;
     maxAmountInr?: number;
+    method?: "upi" | "card" | "emandate";
     initiatedByEmail?: string;
   }
-): Promise<{ id: string; amount: number; token?: any } | null> {
-  const maxCapPaise = Math.round((params.maxAmountInr || 15000) * 100); // Default ₹15,000 cap
+): Promise<
+  | { ok: true; id: string; amount: number; maxAmountInr: number; token?: any }
+  | { ok: false; error: string }
+> {
+  const effectiveMaxInr = Math.max(
+    params.maxAmountInr || DEFAULT_MANDATE_MAX_AMOUNT_INR,
+    Math.ceil(params.amountPaise / 100)
+  );
+  const maxCapPaise = Math.round(effectiveMaxInr * 100);
   const tenYearsFromNow = Math.floor(Date.now() / 1000) + 10 * 365 * 24 * 3600;
+  const mandateMethod = params.method || "upi";
 
   const payload: Record<string, any> = {
     amount: params.amountPaise,
     currency: "INR",
+    method: mandateMethod,
+    payment_capture: 1,
     receipt: params.receipt,
     notes: {
       company_id: params.companyId,
       company_name: params.companyName,
+      partner_key: params.partnerKey || "indiecode",
       transaction_type: params.transactionType,
       seats_delta: String(params.seatsToBill),
       unit_price_inr: String(params.unitPriceInr),
       initiated_by: params.initiatedByEmail || "",
       billing_model: "variable_mandate",
+      mandate_method: mandateMethod,
     },
     token: {
       max_amount: Math.max(maxCapPaise, params.amountPaise),
       expire_at: tenYearsFromNow,
-      frequency: "as_presented", // allows variable debit per billing cycle
+      frequency: "as_presented",
     },
   };
 
@@ -361,33 +403,204 @@ export async function createVariableMandateOrder(
 
     const data = await res.json().catch(() => null);
     if (res.ok && data?.id) {
-      return { id: data.id, amount: data.amount, token: data.token };
+      return {
+        ok: true,
+        id: data.id,
+        amount: data.amount,
+        maxAmountInr: effectiveMaxInr,
+        token: data.token,
+      };
     }
+    const errMsg =
+      data?.error?.description ||
+      data?.error?.reason ||
+      "Failed to create variable mandate order.";
     console.error("[createVariableMandateOrder] Razorpay error:", data);
-    return null;
-  } catch (err) {
+    return { ok: false, error: errMsg };
+  } catch (err: any) {
     console.error("[createVariableMandateOrder] Network error:", err);
-    return null;
+    return { ok: false, error: err?.message || "Network error creating variable mandate order." };
   }
 }
 
 export async function fetchRazorpayPaymentToken(
   basicAuth: string,
   paymentId: string
-): Promise<{ tokenId: string | null; customerId: string | null; method?: string }> {
+): Promise<{
+  tokenId: string | null;
+  customerId: string | null;
+  method?: string;
+  tokenStatus?: string | null;
+  maxAmountPaise?: number | null;
+}> {
   try {
-    const res = await fetch(`https://api.razorpay.com/v1/payments/${paymentId}`, {
+    const res = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
       headers: { Authorization: `Basic ${basicAuth}` },
     });
     const data = await res.json().catch(() => null);
+    const tokenId: string | null = data?.token_id || (typeof data?.token === "string" ? data.token : null);
+    const customerId: string | null = data?.customer_id || null;
+    const method: string | undefined = data?.method || undefined;
+
+    let tokenStatus: string | null = null;
+    let maxAmountPaise: number | null = null;
+
+    if (customerId && tokenId) {
+      try {
+        const tokRes = await fetch(
+          `https://api.razorpay.com/v1/customers/${encodeURIComponent(customerId)}/tokens/${encodeURIComponent(tokenId)}`,
+          { headers: { Authorization: `Basic ${basicAuth}` } }
+        );
+        if (tokRes.ok) {
+          const tokData = await tokRes.json().catch(() => null);
+          tokenStatus = tokData?.recurring_details?.status || tokData?.status || null;
+          if (Number.isFinite(Number(tokData?.max_amount)) && Number(tokData.max_amount) > 0) {
+            maxAmountPaise = Number(tokData.max_amount);
+          }
+        }
+      } catch {
+        // best-effort token status lookup
+      }
+    }
+
     return {
-      tokenId: data?.token_id || data?.token || null,
-      customerId: data?.customer_id || null,
-      method: data?.method || undefined,
+      tokenId,
+      customerId,
+      method,
+      tokenStatus,
+      maxAmountPaise,
     };
   } catch (err) {
     console.error("[fetchRazorpayPaymentToken] Network error:", err);
-    return { tokenId: null, customerId: null };
+    return { tokenId: null, customerId: null, tokenStatus: null, maxAmountPaise: null };
+  }
+}
+
+export async function deleteRazorpayToken(
+  basicAuth: string,
+  customerId: string,
+  tokenId: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(
+      `https://api.razorpay.com/v1/customers/${encodeURIComponent(customerId)}/tokens/${encodeURIComponent(tokenId)}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Basic ${basicAuth}` },
+      }
+    );
+    if (res.ok) return { ok: true };
+    const data = await res.json().catch(() => null);
+    return { ok: false, error: data?.error?.description || `HTTP ${res.status}` };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Network error deleting token" };
+  }
+}
+
+export async function createRecurringChargeOrder(
+  basicAuth: string,
+  params: {
+    amountPaise: number;
+    receipt: string;
+    notes: Record<string, string>;
+  }
+): Promise<{ ok: true; orderId: string } | { ok: false; error: string }> {
+  try {
+    const res = await fetch("https://api.razorpay.com/v1/orders", {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${basicAuth}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        amount: params.amountPaise,
+        currency: "INR",
+        payment_capture: true,
+        receipt: params.receipt,
+        notes: params.notes,
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.id) {
+      return { ok: true, orderId: data.id };
+    }
+    return {
+      ok: false,
+      error: data?.error?.description || data?.error?.reason || `Order HTTP ${res.status}`,
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Network error creating recurring charge order." };
+  }
+}
+
+export async function executeRecurringPayment(
+  basicAuth: string,
+  params: {
+    email: string;
+    contact?: string;
+    amountPaise: number;
+    orderId: string;
+    customerId: string;
+    tokenId: string;
+    description: string;
+    notes: Record<string, string>;
+  }
+): Promise<{
+  ok: boolean;
+  paymentId?: string;
+  status?: string;
+  error?: string;
+  raw?: any;
+}> {
+  const cleanContact = sanitizeRazorpayContact(params.contact);
+  const payload: Record<string, any> = {
+    email: params.email,
+    amount: params.amountPaise,
+    currency: "INR",
+    order_id: params.orderId,
+    customer_id: params.customerId,
+    token: params.tokenId,
+    recurring: "1",
+    description: params.description,
+    notes: params.notes,
+  };
+  if (cleanContact) {
+    payload.contact = cleanContact;
+  }
+
+  try {
+    const res = await fetch("https://api.razorpay.com/v1/payments/create/recurring", {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${basicAuth}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.razorpay_payment_id) {
+      return {
+        ok: true,
+        paymentId: data.razorpay_payment_id,
+        status: data.status || "created",
+        raw: data,
+      };
+    }
+    if (res.ok && data?.id) {
+      return {
+        ok: true,
+        paymentId: data.id,
+        status: data.status || "created",
+        raw: data,
+      };
+    }
+    return {
+      ok: false,
+      error: data?.error?.description || data?.error?.reason || `Recurring charge HTTP ${res.status}`,
+      raw: data,
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Network error executing recurring payment." };
   }
 }
 
@@ -483,7 +696,7 @@ export async function finalizePaidBillingTransaction(
     if (alreadyByPaymentId) {
       const { data: currentCompany } = await adminClient
         .from("companies")
-        .select("id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_subscription_id")
+        .select("id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_customer_id, razorpay_subscription_id, razorpay_token_id, razorpay_mandate_max_amount_inr, razorpay_mandate_method, razorpay_mandate_status")
         .eq("id", alreadyByPaymentId.company_id)
         .maybeSingle();
 
@@ -538,7 +751,7 @@ export async function finalizePaidBillingTransaction(
     if (/duplicate|23505/i.test(String(claimErr.message || ""))) {
       const { data: currentCompany } = await adminClient
         .from("companies")
-        .select("id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_subscription_id")
+        .select("id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_customer_id, razorpay_subscription_id, razorpay_token_id, razorpay_mandate_max_amount_inr, razorpay_mandate_method, razorpay_mandate_status")
         .eq("id", existingTx.company_id)
         .maybeSingle();
 
@@ -554,7 +767,7 @@ export async function finalizePaidBillingTransaction(
 
   const { data: currentCompany } = await adminClient
     .from("companies")
-    .select("id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_subscription_id")
+    .select("id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_customer_id, razorpay_subscription_id, razorpay_token_id, razorpay_mandate_max_amount_inr, razorpay_mandate_method, razorpay_mandate_status")
     .eq("id", existingTx.company_id)
     .maybeSingle();
 
@@ -578,8 +791,22 @@ export async function finalizePaidBillingTransaction(
   const linkedSubId =
     existingTx.metadata?.razorpay_subscription_id ||
     (String(orderId).startsWith("sub_") ? orderId : null);
-  if (linkedSubId) {
+  if (linkedSubId && String(linkedSubId).startsWith("sub_")) {
     companyUpdate.razorpay_subscription_id = linkedSubId;
+  }
+
+  const isVariableMandateTx =
+    existingTx.metadata?.billing_model === "variable_mandate" ||
+    existingTx.metadata?.mode === "variable_mandate";
+  if (isVariableMandateTx) {
+    if (existingTx.metadata?.razorpay_customer_id) {
+      companyUpdate.razorpay_customer_id = existingTx.metadata.razorpay_customer_id;
+    }
+    if (Number(existingTx.metadata?.mandate_max_amount_inr || 0) > 0) {
+      companyUpdate.razorpay_mandate_max_amount_inr = Math.round(
+        Number(existingTx.metadata.mandate_max_amount_inr)
+      );
+    }
   }
 
   if (claimedTx.transaction_type === "seat_addon") {
@@ -626,7 +853,7 @@ export async function finalizePaidBillingTransaction(
     .from("companies")
     .update(companyUpdate)
     .eq("id", currentCompany.id)
-    .select("id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_subscription_id")
+    .select("id, name, slug, subscription_status, trial_starts_at, trial_ends_at, seat_limit, price_per_seat_inr, is_billing_exempt, current_period_start, current_period_end, owner_email, owner_phone, razorpay_customer_id, razorpay_subscription_id, razorpay_token_id, razorpay_mandate_max_amount_inr, razorpay_mandate_method, razorpay_mandate_status")
     .single();
 
   if (compErr) {

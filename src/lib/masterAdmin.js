@@ -166,6 +166,16 @@ export async function recordMasterOfflinePayment(token, companyId, payload) {
   );
 }
 
+export async function triggerMasterVariableRenewal(token, companyId) {
+  return callMasterFunction(
+    {
+      action: 'trigger_variable_renewal',
+      companyId,
+    },
+    token
+  );
+}
+
 export async function createMasterWorkspace(token, payload) {
   return callMasterFunction(
     {

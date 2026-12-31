@@ -55,12 +55,98 @@ Deno.serve(async (req) => {
     const paymentEntity = eventPayload.payload?.payment?.entity || null;
     const orderEntity = eventPayload.payload?.order?.entity || null;
     const subscriptionEntity = eventPayload.payload?.subscription?.entity || null;
+    const tokenEntity = eventPayload.payload?.token?.entity || null;
 
     const orderId = String(paymentEntity?.order_id || orderEntity?.id || "").trim();
     const paymentId = paymentEntity?.id ? String(paymentEntity.id).trim() : null;
     const subscriptionId = String(subscriptionEntity?.id || "").trim();
 
     const { adminClient } = createServiceClients();
+
+    // 0a. Variable mandate token confirmed
+    if (eventName === "token.confirmed") {
+      const tokenId = String(tokenEntity?.id || "").trim();
+      const customerId = String(tokenEntity?.customer_id || "").trim();
+      const method = tokenEntity?.method ? String(tokenEntity.method) : null;
+      const maxAmountInr = Math.round(Number(tokenEntity?.max_amount || 0) / 100);
+      const noteCompanyId = String(tokenEntity?.notes?.company_id || "").trim();
+
+      if (!tokenId) {
+        return jsonResponse({ received: true, skipped: "missing_token_id" });
+      }
+
+      let company: { id: string; partner_key?: string | null } | null = null;
+      if (customerId) {
+        const { data: compByCust } = await adminClient
+          .from("companies")
+          .select("id, partner_key")
+          .eq("razorpay_customer_id", customerId)
+          .maybeSingle();
+        company = compByCust;
+      }
+      if (!company && noteCompanyId) {
+        const { data: compById } = await adminClient
+          .from("companies")
+          .select("id, partner_key")
+          .eq("id", noteCompanyId)
+          .maybeSingle();
+        company = compById;
+      }
+
+      if (company && (!company.partner_key || normalizePartnerKey(company.partner_key) === webhookPartner)) {
+        const updatePayload: Record<string, unknown> = {
+          razorpay_token_id: tokenId,
+          razorpay_mandate_status: "confirmed",
+          updated_at: new Date().toISOString(),
+        };
+        if (customerId) updatePayload.razorpay_customer_id = customerId;
+        if (method) updatePayload.razorpay_mandate_method = method;
+        if (maxAmountInr > 0) updatePayload.razorpay_mandate_max_amount_inr = maxAmountInr;
+
+        await adminClient
+          .from("companies")
+          .update(updatePayload)
+          .eq("id", company.id);
+      }
+
+      return jsonResponse({ received: true, event: eventName });
+    }
+
+    // 0b. Variable mandate token cancelled / rejected / paused
+    if (
+      eventName === "token.cancelled" ||
+      eventName === "token.rejected" ||
+      eventName === "token.paused"
+    ) {
+      const tokenId = String(tokenEntity?.id || "").trim();
+      if (!tokenId) {
+        return jsonResponse({ received: true, skipped: "missing_token_id" });
+      }
+
+      // Strict match by razorpay_token_id so deleting a replaced old token never wipes the new token
+      const { data: company } = await adminClient
+        .from("companies")
+        .select("id, partner_key")
+        .eq("razorpay_token_id", tokenId)
+        .maybeSingle();
+
+      if (company && (!company.partner_key || normalizePartnerKey(company.partner_key) === webhookPartner)) {
+        const statusName = eventName.split(".")[1];
+        const updatePayload: Record<string, unknown> = {
+          razorpay_mandate_status: statusName,
+          updated_at: new Date().toISOString(),
+        };
+        if (statusName === "cancelled" || statusName === "rejected") {
+          updatePayload.razorpay_token_id = null;
+        }
+        await adminClient
+          .from("companies")
+          .update(updatePayload)
+          .eq("id", company.id);
+      }
+
+      return jsonResponse({ received: true, event: eventName });
+    }
 
     // 1. Subscription recurring charge succeeded (Monthly Autopay debit)
     if (eventName === "subscription.charged") {
@@ -317,7 +403,7 @@ Deno.serve(async (req) => {
 
       const { data: txRow } = await adminClient
         .from("billing_transactions")
-        .select("id, partner_key")
+        .select("id, company_id, partner_key, metadata")
         .eq("razorpay_order_id", orderId)
         .maybeSingle();
 
@@ -333,6 +419,29 @@ Deno.serve(async (req) => {
         rawEvent: { event: eventName, payment_id: paymentId, order_id: orderId },
       });
 
+      // Also persist token details if the user closed Checkout before razorpay-verify ran
+      const capturedTokenId = paymentEntity?.token_id ? String(paymentEntity.token_id).trim() : "";
+      const capturedCustomerId = paymentEntity?.customer_id ? String(paymentEntity.customer_id).trim() : "";
+      const targetCompanyId = res.company?.id || txRow?.company_id || null;
+      if (capturedTokenId && targetCompanyId) {
+        const isMandateTx =
+          txRow?.metadata?.billing_model === "variable_mandate" ||
+          txRow?.metadata?.mode === "variable_mandate";
+        if (isMandateTx || res.company?.razorpay_mandate_status === "pending") {
+          const updatePayload: Record<string, unknown> = {
+            razorpay_token_id: capturedTokenId,
+            razorpay_mandate_status: "confirmed",
+            updated_at: new Date().toISOString(),
+          };
+          if (capturedCustomerId) updatePayload.razorpay_customer_id = capturedCustomerId;
+          if (paymentEntity?.method) updatePayload.razorpay_mandate_method = String(paymentEntity.method);
+          await adminClient
+            .from("companies")
+            .update(updatePayload)
+            .eq("id", targetCompanyId);
+        }
+      }
+
       return jsonResponse({
         received: true,
         event: eventName,
@@ -343,6 +452,13 @@ Deno.serve(async (req) => {
     }
 
     if (eventName === "payment.failed" && orderId) {
+      const { data: failedTx } = await adminClient
+        .from("billing_transactions")
+        .select("id, company_id, metadata")
+        .eq("razorpay_order_id", orderId)
+        .eq("partner_key", webhookPartner)
+        .maybeSingle();
+
       await adminClient
         .from("billing_transactions")
         .update({
@@ -350,12 +466,33 @@ Deno.serve(async (req) => {
           razorpay_payment_id: paymentId,
           updated_at: new Date().toISOString(),
           metadata: {
-            failure_reason: paymentEntity?.error_description || paymentEntity?.error_code || "payment_failed",
+            ...(failedTx?.metadata || {}),
+            failure_reason:
+              paymentEntity?.error_description ||
+              paymentEntity?.error_code ||
+              "payment_failed",
           },
         })
         .eq("razorpay_order_id", orderId)
         .eq("partner_key", webhookPartner)
         .eq("status", "created");
+
+      if (failedTx?.company_id && failedTx?.metadata?.triggered_by === "razorpay-billing-cron") {
+        const { data: comp } = await adminClient
+          .from("companies")
+          .select("id, current_period_end")
+          .eq("id", failedTx.company_id)
+          .maybeSingle();
+        if (comp?.current_period_end && new Date(comp.current_period_end).getTime() <= Date.now()) {
+          await adminClient
+            .from("companies")
+            .update({
+              subscription_status: "past_due",
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", comp.id);
+        }
+      }
 
       return jsonResponse({ received: true, event: eventName });
     }
