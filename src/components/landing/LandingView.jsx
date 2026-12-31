@@ -180,7 +180,7 @@ export default function LandingView({ onGoToLogin, onGoToDownload, currentUser, 
                   if (onGoToDownload) onGoToDownload();
                 }}
               >
-                <Smartphone size={14} style={{ display: 'inline', marginRight: 6, verticalAlign: 'middle' }} />
+                <Smartphone size={14} aria-hidden="true" />
                 Download Android App
               </a>
             </div>

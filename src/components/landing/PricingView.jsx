@@ -349,7 +349,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
                 className="pricing-btn-home"
                 onClick={onGoToHome}
               >
-                Back to Home
+                <span className="pricing-btn-home-prefix">Back to </span>Home
               </button>
               <button
                 type="button"

@@ -78,6 +78,8 @@
   text-decoration: none;
   cursor: pointer;
   line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pricing-brand-text {
@@ -107,6 +109,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.15s ease;
 }
 
@@ -128,6 +132,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.15s ease;
 }
 
@@ -161,6 +167,7 @@
   line-height: 1.16;
   letter-spacing: -0.035em;
   margin: 0 0 16px 0;
+  text-wrap: balance;
 }
 
 @media (min-width: 768px) {
@@ -434,6 +441,270 @@
   background-color: #27272A;
   border-color: #27272A;
   transform: translateY(-1px);
+}
+
+/* Mobile Responsive Header, Hero & Comparison Table */
+@media (max-width: 640px) {
+  .pricing-outer-frame {
+    padding: 0;
+  }
+
+  .pricing-main-hero {
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+    padding-bottom: 40px;
+  }
+
+  .pricing-header {
+    padding: 14px 16px;
+    gap: 8px;
+  }
+
+  .pricing-brand-text {
+    font-size: 19px;
+  }
+
+  .pricing-header-actions {
+    gap: 6px;
+  }
+
+  .pricing-btn-home,
+  .pricing-btn-signin {
+    padding: 5px 12px;
+    font-size: 0.78rem;
+    border-radius: 7px;
+  }
+
+  .pricing-hero-content {
+    padding: 26px 16px 0;
+  }
+
+  .pricing-hero-h1 {
+    font-size: 1.9rem;
+  }
+
+  .pricing-hero-subtitle {
+    font-size: 0.975rem;
+    margin-bottom: 28px;
+  }
+
+  .pricing-table-card {
+    margin-inline: -16px;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    box-shadow: none;
+  }
+
+  .pricing-lead-form-card {
+    margin-inline: -16px;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    box-shadow: none;
+    padding: 28px 16px;
+    margin-top: 20px;
+  }
+
+  .pricing-faq-section {
+    padding: 48px 16px;
+  }
+
+  .pricing-faq-header {
+    margin-bottom: 28px;
+  }
+
+  .pricing-faq-title {
+    font-size: 24px;
+  }
+
+  .pricing-faq-list {
+    margin-inline: -16px;
+    gap: 0;
+    border-top: 1px solid #E2E8F0;
+  }
+
+  .pricing-faq-item {
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    border-top: none;
+    padding: 18px 16px;
+  }
+
+  .pricing-faq-item.open {
+    border-color: #E2E8F0;
+    border-bottom-color: #0F172A;
+  }
+
+  .pricing-bottom-cta {
+    margin: 0;
+    border-radius: 0;
+    padding: 44px 16px;
+  }
+
+  .pricing-bottom-cta-h2 {
+    font-size: 24px;
+  }
+
+  .pricing-bottom-cta-subtitle {
+    font-size: 14px;
+    margin-bottom: 22px;
+  }
+
+  .pricing-footer {
+    padding: 24px 16px;
+  }
+}
+
+@media (max-width: 560px) {
+  .pricing-btn-home-prefix {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .pricing-table-scroll {
+    overflow-x: visible;
+  }
+
+  .pricing-table,
+  .pricing-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .pricing-table thead {
+    display: none;
+  }
+
+  .pricing-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    border-bottom: 1px solid #E2E8F0;
+  }
+
+  .pricing-table tbody tr:last-child {
+    border-bottom: none;
+  }
+
+  .pricing-table tbody tr td {
+    display: block;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .pricing-table tbody tr td:first-child {
+    grid-column: 1 / -1;
+    padding: 14px 16px 8px;
+    background: #FFFFFF;
+  }
+
+  .pricing-table tbody tr td:nth-child(2) {
+    padding: 8px 12px 14px 16px;
+    border-top: 1px dashed #F1F5F9;
+  }
+
+  .pricing-table tbody tr td:nth-child(2)::before {
+    content: 'Traditional CRMs';
+    display: block;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #94A3B8;
+    margin-bottom: 4px;
+  }
+
+  .pricing-table tbody tr td.pricing-td-teamstuff {
+    padding: 8px 16px 14px 12px;
+    background-color: #F0FDF4;
+    border-top: 1px dashed #DCFCE7;
+    border-left: 1px solid #DCFCE7;
+  }
+
+  .pricing-table tbody tr td.pricing-td-teamstuff::before {
+    content: 'simplecrm';
+    display: block;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #059669;
+    margin-bottom: 4px;
+  }
+
+  .pricing-feature-name {
+    font-size: 14.5px;
+    line-height: 1.35;
+  }
+
+  .pricing-trad-val {
+    font-size: 12.5px;
+  }
+
+  .pricing-trad-note {
+    font-size: 11px;
+    line-height: 1.35;
+  }
+
+  .pricing-teamstuff-val-box {
+    gap: 5px;
+    align-items: flex-start;
+  }
+
+  .pricing-teamstuff-val-box svg {
+    flex-shrink: 0;
+    margin-top: 1px;
+    width: 14px;
+    height: 14px;
+  }
+
+  .pricing-teamstuff-val {
+    font-size: 13.5px;
+    line-height: 1.3;
+  }
+
+  .pricing-teamstuff-note {
+    margin: 3px 0 0 0;
+    font-size: 11.5px;
+    line-height: 1.35;
+  }
+
+  .pricing-calc-label-box {
+    font-size: 0.95rem;
+    margin-bottom: 10px;
+  }
+
+  .pricing-trad-total-val {
+    font-size: 1rem;
+  }
+
+  .pricing-total-box {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .pricing-total-price {
+    font-size: 1.2rem;
+  }
+
+  .pricing-total-period {
+    font-size: 0.8rem;
+  }
+
+  .pricing-total-savings {
+    font-size: 0.75rem;
+    line-height: 1.35;
+  }
+
+  .pricing-contact-sales-btn {
+    width: 100%;
+    justify-content: center;
+    padding: 8px 10px;
+    font-size: 0.78rem;
+  }
 }
 
 /* ==========================================================================
@@ -1078,5 +1349,15 @@
     .pricing-bottom-cta[data-scroll-reveal="dark-cta"][data-revealed="true"] {
       animation: kineticDarkCtaShutter 0.72s cubic-bezier(0.16, 1, 0.3, 1) both;
     }
+  }
+}
+
+@media (max-width: 640px) {
+  .pricing-main-hero,
+  .pricing-table-card,
+  .pricing-lead-form-card,
+  .pricing-bottom-cta {
+    animation: none !important;
+    clip-path: none !important;
   }
 }

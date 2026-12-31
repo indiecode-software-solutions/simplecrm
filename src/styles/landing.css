@@ -132,6 +132,8 @@
   text-decoration: none;
   cursor: pointer;
   line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .landing-brand-name {
@@ -164,6 +166,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.18s ease;
 }
 
@@ -188,6 +192,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.18s ease;
 }
 
@@ -912,6 +918,7 @@
   margin: 0 0 14px;
   position: relative;
   z-index: 2;
+  text-wrap: balance;
 }
 
 .cta-box-subtitle {
@@ -944,6 +951,11 @@
   border: none;
   cursor: pointer;
   text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
   transition: all 0.15s ease;
 }
 
@@ -961,6 +973,11 @@
   padding: 11px 22px;
   border-radius: 9999px;
   text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
   transition: all 0.15s ease;
 }
 
@@ -1135,38 +1152,127 @@
 }
 
 @media (max-width: 640px) {
+  .landing-outer-frame {
+    padding: 0;
+    background-color: #ffffff;
+  }
+
+  .landing-sky-hero {
+    border-radius: 0 0 40px 40px;
+    box-shadow: none;
+    min-height: 100dvh;
+  }
+
+  .landing-outer-frame + .lp-section {
+    border-top: none;
+  }
+
+  .landing-hero-header {
+    padding: 14px 16px 8px;
+    gap: 8px;
+  }
+
+  .landing-brand-name {
+    font-size: 19px;
+  }
+
+  .landing-hero-actions {
+    gap: 6px;
+  }
+
+  .landing-pill-btn-pricing,
+  .landing-pill-btn-signin {
+    padding: 5px 12px;
+    font-size: 0.78rem;
+    border-radius: 7px;
+  }
+
   .lp-section {
-    padding: 3.75rem 0;
+    padding: 2.75rem 0;
   }
 
   .lp-container {
-    padding: 0 1.25rem;
+    padding: 0 16px;
   }
 
   .lp-modules-grid {
     grid-template-columns: 1fr;
+    gap: 0;
+    margin-inline: -16px;
+    border-top: 1px solid #e2e8f0;
+  }
+
+  .lp-module-card {
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    border-top: none;
+    box-shadow: none;
+    padding: 22px 16px;
+  }
+
+  .lp-matrix-wrap {
+    margin-inline: -16px;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    box-shadow: none;
+  }
+
+  .lp-matrix-row {
+    padding: 16px 16px;
+  }
+
+  .lp-rules-grid {
+    margin-inline: -16px;
+    gap: 0;
+    border-top: 1px solid #e2e8f0;
   }
 
   .lp-rule-card {
-    padding: 1.3rem;
+    border-radius: 0;
+    border-top: none;
+    border-right: none;
+    box-shadow: none;
+    padding: 20px 16px;
   }
 
   .lp-faq-question {
     font-size: 1.04rem;
   }
 
+  .landing-cta-section {
+    padding: 0;
+    border-top: none;
+  }
+
   .cta-box {
-    padding: 44px 22px;
+    margin-inline: -16px;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    padding: 40px 16px;
+  }
+
+  .cta-box-subtitle {
+    font-size: 0.92rem;
+    margin-bottom: 24px;
   }
 
   .cta-box-actions {
     flex-direction: column;
+    align-items: center;
     width: 100%;
+    gap: 10px;
   }
 
   .cta-btn-white,
   .cta-btn-outline {
-    width: 100%;
+    width: auto;
+    min-width: 210px;
+    min-height: 0;
+    padding: 9px 20px;
+    font-size: 13.5px;
     text-align: center;
   }
 
@@ -1188,18 +1294,51 @@
 
 @media (max-width: 600px) {
   .hero-main-title {
-    font-size: 42px;
+    font-size: clamp(30px, 8.6vw, 38px);
+  }
+
+  .hero-title-row-1,
+  .hero-title-row-2 {
+    white-space: nowrap;
+    text-align: center;
+  }
+
+  .hero-subtitle {
+    font-size: 14.5px;
+    line-height: 1.55;
+    margin: 16px auto 24px;
+    padding: 0 6px;
   }
 
   .hero-cta-wrapper {
     flex-direction: column;
+    align-items: center;
     width: 100%;
+    gap: 10px;
   }
 
   .hero-cta-pill,
   .hero-cta-secondary {
-    width: 100%;
+    width: auto;
+    min-height: 0;
     justify-content: center;
+    box-sizing: border-box;
+  }
+
+  .hero-cta-pill {
+    padding: 5px 5px 5px 18px;
+    font-size: 13.5px;
+    gap: 10px;
+  }
+
+  .hero-cta-arrow {
+    width: 28px;
+    height: 28px;
+  }
+
+  .hero-cta-secondary {
+    padding: 8px 18px;
+    font-size: 13px;
   }
 }
 
@@ -1300,4 +1439,12 @@
     animation: kineticOrbitalPop 0.64s cubic-bezier(0.22, 1, 0.36, 1) 0.64s both;
   }
 
+}
+
+@media (max-width: 640px) {
+  .landing-sky-hero,
+  .cta-box {
+    animation: none !important;
+    clip-path: none !important;
+  }
 }
