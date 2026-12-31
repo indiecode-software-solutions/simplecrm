@@ -5,6 +5,7 @@ import {
   jsonResponse,
 } from "../_shared/authBridge.ts";
 import {
+  cancelRazorpaySubscription,
   finalizePaidBillingTransaction,
   getRazorpayCredentialsForPartner,
   hasBillingAccess,
@@ -42,9 +43,10 @@ Deno.serve(async (req) => {
 
     const { data: compRow } = await adminClient
       .from("companies")
-      .select("partner_key")
+      .select("partner_key, razorpay_subscription_id")
       .eq("id", caller.crmUser.company_id)
       .maybeSingle();
+    const previousSubscriptionId = String(compRow?.razorpay_subscription_id || "").trim();
 
     const { keyId, keySecret } = getRazorpayCredentialsForPartner(compRow?.partner_key);
     if (!keySecret) {
@@ -233,6 +235,21 @@ Deno.serve(async (req) => {
           updated_at: new Date().toISOString(),
         })
         .eq("id", caller.crmUser.company_id);
+
+      // Cancel any previous Razorpay subscription so upgrading or changing payment method never double-bills
+      if (
+        previousSubscriptionId.startsWith("sub_") &&
+        previousSubscriptionId !== dbSubscriptionId &&
+        basicAuth
+      ) {
+        const cancelRes = await cancelRazorpaySubscription(basicAuth, previousSubscriptionId);
+        if (!cancelRes.ok) {
+          console.warn(
+            `[razorpay-verify] Could not cancel replaced subscription ${previousSubscriptionId}:`,
+            cancelRes.error
+          );
+        }
+      }
     } else if (basicAuth && paymentId) {
       const tokenInfo = await fetchRazorpayPaymentToken(basicAuth, paymentId);
       if (tokenInfo?.tokenId) {

@@ -15,7 +15,8 @@ import {
   AlertTriangle,
   X,
   UserCog,
-  ArrowRight
+  ArrowRight,
+  Plus
 } from 'lucide-react';
 import { getActiveCompany, getActiveCompanyId, setActiveCompanyCache } from '../../lib/tenant';
 import { supabase } from '../../lib/supabase';
@@ -198,7 +199,9 @@ export default function BillingSeatsView({
   const isTrialStatus = status === 'trialing' || status === 'pilot_extended';
   const hasPaidBefore = Boolean(company?.current_period_end) || status === 'active' || status === 'past_due';
   const hasAutopay = Boolean(company?.razorpay_subscription_id);
-  const isAutopayHealthy = hasAutopay && status === 'active' && !inRenewalGrace;
+  const paidSeatLimit = Math.max(1, Number(company?.seat_limit || 1));
+  const hasUnbilledSeats = !isExempt && status === 'active' && billableUsersCount > paidSeatLimit;
+  const isAutopayHealthy = hasAutopay && status === 'active' && !inRenewalGrace && !hasUnbilledSeats;
 
   const formattedPeriodEnd = company?.current_period_end
     ? new Date(company.current_period_end).toLocaleDateString('en-IN', {
@@ -211,7 +214,37 @@ export default function BillingSeatsView({
   const showPrimaryPayCta =
     !isExempt &&
     !isAutopayHealthy &&
-    (!hasPaidBefore || isConversionMode || inRenewalGrace || status === 'past_due' || status === 'expired' || status === 'cancelled');
+    (hasUnbilledSeats || !hasPaidBefore || isConversionMode || inRenewalGrace || status === 'past_due' || status === 'expired' || status === 'cancelled');
+
+  const handleBuyExtraSeat = async () => {
+    if (isTourDemo) return;
+    setErrorMsg('');
+    setSuccessMsg('');
+    setIsPaying(true);
+
+    await launchRazorpayCheckout({
+      transactionType: 'seat_addon',
+      seatsRequested: 1,
+      description: `${company?.name || 'simplecrm'} · +1 Extra Seat`,
+      onSuccess: async (res) => {
+        setIsPaying(false);
+        if (res.company) {
+          setCompany(res.company);
+          setActiveCompanyCache(res.company);
+          if (onCompanyUpdated) onCompanyUpdated(res.company);
+        }
+        setSuccessMsg('Added 1 extra seat to your workspace!');
+        await loadSnapshot({ silent: true });
+      },
+      onError: (err) => {
+        setIsPaying(false);
+        setErrorMsg(err?.error || 'Could not process extra seat checkout.');
+      },
+      onDismiss: () => {
+        setIsPaying(false);
+      }
+    });
+  };
 
   const handleActivateOrRenew = async () => {
     if (isTourDemo) return;
@@ -445,11 +478,13 @@ export default function BillingSeatsView({
                       <>
                         <CreditCard size={15} strokeWidth={1.9} aria-hidden="true" />
                         <span>
-                          {hasPaidBefore
-                            ? hasAutopay
-                              ? `Reactivate Autopay · ₹${monthlyTotalInr.toLocaleString('en-IN')}`
-                              : `Renew Plan · ₹${monthlyTotalInr.toLocaleString('en-IN')}`
-                            : `Set up Autopay · ₹${monthlyTotalInr.toLocaleString('en-IN')}`}
+                          {hasUnbilledSeats
+                            ? `Update Autopay · ₹${monthlyTotalInr.toLocaleString('en-IN')}`
+                            : hasPaidBefore
+                              ? hasAutopay
+                                ? `Reactivate Autopay · ₹${monthlyTotalInr.toLocaleString('en-IN')}`
+                                : `Renew Plan · ₹${monthlyTotalInr.toLocaleString('en-IN')}`
+                              : `Set up Autopay · ₹${monthlyTotalInr.toLocaleString('en-IN')}`}
                         </span>
                       </>
                     )}
@@ -471,6 +506,21 @@ export default function BillingSeatsView({
 
                   {showManageMenu && (
                     <div className="billing-manage-dropdown" role="menu">
+                      {!isExempt && status === 'active' && (
+                        <button
+                          type="button"
+                          className="billing-dropdown-item"
+                          onClick={() => {
+                            setShowManageMenu(false);
+                            handleBuyExtraSeat();
+                          }}
+                          role="menuitem"
+                        >
+                          <Plus size={14} aria-hidden="true" />
+                          <span>Add Extra Seat (+1 · ₹{unitPriceInr.toLocaleString('en-IN')})</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         className="billing-dropdown-item"

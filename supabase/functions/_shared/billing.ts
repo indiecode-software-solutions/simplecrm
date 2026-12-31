@@ -418,6 +418,30 @@ export async function updateRazorpaySubscriptionQuantity(
   }
 }
 
+export async function cancelRazorpaySubscription(
+  basicAuth: string,
+  subscriptionId: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(
+      `https://api.razorpay.com/v1/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${basicAuth}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ cancel_at_cycle_end: 0 }),
+      }
+    );
+    const data = await res.json().catch(() => null);
+    if (res.ok) return { ok: true };
+    return { ok: false, error: data?.error?.description || `HTTP ${res.status}` };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Network error cancelling subscription" };
+  }
+}
+
 export async function verifyRazorpayWebhookSignature(params: {
   rawBody: string;
   signature: string;

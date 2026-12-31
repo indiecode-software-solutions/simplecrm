@@ -54,6 +54,8 @@ Deno.serve(async (req) => {
     }
 
     const currentUsers = Math.max(1, Number(activeUserCount || 1));
+    const existingSeatLimit = Math.max(1, Number(company.seat_limit || 1));
+    const companyStatus = String(company.subscription_status || "").toLowerCase();
 
     // 2. If an active Razorpay subscription exists, update quantity on Razorpay
     const subId = company.razorpay_subscription_id;
@@ -73,21 +75,30 @@ Deno.serve(async (req) => {
       }
     }
 
-    // 3. Update seat_limit on companies table to reflect active users
-    await adminClient
-      .from("companies")
-      .update({
-        seat_limit: currentUsers,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", company.id);
+    // 3. Only raise seat_limit when Razorpay confirmed the new quantity (prevents free extra seats on UPI Autopay)
+    const shouldUpdateSeatLimit =
+      razorpaySynced ||
+      currentUsers <= existingSeatLimit ||
+      (!subId && companyStatus !== "active");
+
+    if (shouldUpdateSeatLimit) {
+      await adminClient
+        .from("companies")
+        .update({
+          seat_limit: currentUsers,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", company.id);
+    }
 
     return jsonResponse({
       success: true,
       companyId: company.id,
       activeUsers: currentUsers,
+      paidSeats: shouldUpdateSeatLimit ? currentUsers : existingSeatLimit,
       subscriptionId: subId || null,
       razorpaySynced,
+      requiresSeatUpdate: Boolean(subId && !razorpaySynced && currentUsers > existingSeatLimit),
       warning: rzpError,
     });
   } catch (err: any) {
