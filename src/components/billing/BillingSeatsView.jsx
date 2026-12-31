@@ -522,15 +522,24 @@ export default function BillingSeatsView({
                   </p>
                 )}
 
-                {!isExempt && isAutopayHealthy && (
-                  <p className="billing-plan-footnote">
-                    {hasVariableMandate
-                      ? `Variable Autopay active (up to ₹${mandateMaxAmountInr.toLocaleString('en-IN')}/mo) · Next auto-debit of ₹${monthlyTotalInr.toLocaleString('en-IN')} on ${formattedPeriodEnd}.`
-                      : isMandatePending
-                        ? `Autopay mandate confirming with your bank · Next auto-debit of ₹${monthlyTotalInr.toLocaleString('en-IN')} on ${formattedPeriodEnd}.`
-                        : `Autopay active via e-mandate · Next debit of ₹${monthlyTotalInr.toLocaleString('en-IN')} on ${formattedPeriodEnd}.`}
-                  </p>
-                )}
+                {!isExempt && isAutopayHealthy && (() => {
+                  const mandateMethod = String(company?.razorpay_mandate_method || '').toLowerCase();
+                  const methodSuffix =
+                    mandateMethod === 'upi'
+                      ? ' via UPI'
+                      : mandateMethod === 'card'
+                        ? ' via Card'
+                        : '';
+                  return (
+                    <p className="billing-plan-footnote">
+                      {hasVariableMandate
+                        ? `Auto-billed${methodSuffix} on ${formattedPeriodEnd} · Adjusts with your team size`
+                        : isMandatePending
+                          ? `Confirming Autopay with your bank · Next renewal on ${formattedPeriodEnd}`
+                          : `Auto-billed on ${formattedPeriodEnd}`}
+                    </p>
+                  );
+                })()}
 
                 {showPrimaryPayCta && (
                   <button
