@@ -1397,83 +1397,6 @@ export default function CalendarView({
 
         <div className="cal-topbar-right">
           <div className="report-controls-group report-controls-date-group cal-date-group">
-            {scheduleView === 'week' || scheduleView === 'day' ? (
-              <div className="report-date-strip">
-                <button
-                  type="button"
-                  className="report-nav-btn"
-                  onClick={() => handleNavigate(-1)}
-                  aria-label="Previous week"
-                >
-                  <ChevronLeft size={16} />
-                </button>
-
-                <div className="report-strip-track">
-                  {(() => {
-                    const activeIdx = weekDays.findIndex((d) => d.dateKey === selectedDateKey);
-                    if (activeIdx >= 0) lastActiveDayIdxRef.current = activeIdx;
-                    return (
-                      <div
-                        className="report-active-box"
-                        aria-hidden="true"
-                        style={{
-                          transform: `translateX(calc(${lastActiveDayIdxRef.current} * (100% + var(--report-day-gap))))`,
-                          opacity: activeIdx >= 0 ? 1 : 0
-                        }}
-                      />
-                    );
-                  })()}
-                  {weekDays.map((d) => {
-                    const isSelected = d.dateKey === selectedDateKey;
-                    const { top, num } = formatDayPill(d.dateKey, todayKey);
-                    return (
-                      <button
-                        key={d.dateKey}
-                        type="button"
-                        className={`report-day-btn ${isSelected ? 'is-selected' : ''}`}
-                        onClick={() => {
-                          setSelectedDateKey(d.dateKey);
-                          setAnchorDateKey(d.dateKey);
-                        }}
-                      >
-                        <span className="report-day-weekday">{top}</span>
-                        <span className="report-day-number">{num}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <button
-                  type="button"
-                  className="report-nav-btn"
-                  onClick={() => handleNavigate(1)}
-                  aria-label="Next week"
-                >
-                  <ChevronRight size={16} />
-                </button>
-              </div>
-            ) : (
-              <div className="report-period-nav">
-                <button
-                  type="button"
-                  className="report-nav-btn"
-                  onClick={() => handleNavigate(-1)}
-                  aria-label={`Previous ${scheduleView}`}
-                >
-                  <ChevronLeft size={16} />
-                </button>
-                <span className="report-period-label">{rangeLabel}</span>
-                <button
-                  type="button"
-                  className="report-nav-btn"
-                  onClick={() => handleNavigate(1)}
-                  aria-label={`Next ${scheduleView}`}
-                >
-                  <ChevronRight size={16} />
-                </button>
-              </div>
-            )}
-
             <div className="report-calendar-wrap cal-booking-link-wrap" ref={bookingPopoverRef}>
               <button
                 type="button"
@@ -1580,6 +1503,83 @@ export default function CalendarView({
                 </div>
               )}
             </div>
+
+            {scheduleView === 'week' || scheduleView === 'day' ? (
+              <div className="report-date-strip">
+                <button
+                  type="button"
+                  className="report-nav-btn"
+                  onClick={() => handleNavigate(-1)}
+                  aria-label="Previous week"
+                >
+                  <ChevronLeft size={16} />
+                </button>
+
+                <div className="report-strip-track">
+                  {(() => {
+                    const activeIdx = weekDays.findIndex((d) => d.dateKey === selectedDateKey);
+                    if (activeIdx >= 0) lastActiveDayIdxRef.current = activeIdx;
+                    return (
+                      <div
+                        className="report-active-box"
+                        aria-hidden="true"
+                        style={{
+                          transform: `translateX(calc(${lastActiveDayIdxRef.current} * (100% + var(--report-day-gap))))`,
+                          opacity: activeIdx >= 0 ? 1 : 0
+                        }}
+                      />
+                    );
+                  })()}
+                  {weekDays.map((d) => {
+                    const isSelected = d.dateKey === selectedDateKey;
+                    const { top, num } = formatDayPill(d.dateKey, todayKey);
+                    return (
+                      <button
+                        key={d.dateKey}
+                        type="button"
+                        className={`report-day-btn ${isSelected ? 'is-selected' : ''}`}
+                        onClick={() => {
+                          setSelectedDateKey(d.dateKey);
+                          setAnchorDateKey(d.dateKey);
+                        }}
+                      >
+                        <span className="report-day-weekday">{top}</span>
+                        <span className="report-day-number">{num}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  className="report-nav-btn"
+                  onClick={() => handleNavigate(1)}
+                  aria-label="Next week"
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+            ) : (
+              <div className="report-period-nav">
+                <button
+                  type="button"
+                  className="report-nav-btn"
+                  onClick={() => handleNavigate(-1)}
+                  aria-label={`Previous ${scheduleView}`}
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                <span className="report-period-label">{rangeLabel}</span>
+                <button
+                  type="button"
+                  className="report-nav-btn"
+                  onClick={() => handleNavigate(1)}
+                  aria-label={`Next ${scheduleView}`}
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+            )}
 
             <div className="report-calendar-wrap" ref={jumpPickerRef}>
               <button
