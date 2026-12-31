@@ -15,7 +15,6 @@ import {
 import {
   fetchMyBookingSetup,
   fetchCalendarBookings,
-  cancelCalendarBooking,
   getBookingPublicUrl,
   formatBookingTimeRange,
   detectMeetingProvider
@@ -234,7 +233,6 @@ export default function CalendarView({
   const [bookingSetup, setBookingSetup] = useState({ profile: null, links: [] });
   const [bookings, setBookings] = useState([]);
   const [copiedBookingKey, setCopiedBookingKey] = useState(null);
-  const [confirmCancelBookingId, setConfirmCancelBookingId] = useState(null);
   const [pickerMode, setPickerMode] = useState('days'); // 'days' | 'months'
   const [pickerYear, setPickerYear] = useState(() => today.getFullYear());
   const [pickerMonth, setPickerMonth] = useState(() => today.getMonth());
@@ -338,21 +336,6 @@ export default function CalendarView({
       setTimeout(() => setCopiedBookingKey((prev) => (prev === key ? null : prev)), 1800);
     } catch {
       // ignore clipboard errors
-    }
-  };
-
-  const handleCancelBooking = async (booking) => {
-    if (!booking?.id || !user?.id) return;
-    setBookings((prev) => prev.filter((b) => b.id !== booking.id));
-    setConfirmCancelBookingId(null);
-    try {
-      await cancelCalendarBooking(booking, user.id);
-    } catch {
-      fetchCalendarBookings(user.id, activeCompanyId)
-        .then((res) => {
-          if (!res.missingTable) setBookings(res.bookings);
-        })
-        .catch(() => {});
     }
   };
 
@@ -645,8 +628,28 @@ export default function CalendarView({
       if (key) ensure(key).bookings.push(b);
     });
 
+    const isDuplicateOfBooking = (f) => {
+      if (!f) return false;
+      if (f.id && bookingFollowUpIds.has(String(f.id))) return true;
+      const fuTime = new Date(f.due_date).getTime();
+      if (!Number.isFinite(fuTime)) return false;
+      const fuEmail = String(f.lead_email || '').trim().toLowerCase();
+      const fuName = String(f.lead_name || '').trim().toLowerCase();
+      return bookings.some((b) => {
+        if (!b || !b.start_time) return false;
+        const bkTime = new Date(b.start_time).getTime();
+        if (!Number.isFinite(bkTime) || Math.abs(fuTime - bkTime) >= 60000) return false;
+        if (f.lead_id && b.lead_id && String(f.lead_id) === String(b.lead_id)) return true;
+        const bkEmail = String(b.guest_email || '').trim().toLowerCase();
+        if (fuEmail && bkEmail && fuEmail === bkEmail) return true;
+        const bkName = String(b.guest_name || '').trim().toLowerCase();
+        if (fuName && bkName && fuName === bkName) return true;
+        return false;
+      });
+    };
+
     scopedFollowUps.forEach((f) => {
-      if (f?.id && bookingFollowUpIds.has(String(f.id))) return;
+      if (isDuplicateOfBooking(f)) return;
       const key = toLocalDateKey(new Date(f.due_date));
       if (key) ensure(key).followUps.push(f);
     });
@@ -756,83 +759,57 @@ export default function CalendarView({
 
     return (
       <>
-        {bucket.bookings.map((b) => {
-          const isConfirmingCancel = confirmCancelBookingId === b.id;
-          return (
-            <div key={`bk-${b.id}`} className="lead-card-item cal-readonly-card cal-booking-card">
-              <div className="lead-card-header-handle">
-                <div className="lead-card-title-group">
-                  <span className="lead-card-name">{b.guest_name || 'Guest'}</span>
-                </div>
-                <span className="cal-booking-pill">{b.link_title || 'Booking'}</span>
+        {bucket.bookings.map((b) => (
+          <div key={`bk-${b.id}`} className="lead-card-item cal-readonly-card cal-booking-card">
+            <div className="lead-card-header-handle">
+              <div className="lead-card-title-group">
+                <span className="lead-card-name">{b.guest_name || 'Guest'}</span>
               </div>
-
-              <div className="lead-card-contact-info">
-                {b.guest_phone && (
-                  <div className="lead-card-contact-row">
-                    <span className="lead-card-field-label">Phone :</span>
-                    <span>{formatPhoneNumber(b.guest_phone)}</span>
-                  </div>
-                )}
-                {b.guest_email && (
-                  <div className="lead-card-contact-row">
-                    <span className="lead-card-field-label">Email :</span>
-                    <span className="lead-card-email-text">{b.guest_email}</span>
-                  </div>
-                )}
-                {b.guest_notes && (
-                  <div className="cal-booking-notes">{b.guest_notes}</div>
-                )}
-              </div>
-
-              <div className="cal-booking-footer">
-                <span className="cal-booking-time">
-                  <Video size={11} strokeWidth={2.2} />
-                  {formatBookingTimeRange(b.start_time, b.end_time)}
-                </span>
-                <div className="cal-booking-actions">
-                  {b.meeting_url && (
-                    <a
-                      href={b.meeting_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="cal-booking-join-btn"
-                    >
-                      Join
-                      <ExternalLink size={10} />
-                    </a>
-                  )}
-                  {isConfirmingCancel ? (
-                    <>
-                      <button
-                        type="button"
-                        className="cal-booking-cancel-confirm"
-                        onClick={() => handleCancelBooking(b)}
-                      >
-                        Confirm
-                      </button>
-                      <button
-                        type="button"
-                        className="cal-booking-cancel-btn"
-                        onClick={() => setConfirmCancelBookingId(null)}
-                      >
-                        Keep
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="cal-booking-cancel-btn"
-                      onClick={() => setConfirmCancelBookingId(b.id)}
-                    >
-                      Cancel
-                    </button>
-                  )}
-                </div>
-              </div>
+              <span className="cal-booking-pill">{b.link_title || 'Booking'}</span>
             </div>
-          );
-        })}
+
+            <div className="lead-card-contact-info">
+              {b.guest_phone && (
+                <div className="lead-card-contact-row">
+                  <span className="lead-card-field-label">Phone :</span>
+                  <span>{formatPhoneNumber(b.guest_phone)}</span>
+                </div>
+              )}
+              {b.guest_email && (
+                <div className="lead-card-contact-row">
+                  <span className="lead-card-field-label">Email :</span>
+                  <span className="lead-card-email-text">{b.guest_email}</span>
+                </div>
+              )}
+              {b.guest_notes && (
+                <div className="lead-card-contact-row">
+                  <span className="lead-card-field-label">Note :</span>
+                  <span className="cal-booking-notes" title={b.guest_notes}>{b.guest_notes}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="cal-booking-footer">
+              <span className="cal-booking-time">
+                <Video size={11} strokeWidth={2.2} />
+                {formatBookingTimeRange(b.start_time, b.end_time)}
+              </span>
+              {b.meeting_url && (
+                <div className="cal-booking-actions">
+                  <a
+                    href={b.meeting_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="cal-booking-join-btn"
+                  >
+                    Join
+                    <ExternalLink size={10} />
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
 
         {bucket.followUps.map((f) => {
           const lead = resolveLeadForFollowUp(f);

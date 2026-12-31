@@ -1104,12 +1104,38 @@ export default function DashboardView({
     };
 
     window.addEventListener('crm-followups-updated', handleFollowUpsUpdated);
+
+    const followUpsChannel = supabase
+      .channel(`follow-ups-${activeCompanyId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'follow_ups',
+          filter: `company_id=eq.${activeCompanyId}`
+        },
+        (payload) => {
+          if (payload?.eventType === 'DELETE' && payload?.old?.id) {
+            const deletedId = String(payload.old.id);
+            setSidebarFollowUps((prev) => prev.filter((f) => String(f.id) !== deletedId));
+          }
+          fetchFollowUps().then((data) => {
+            if (isMounted && Array.isArray(data)) {
+              setSidebarFollowUps(data);
+            }
+          });
+        }
+      )
+      .subscribe();
+
     const tickInterval = setInterval(() => {
       setFollowUpNowTick((t) => t + 1);
     }, 60000);
     return () => {
       isMounted = false;
       clearInterval(tickInterval);
+      supabase.removeChannel(followUpsChannel);
       window.removeEventListener('crm-followups-updated', handleFollowUpsUpdated);
     };
   }, [canViewFollowUps, activeCompanyId]);

@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Calendar,
   Check,
   ChevronDown,
   Copy,
@@ -14,13 +15,17 @@ import {
   X
 } from 'lucide-react';
 import Skeleton from './common/Skeleton';
+import { supabase } from '../lib/supabase';
 import {
   BOOKING_DURATIONS,
+  cancelCalendarBooking,
   createBookingLink,
   deleteBookingLink,
   detectMeetingProvider,
   fetchBookingPipelines,
   fetchMyBookingSetup,
+  fetchMyBookingsHistory,
+  formatBookingTimeRange,
   getBookingPublicUrl,
   slugifyHandle,
   slugifyLink,
@@ -628,6 +633,52 @@ function SquareSwitch({ checked, onClick, ariaLabel, disabled = false }) {
 
 const DEFAULT_BOOKING_TIMEZONE = 'Asia/Kolkata';
 
+const BOOKING_LOG_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'upcoming', label: 'Upcoming' },
+  { id: 'past', label: 'Past' },
+  { id: 'cancelled', label: 'Cancelled' }
+];
+
+function getBookingStatusKind(booking, nowMs = Date.now()) {
+  if (booking?.status === 'cancelled') return 'cancelled';
+  const refTime = new Date(booking?.end_time || booking?.start_time || 0).getTime();
+  if (Number.isFinite(refTime) && refTime >= nowMs) return 'upcoming';
+  return 'past';
+}
+
+function formatScheduledDate(iso, timeZone = DEFAULT_BOOKING_TIMEZONE) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const nowYear = new Date().toLocaleDateString('en-US', { year: 'numeric', timeZone });
+  const itemYear = d.toLocaleDateString('en-US', { year: 'numeric', timeZone });
+  return d.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    ...(nowYear !== itemYear ? { year: 'numeric' } : {}),
+    timeZone
+  });
+}
+
+function formatBookedAt(iso, timeZone = DEFAULT_BOOKING_TIMEZONE) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
+  if (diffMin >= 0 && diffMin < 1) return 'Booked just now';
+  if (diffMin >= 1 && diffMin < 60) return `Booked ${diffMin}m ago`;
+  const diffHrs = Math.floor(diffMin / 60);
+  if (diffHrs >= 1 && diffHrs < 24) return `Booked ${diffHrs}h ago`;
+  const label = d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    timeZone
+  });
+  return `Booked ${label}`;
+}
+
 const EMPTY_LINK_FORM = {
   title: '',
   duration_minutes: 30,
@@ -686,6 +737,12 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Booked meetings log state
+  const [bookings, setBookings] = useState([]);
+  const [bookingFilter, setBookingFilter] = useState('all');
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
+
   useEffect(() => {
     if (isTourDemo) {
       const demoHandle = slugifyHandle(currentUser?.name || 'alex-mehta') || 'alex-mehta';
@@ -715,6 +772,23 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
           is_active: true
         }
       ]);
+      const sampleStart = new Date(Date.now() + 2 * 60 * 60 * 1000);
+      const sampleEnd = new Date(sampleStart.getTime() + 30 * 60 * 1000);
+      setBookings([
+        {
+          id: 'demo-book-1',
+          link_title: '30 Min Product Demo',
+          meeting_url: 'https://meet.google.com/abc-defg-hij',
+          guest_name: 'Riya Sharma',
+          guest_email: 'riya@acme.in',
+          guest_phone: '9876543210',
+          guest_notes: 'Interested in WhatsApp automation for a 10-person team.',
+          start_time: sampleStart.toISOString(),
+          end_time: sampleEnd.toISOString(),
+          status: 'confirmed',
+          created_at: new Date(Date.now() - 45 * 60 * 1000).toISOString()
+        }
+      ]);
       setLoading(false);
       return undefined;
     }
@@ -727,9 +801,10 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
       }
       setLoading(true);
       try {
-        const [res, pipeList] = await Promise.all([
+        const [res, pipeList, historyRes] = await Promise.all([
           fetchMyBookingSetup(userId, companyId),
-          fetchBookingPipelines(companyId, currentUser)
+          fetchBookingPipelines(companyId, currentUser),
+          fetchMyBookingsHistory(userId, companyId).catch(() => ({ bookings: [], missingTable: false }))
         ]);
         if (!active) return;
         setPipelines(Array.isArray(pipeList) ? pipeList : []);
@@ -750,6 +825,7 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
           setIsAccepting(res.profile.is_active !== false);
         }
         setLinks(Array.isArray(res.links) ? res.links : []);
+        setBookings(Array.isArray(historyRes?.bookings) ? historyRes.bookings : []);
       } catch (err) {
         if (active) setProfileError(err?.message || 'Failed to load booking settings.');
       } finally {
@@ -761,6 +837,35 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
       active = false;
     };
   }, [userId, companyId, isTourDemo]);
+
+  useEffect(() => {
+    if (isTourDemo || !userId || !companyId || missingTable) return undefined;
+    const channel = supabase
+      .channel(`settings-bookings-${userId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'meeting_bookings',
+          filter: `user_id=eq.${userId}`
+        },
+        () => {
+          fetchMyBookingsHistory(userId, companyId)
+            .then((res) => {
+              if (!res.missingTable) {
+                setBookings(Array.isArray(res.bookings) ? res.bookings : []);
+              }
+            })
+            .catch(() => {});
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [userId, companyId, isTourDemo, missingTable]);
 
   const handleCopy = (url, key) => {
     try {
@@ -960,6 +1065,53 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
       setDeleting(false);
     }
   };
+
+  const handleConfirmCancel = async () => {
+    if (!cancelTarget) return;
+    if (isTourDemo) {
+      setBookings((prev) =>
+        prev.map((b) => (b.id === cancelTarget.id ? { ...b, status: 'cancelled' } : b))
+      );
+      setCancelTarget(null);
+      return;
+    }
+    setCancelling(true);
+    try {
+      await cancelCalendarBooking(cancelTarget, userId);
+      setBookings((prev) =>
+        prev.map((b) => (b.id === cancelTarget.id ? { ...b, status: 'cancelled' } : b))
+      );
+      setCancelTarget(null);
+    } catch (err) {
+      setProfileError(err?.message || 'Failed to cancel booking.');
+      setCancelTarget(null);
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const bookingCounts = useMemo(() => {
+    const nowMs = Date.now();
+    const counts = { all: bookings.length, upcoming: 0, past: 0, cancelled: 0 };
+    for (const b of bookings) {
+      counts[getBookingStatusKind(b, nowMs)] += 1;
+    }
+    return counts;
+  }, [bookings]);
+
+  const filteredBookings = useMemo(() => {
+    const nowMs = Date.now();
+    const list =
+      bookingFilter === 'all'
+        ? bookings.slice()
+        : bookings.filter((b) => getBookingStatusKind(b, nowMs) === bookingFilter);
+    list.sort((a, b) => {
+      const ta = new Date(a.start_time || 0).getTime();
+      const tb = new Date(b.start_time || 0).getTime();
+      return bookingFilter === 'upcoming' ? ta - tb : tb - ta;
+    });
+    return list;
+  }, [bookings, bookingFilter]);
 
   const originPrefix =
     typeof window !== 'undefined' && window.location?.origin
@@ -1324,6 +1476,143 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
         </div>
           </div>
         </div>
+
+        {/* Panel 3: Booked Meetings & Logs */}
+        <div className="lead-admin-panel" style={{ marginTop: 18 }}>
+          <div className="lead-admin-list-head booking-logs-head">
+            <span
+              className="lead-admin-list-head-cell"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Calendar size={14} strokeWidth={2.2} style={{ color: 'var(--ink-primary)' }} />
+              Booked Meetings
+              {bookings.length > 0 && (
+                <span className="booking-logs-total">{bookings.length}</span>
+              )}
+            </span>
+
+            <div className="booking-logs-filters" role="tablist" aria-label="Filter booked meetings">
+              {BOOKING_LOG_FILTERS.map((f) => {
+                const isActive = bookingFilter === f.id;
+                const count = bookingCounts[f.id] || 0;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`booking-logs-filter-btn${isActive ? ' is-active' : ''}`}
+                    onClick={() => setBookingFilter(f.id)}
+                  >
+                    <span>{f.label}</span>
+                    {f.id !== 'all' && count > 0 && (
+                      <span className="booking-logs-filter-count">{count}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {filteredBookings.length === 0 ? (
+            <div className="booking-logs-empty">
+              {bookings.length === 0
+                ? 'No meetings have been booked yet. Bookings made through your links will show up here.'
+                : `No ${bookingFilter} meetings found.`}
+            </div>
+          ) : (
+            <div className="booking-logs-table-wrap">
+              <table className="booking-logs-table">
+                <thead>
+                  <tr>
+                    <th>Guest</th>
+                    <th>Meeting</th>
+                    <th>Scheduled</th>
+                    <th>Status</th>
+                    <th className="is-actions">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredBookings.map((b) => {
+                    const kind = getBookingStatusKind(b);
+                    const statusLabel =
+                      kind === 'cancelled'
+                        ? 'Cancelled'
+                        : kind === 'upcoming'
+                          ? 'Upcoming'
+                          : 'Completed';
+                    const timeRange = formatBookingTimeRange(
+                      b.start_time,
+                      b.end_time,
+                      DEFAULT_BOOKING_TIMEZONE
+                    );
+                    const bookedAtLabel = formatBookedAt(b.created_at, DEFAULT_BOOKING_TIMEZONE);
+                    return (
+                      <tr key={b.id} className={kind === 'cancelled' ? 'is-cancelled' : ''}>
+                        <td>
+                          <div className="booking-log-primary">{b.guest_name || 'Guest'}</div>
+                          <div className="booking-log-sub">
+                            {[b.guest_email, b.guest_phone].filter(Boolean).join(' · ') || '—'}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="booking-log-primary">{b.link_title || 'Meeting'}</div>
+                          {b.guest_notes ? (
+                            <div className="booking-log-note" title={b.guest_notes}>
+                              {b.guest_notes}
+                            </div>
+                          ) : (
+                            <div className="booking-log-sub">—</div>
+                          )}
+                        </td>
+                        <td className="is-nowrap">
+                          <div className="booking-log-primary">
+                            {formatScheduledDate(b.start_time, DEFAULT_BOOKING_TIMEZONE)}
+                            {timeRange ? ` · ${timeRange}` : ''}
+                          </div>
+                          {bookedAtLabel && (
+                            <div className="booking-log-sub">{bookedAtLabel}</div>
+                          )}
+                        </td>
+                        <td className="is-nowrap">
+                          <span className={`booking-log-status is-${kind}`}>
+                            {statusLabel}
+                          </span>
+                        </td>
+                        <td className="is-actions">
+                          {kind === 'upcoming' ? (
+                            <div className="booking-log-actions">
+                              {b.meeting_url && (
+                                <a
+                                  href={b.meeting_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="booking-log-join-btn"
+                                >
+                                  <span>Join</span>
+                                  <ExternalLink size={11} />
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                className="booking-log-cancel-btn"
+                                onClick={() => setCancelTarget(b)}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="booking-log-sub">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Create / Edit Meeting Link Modal */}
@@ -1554,6 +1843,55 @@ export default function SettingsBookingView({ currentUser, isTourDemo = false })
                     }}
                   >
                     {deleting ? 'Deleting...' : 'Delete'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+      {/* Cancel Booking Confirmation Modal */}
+      {cancelTarget &&
+        createPortal(
+          <div className="meta-modal-backdrop" onClick={() => !cancelling && setCancelTarget(null)}>
+            <div className="meta-modal" style={{ maxWidth: 400, width: '100%' }} onClick={(e) => e.stopPropagation()}>
+              <div className="meta-modal-header">
+                <h3 className="meta-modal-title" style={{ margin: 0 }}>Cancel this booking?</h3>
+              </div>
+              <div style={{ padding: '16px 20px 20px', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                <p style={{ margin: '0 0 18px' }}>
+                  <strong>{cancelTarget.guest_name || 'Guest'}</strong>&apos;s{' '}
+                  {cancelTarget.link_title || 'meeting'} on{' '}
+                  <strong>{formatScheduledDate(cancelTarget.start_time, DEFAULT_BOOKING_TIMEZONE)}</strong>{' '}
+                  will be marked as cancelled and freed up on your calendar.
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="booking-outline-btn"
+                    onClick={() => setCancelTarget(null)}
+                    disabled={cancelling}
+                    style={{ height: 34, padding: '0 14px' }}
+                  >
+                    Keep Booking
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmCancel}
+                    disabled={cancelling}
+                    style={{
+                      height: 34,
+                      padding: '0 14px',
+                      borderRadius: 8,
+                      border: 'none',
+                      background: '#dc2626',
+                      color: '#ffffff',
+                      fontSize: 13,
+                      fontWeight: 500,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {cancelling ? 'Cancelling...' : 'Cancel Booking'}
                   </button>
                 </div>
               </div>

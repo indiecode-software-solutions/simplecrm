@@ -1137,9 +1137,24 @@
 
 /* 10-Digit Phone Input Boxes */
 .pbk-phone-row {
+  position: relative;
   display: flex;
   align-items: center;
   width: 100%;
+}
+
+.pbk-phone-hidden-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  font-size: 16px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  pointer-events: none;
+  z-index: 0;
 }
 
 .pbk-phone-boxes {
@@ -1151,6 +1166,8 @@
 }
 
 .pbk-phone-box {
+  position: relative;
+  z-index: 1;
   flex: 1 1 0;
   min-width: 0;
   width: 100%;
@@ -1164,14 +1181,18 @@
   font-size: 14.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: text;
+  user-select: none;
   padding: 0;
   outline: none;
   box-sizing: border-box;
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-.pbk-phone-box:focus {
+.pbk-phone-box.is-active {
   border-color: #09090b;
   box-shadow: 0 0 0 2px rgba(9, 9, 11, 0.08);
 }
@@ -1182,6 +1203,19 @@
 
 .pbk-phone-box.is-mid-gap {
   margin-right: 6px;
+}
+
+.pbk-phone-caret {
+  width: 1.5px;
+  height: 18px;
+  border-radius: 1px;
+  background: #09090b;
+  animation: pbkCaretBlink 1s steps(1, end) infinite;
+}
+
+@keyframes pbkCaretBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
 }
 
 @media (max-width: 560px) {
@@ -1247,5 +1281,254 @@
   .booking-pipeline-trigger {
     width: 100%;
     min-width: 0;
+  }
+}
+
+/* Booked Meetings & Logs Table (Settings → Booking Links) */
+.booking-logs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-right: 14px;
+}
+
+.booking-logs-total {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--surface-hover-chrome);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.booking-logs-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.booking-logs-filter-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.booking-logs-filter-btn:hover:not(.is-active) {
+  background: var(--surface-hover-chrome);
+  color: var(--ink-heading);
+}
+
+.booking-logs-filter-btn.is-active {
+  background: var(--surface-card);
+  border-color: var(--border-default);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-2xs, 0 1px 2px rgba(0, 0, 0, 0.03));
+}
+
+.booking-logs-filter-count {
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.booking-logs-empty {
+  padding: 32px 20px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--ink-muted);
+  background: var(--surface-card);
+}
+
+.booking-logs-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  background: var(--surface-card);
+}
+
+.booking-logs-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 640px;
+}
+
+.booking-logs-table thead th {
+  padding: 10px 16px;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border-panel-soft);
+  white-space: nowrap;
+}
+
+.booking-logs-table thead th:first-child,
+.booking-logs-table tbody td:first-child {
+  padding-left: 20px;
+}
+
+.booking-logs-table thead th:last-child,
+.booking-logs-table tbody td:last-child {
+  padding-right: 20px;
+}
+
+.booking-logs-table tbody td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-panel-soft);
+  vertical-align: middle;
+  font-size: 13px;
+  color: var(--ink-primary);
+}
+
+.booking-logs-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.booking-logs-table tbody tr:hover td {
+  background: var(--surface-subtle);
+}
+
+.booking-logs-table tbody tr.is-cancelled td {
+  opacity: 0.65;
+}
+
+.booking-logs-table th.is-actions,
+.booking-logs-table td.is-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.booking-logs-table td.is-nowrap {
+  white-space: nowrap;
+}
+
+.booking-log-primary {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  line-height: 1.35;
+}
+
+.booking-log-sub {
+  font-size: 12px;
+  color: var(--ink-muted);
+  line-height: 1.35;
+  margin-top: 2px;
+}
+
+.booking-log-note {
+  font-size: 12px;
+  color: var(--ink-muted);
+  line-height: 1.35;
+  margin-top: 2px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.booking-log-status {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  border: 1px solid transparent;
+}
+
+.booking-log-status.is-upcoming {
+  background: var(--status-info-bg, #eff6ff);
+  color: var(--status-info-text, #2563eb);
+  border-color: var(--status-info-border, #dbeafe);
+}
+
+.booking-log-status.is-past {
+  background: var(--surface-muted-zinc, #f4f4f5);
+  color: var(--ink-secondary);
+  border-color: var(--border-default);
+}
+
+.booking-log-status.is-cancelled {
+  background: var(--status-danger-bg, #fef2f2);
+  color: var(--status-danger-text, #dc2626);
+  border-color: var(--status-danger-border, #fecaca);
+}
+
+.booking-log-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.booking-log-join-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: var(--accent-solid);
+  color: var(--accent-on-solid);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: opacity 0.14s ease;
+}
+
+.booking-log-join-btn:hover {
+  opacity: 0.9;
+}
+
+.booking-log-cancel-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.booking-log-cancel-btn:hover {
+  background: var(--status-danger-bg, #fef2f2);
+  border-color: var(--status-danger-border, #fecaca);
+  color: var(--status-danger-text, #dc2626);
+}
+
+@media (max-width: 720px) {
+  .booking-logs-head {
+    padding-top: 10px;
+    padding-bottom: 10px;
   }
 }

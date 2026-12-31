@@ -75,58 +75,37 @@ function buildMonthGrid(year, month) {
 }
 
 function PhoneDigitBoxes({ value, onChange }) {
-  const inputRefs = useRef([]);
+  const inputRef = useRef(null);
+  const [isFocused, setIsFocused] = useState(false);
+  const [caretIdx, setCaretIdx] = useState(0);
+
   const digits = String(value || '').replace(/\D/g, '').slice(0, 10);
   const slots = Array.from({ length: 10 }, (_, i) => digits[i] || '');
+  const activeIdx = Math.min(caretIdx, 9);
 
-  const focusSlot = (idx) => {
-    const clamped = Math.max(0, Math.min(9, idx));
-    inputRefs.current[clamped]?.focus();
+  const syncCaret = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    const pos = typeof el.selectionStart === 'number' ? el.selectionStart : digits.length;
+    setCaretIdx(Math.max(0, Math.min(9, pos)));
   };
 
-  const handleSlotChange = (idx, raw) => {
-    const cleaned = String(raw || '').replace(/\D/g, '');
-    if (!cleaned) {
-      const next = slots.slice();
-      next[idx] = '';
-      onChange(next.join(''));
-      return;
-    }
-
-    // Handle multi-digit autofill / mobile keyboard paste into a single box
-    if (cleaned.length > 1) {
-      const normalized = cleaned.length > 10 ? cleaned.slice(-10) : cleaned;
-      onChange(normalized.slice(0, 10));
-      focusSlot(Math.min(normalized.length, 9));
-      return;
-    }
-
-    const next = slots.slice();
-    next[idx] = cleaned;
-    onChange(next.join('').slice(0, 10));
-    if (idx < 9) focusSlot(idx + 1);
-  };
-
-  const handleKeyDown = (idx, e) => {
-    if (e.key === 'Backspace') {
-      if (slots[idx]) {
-        const next = slots.slice();
-        next[idx] = '';
-        onChange(next.join(''));
-      } else if (idx > 0) {
-        e.preventDefault();
-        const next = slots.slice();
-        next[idx - 1] = '';
-        onChange(next.join(''));
-        focusSlot(idx - 1);
-      }
-    } else if (e.key === 'ArrowLeft' && idx > 0) {
-      e.preventDefault();
-      focusSlot(idx - 1);
-    } else if (e.key === 'ArrowRight' && idx < 9) {
-      e.preventDefault();
-      focusSlot(idx + 1);
-    }
+  const handleChange = (e) => {
+    const raw = String(e.target.value || '').replace(/\D/g, '');
+    const next =
+      raw.length > 10
+        ? raw.length - digits.length > 1
+          ? raw.slice(-10)
+          : raw.slice(0, 10)
+        : raw;
+    onChange(next);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      const pos = typeof el.selectionStart === 'number' ? el.selectionStart : next.length;
+      const clamped = Math.max(0, Math.min(next.length, pos));
+      setCaretIdx(Math.min(9, clamped));
+    });
   };
 
   const handlePaste = (e) => {
@@ -134,33 +113,79 @@ function PhoneDigitBoxes({ value, onChange }) {
     const pasted = (e.clipboardData?.getData('text') || '').replace(/\D/g, '');
     if (!pasted) return;
     const normalized = pasted.length > 10 ? pasted.slice(-10) : pasted;
-    onChange(normalized.slice(0, 10));
-    focusSlot(Math.min(normalized.length, 9));
+    onChange(normalized);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (el) {
+        const end = normalized.length;
+        el.setSelectionRange(end, end);
+      }
+      setCaretIdx(Math.min(9, normalized.length));
+    });
+  };
+
+  const handleBoxClick = (idx) => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus();
+    if (idx < digits.length) {
+      el.setSelectionRange(idx, idx + 1);
+      setCaretIdx(idx);
+    } else {
+      const end = digits.length;
+      el.setSelectionRange(end, end);
+      setCaretIdx(Math.min(9, end));
+    }
   };
 
   return (
-    <div className="pbk-phone-row" role="group" aria-label="10-digit phone number">
+    <div
+      className="pbk-phone-row"
+      role="group"
+      aria-label="10-digit phone number"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleBoxClick(digits.length);
+      }}
+    >
+      <input
+        ref={inputRef}
+        type="tel"
+        name="phone"
+        inputMode="numeric"
+        autoComplete="tel-national"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
+        aria-label="10-digit phone number"
+        className="pbk-phone-hidden-input"
+        value={digits}
+        onChange={handleChange}
+        onPaste={handlePaste}
+        onFocus={() => {
+          setIsFocused(true);
+          requestAnimationFrame(syncCaret);
+        }}
+        onBlur={() => setIsFocused(false)}
+        onKeyUp={syncCaret}
+        onSelect={syncCaret}
+      />
       <div className="pbk-phone-boxes">
-        {slots.map((ch, idx) => (
-          <input
-            key={idx}
-            ref={(el) => {
-              inputRefs.current[idx] = el;
-            }}
-            type="text"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            maxLength={1}
-            autoComplete={idx === 0 ? 'tel-national' : 'off'}
-            aria-label={`Digit ${idx + 1} of phone number`}
-            className={`pbk-phone-box${ch ? ' is-filled' : ''}${idx === 4 ? ' is-mid-gap' : ''}`}
-            value={ch}
-            onFocus={(e) => e.target.select()}
-            onChange={(e) => handleSlotChange(idx, e.target.value)}
-            onKeyDown={(e) => handleKeyDown(idx, e)}
-            onPaste={handlePaste}
-          />
-        ))}
+        {slots.map((ch, idx) => {
+          const isActive = isFocused && idx === activeIdx;
+          return (
+            <div
+              key={idx}
+              aria-hidden="true"
+              className={`pbk-phone-box${ch ? ' is-filled' : ''}${isActive ? ' is-active' : ''}${idx === 4 ? ' is-mid-gap' : ''}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                handleBoxClick(idx);
+              }}
+            >
+              {ch || (isActive ? <span className="pbk-phone-caret" /> : '')}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -772,6 +797,10 @@ export default function PublicBookingView({ handle, slug = '', onNavigate }) {
                   <span>Your Name *</span>
                   <input
                     type="text"
+                    name="guest_name"
+                    autoComplete="name"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
                     required
                     className="pbk-input"
                     value={guestName}
@@ -784,6 +813,10 @@ export default function PublicBookingView({ handle, slug = '', onNavigate }) {
                   <span>Email Address *</span>
                   <input
                     type="email"
+                    name="guest_email"
+                    autoComplete="email"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
                     required
                     className="pbk-input"
                     value={guestEmail}

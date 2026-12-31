@@ -338,6 +338,23 @@ export async function fetchCalendarBookings(userId, companyId) {
   return { bookings: Array.isArray(data) ? data : [], missingTable: false };
 }
 
+export async function fetchMyBookingsHistory(userId, companyId) {
+  if (!userId || !companyId) return { bookings: [], missingTable: false };
+  const { data, error } = await supabase
+    .from('meeting_bookings')
+    .select('*')
+    .eq('company_id', companyId)
+    .eq('user_id', userId)
+    .order('start_time', { ascending: false })
+    .limit(200);
+
+  if (isMissingTableError(error)) {
+    return { bookings: [], missingTable: true };
+  }
+  if (error) throw error;
+  return { bookings: Array.isArray(data) ? data : [], missingTable: false };
+}
+
 export async function cancelCalendarBooking(booking, userId) {
   if (!booking?.id || !userId) return false;
   const { error } = await supabase
