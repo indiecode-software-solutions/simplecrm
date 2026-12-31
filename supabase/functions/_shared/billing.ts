@@ -430,6 +430,7 @@ export async function fetchRazorpayPaymentToken(
   tokenId: string | null;
   customerId: string | null;
   method?: string;
+  contact?: string | null;
   tokenStatus?: string | null;
   maxAmountPaise?: number | null;
 }> {
@@ -441,6 +442,7 @@ export async function fetchRazorpayPaymentToken(
     const tokenId: string | null = data?.token_id || (typeof data?.token === "string" ? data.token : null);
     const customerId: string | null = data?.customer_id || null;
     const method: string | undefined = data?.method || undefined;
+    const contact: string | null = data?.contact ? String(data.contact) : null;
 
     let tokenStatus: string | null = null;
     let maxAmountPaise: number | null = null;
@@ -467,12 +469,33 @@ export async function fetchRazorpayPaymentToken(
       tokenId,
       customerId,
       method,
+      contact,
       tokenStatus,
       maxAmountPaise,
     };
   } catch (err) {
     console.error("[fetchRazorpayPaymentToken] Network error:", err);
-    return { tokenId: null, customerId: null, tokenStatus: null, maxAmountPaise: null };
+    return { tokenId: null, customerId: null, contact: null, tokenStatus: null, maxAmountPaise: null };
+  }
+}
+
+export async function fetchRazorpayCustomerContact(
+  basicAuth: string,
+  customerId: string
+): Promise<{ contact?: string; email?: string }> {
+  try {
+    const res = await fetch(
+      `https://api.razorpay.com/v1/customers/${encodeURIComponent(customerId)}`,
+      { headers: { Authorization: `Basic ${basicAuth}` } }
+    );
+    if (!res.ok) return {};
+    const data = await res.json().catch(() => null);
+    return {
+      contact: data?.contact ? String(data.contact) : undefined,
+      email: data?.email ? String(data.email) : undefined,
+    };
+  } catch {
+    return {};
   }
 }
 
@@ -552,9 +575,24 @@ export async function executeRecurringPayment(
   error?: string;
   raw?: any;
 }> {
-  const cleanContact = sanitizeRazorpayContact(params.contact);
+  let resolvedContact = sanitizeRazorpayContact(params.contact);
+  if (!resolvedContact && params.customerId) {
+    const cust = await fetchRazorpayCustomerContact(basicAuth, params.customerId);
+    resolvedContact = sanitizeRazorpayContact(cust.contact);
+    if (!resolvedContact && cust.contact) {
+      const rawDigits = cust.contact.replace(/\D/g, "");
+      if (rawDigits.length >= 10 && rawDigits.length <= 15) {
+        resolvedContact = rawDigits;
+      }
+    }
+  }
+  if (!resolvedContact) {
+    resolvedContact = "9999999999";
+  }
+
   const payload: Record<string, any> = {
     email: params.email,
+    contact: resolvedContact,
     amount: params.amountPaise,
     currency: "INR",
     order_id: params.orderId,
@@ -564,9 +602,6 @@ export async function executeRecurringPayment(
     description: params.description,
     notes: params.notes,
   };
-  if (cleanContact) {
-    payload.contact = cleanContact;
-  }
 
   try {
     const res = await fetch("https://api.razorpay.com/v1/payments/create/recurring", {
@@ -594,6 +629,7 @@ export async function executeRecurringPayment(
         raw: data,
       };
     }
+    console.error("[executeRecurringPayment] Razorpay error:", data);
     return {
       ok: false,
       error: data?.error?.description || data?.error?.reason || `Recurring charge HTTP ${res.status}`,

@@ -83,6 +83,7 @@ export default function WorkspaceDetailModal({
   const [resetResult, setResetResult] = useState(null);
   const [activeUserActionId, setActiveUserActionId] = useState('');
   const [feedback, setFeedback] = useState({ type: '', text: '' });
+  const [renewalFeedback, setRenewalFeedback] = useState({ type: '', text: '' });
 
   const loadDetail = async () => {
     if (!companySummary?.id) return;
@@ -142,22 +143,21 @@ export default function WorkspaceDetailModal({
     if (!confirmed) return;
 
     setFeedback({ type: '', text: '' });
+    setRenewalFeedback({ type: '', text: '' });
     setIsTriggeringRenewal(true);
     const res = await triggerMasterVariableRenewal(token, company.id);
     setIsTriggeringRenewal(false);
 
     if (!res?.success) {
-      setFeedback({
-        type: 'error',
-        text: res?.error || 'Could not trigger recurring renewal debit.',
-      });
+      const errText = res?.error || 'Could not trigger recurring renewal debit.';
+      setFeedback({ type: 'error', text: errText });
+      setRenewalFeedback({ type: 'error', text: errText });
       return;
     }
 
-    setFeedback({
-      type: 'success',
-      text: `Queued ₹${Number(res.amountInr || totalInr).toLocaleString('en-IN')} recurring renewal (${res.activeUsers} user${res.activeUsers === 1 ? '' : 's'}) · Payment ${res.paymentId || res.orderId} (${res.paymentStatus}). Live Indian mandates auto-debit ~24h after Pre-Debit Notification.`,
-    });
+    const okText = `Queued ₹${Number(res.amountInr || totalInr).toLocaleString('en-IN')} recurring renewal (${res.activeUsers} user${res.activeUsers === 1 ? '' : 's'}) · Payment ${res.paymentId || res.orderId} (${res.paymentStatus}). Live Indian mandates auto-debit ~24h after Pre-Debit Notification.`;
+    setFeedback({ type: 'success', text: okText });
+    setRenewalFeedback({ type: 'success', text: okText });
     await loadDetail();
     if (onUpdated && company) onUpdated(company);
   };
@@ -560,6 +560,11 @@ export default function WorkspaceDetailModal({
                             )}
                           </button>
                         </div>
+                        {renewalFeedback.text && (
+                          <div className={`billing-alert-box ${renewalFeedback.type === 'error' ? 'error' : 'success'}`}>
+                            <span>{renewalFeedback.text}</span>
+                          </div>
+                        )}
                       </div>
                     );
                   })()
@@ -734,7 +739,12 @@ export default function WorkspaceDetailModal({
                           <span className={`billing-tx-status ${tx.status}`}>{tx.status}</span>
                         </td>
                         <td className="billing-tx-id-cell">
-                          {tx.razorpay_payment_id || tx.razorpay_order_id || '—'}
+                          <div>{tx.razorpay_payment_id || tx.razorpay_order_id || '—'}</div>
+                          {tx.metadata?.failure_reason && (
+                            <div style={{ fontSize: 11.5, color: 'var(--status-danger-text-deep, #b91c1c)', marginTop: 2 }}>
+                              {tx.metadata.failure_reason}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     ))}

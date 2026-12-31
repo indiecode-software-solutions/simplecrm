@@ -11,6 +11,7 @@ import {
   finalizePaidBillingTransaction,
   getRazorpayCredentialsForPartner,
   hasBillingAccess,
+  sanitizeRazorpayContact,
   verifyRazorpayPaymentSignature,
   verifyRazorpaySubscriptionSignature,
   fetchRazorpayPaymentToken,
@@ -45,7 +46,7 @@ Deno.serve(async (req) => {
 
     const { data: compRow } = await adminClient
       .from("companies")
-      .select("partner_key, razorpay_subscription_id, razorpay_customer_id, razorpay_token_id")
+      .select("partner_key, owner_phone, razorpay_subscription_id, razorpay_customer_id, razorpay_token_id")
       .eq("id", caller.crmUser.company_id)
       .maybeSingle();
     const previousSubscriptionId = String(compRow?.razorpay_subscription_id || "").trim();
@@ -250,6 +251,11 @@ Deno.serve(async (req) => {
       };
       if (tokenInfo.tokenId) {
         mandateUpdate.razorpay_token_id = tokenInfo.tokenId;
+      }
+      const existingValidPhone = sanitizeRazorpayContact(compRow?.owner_phone);
+      const validTokenContact = sanitizeRazorpayContact(tokenInfo.contact);
+      if (!existingValidPhone && validTokenContact) {
+        mandateUpdate.owner_phone = validTokenContact;
       }
 
       const { data: refreshedCompany } = await adminClient
