@@ -158,68 +158,197 @@ const resolveFreshPageTokenFromUser = async (pageId, userAccessToken) => {
 };
 
 /**
- * Fetch Facebook Pages managed by the authenticated user (with pagination + Business Portfolio merge)
+ * Discover Facebook Pages granted to this token server-side via debug_token granular_scopes
+ * and lightweight /me/accounts (catches Business Portfolio Pages omitted by client /me/accounts).
  */
-export const fetchUserPages = async (userAccessToken) => {
-  const pagesById = new Map();
-  let url = `https://graph.facebook.com/${API_VERSION}/me/accounts?fields=id,name,access_token,category&limit=100&access_token=${encodeURIComponent(userAccessToken)}`;
+const discoverFacebookPagesViaServer = async (userAccessToken, appId = DEFAULT_APP_ID) => {
+  if (!userAccessToken) return [];
+  try {
+    const { data, error } = await supabase.functions.invoke('meta-webhook', {
+      body: {
+        action: 'discover_facebook_pages',
+        access_token: userAccessToken,
+        app_id: appId || DEFAULT_APP_ID
+      }
+    });
+    if (error || !Array.isArray(data?.pages)) {
+      return [];
+    }
+    return data.pages;
+  } catch (err) {
+    console.warn('Server Facebook Pages discovery skipped:', err);
+    return [];
+  }
+};
 
+/**
+ * Fetch Pages promoted by each Ad Account (using ads_read).
+ * Also returns a map of adAccountId -> promoted Page IDs so the UI can sync the dropdowns.
+ */
+export const fetchAdAccountPromotedPages = async (adAccounts = [], userAccessToken) => {
+  const adAccountPageIds = {};
+  const pagesById = new Map();
+  if (!userAccessToken || !Array.isArray(adAccounts) || adAccounts.length === 0) {
+    return { pages: [], adAccountPageIds };
+  }
+
+  const targets = adAccounts.slice(0, 25);
+  await Promise.allSettled(
+    targets.map(async (acc) => {
+      const rawId = String(acc?.account_id || acc?.id || '').replace(/^act_/, '').trim();
+      if (!rawId) return;
+
+      const tryFields = async (fields) => {
+        const res = await fetch(
+          `https://graph.facebook.com/${API_VERSION}/act_${encodeURIComponent(rawId)}/promote_pages?fields=${fields}&limit=100&access_token=${encodeURIComponent(userAccessToken)}`
+        );
+        return res.json().catch(() => ({}));
+      };
+
+      let data = await tryFields('id,name,access_token,category');
+      if (data?.error) {
+        data = await tryFields('id,name,category');
+      }
+
+      if (Array.isArray(data?.data) && data.data.length > 0) {
+        const ids = [];
+        data.data.forEach((page) => {
+          const pid = String(page?.id || '').trim();
+          if (!pid) return;
+          ids.push(pid);
+          const existing = pagesById.get(pid);
+          const hasBetterToken =
+            page.access_token && page.access_token !== userAccessToken;
+          if (!existing || (hasBetterToken && (!existing.access_token || existing.access_token === userAccessToken))) {
+            pagesById.set(pid, {
+              ...existing,
+              ...page,
+              id: pid
+            });
+          }
+        });
+        if (ids.length > 0) {
+          adAccountPageIds[rawId] = Array.from(new Set(ids));
+        }
+      }
+    })
+  );
+
+  return {
+    pages: Array.from(pagesById.values()),
+    adAccountPageIds
+  };
+};
+
+/**
+ * Fetch Facebook Pages managed by the authenticated user from all available Meta discovery paths:
+ * 1) /me/accounts (paginated)
+ * 2) /me/businesses owned_pages & client_pages
+ * 3) Server-side debug_token granular_scopes + lightweight /me/accounts
+ * 4) Ad account promote_pages (via extraPages or adAccounts)
+ */
+export const fetchUserPages = async (
+  userAccessToken,
+  { appId = DEFAULT_APP_ID, adAccounts = [], extraPages = null } = {}
+) => {
+  const pagesById = new Map();
+  let accountsError = null;
+
+  const mergePage = (page) => {
+    if (!page?.id) return;
+    const id = String(page.id);
+    const existing = pagesById.get(id);
+    const incomingToken = page.access_token && page.access_token !== userAccessToken ? page.access_token : '';
+    const existingToken = existing?.access_token && existing.access_token !== userAccessToken ? existing.access_token : '';
+    if (!existing) {
+      pagesById.set(id, {
+        ...page,
+        id,
+        access_token: incomingToken || ''
+      });
+      return;
+    }
+    pagesById.set(id, {
+      ...existing,
+      ...page,
+      id,
+      name: existing.name || page.name,
+      category: existing.category || page.category || '',
+      access_token: existingToken || incomingToken || ''
+    });
+  };
+
+  let url = `https://graph.facebook.com/${API_VERSION}/me/accounts?fields=id,name,access_token,category&limit=100&access_token=${encodeURIComponent(userAccessToken)}`;
   while (url && pagesById.size < 500) {
     const res = await fetch(url);
     const data = await res.json();
     if (data.error) {
-      if (pagesById.size > 0) break;
-      throw new Error(data.error.message || 'Failed to fetch Facebook Pages.');
+      accountsError = new Error(data.error.message || 'Failed to fetch Facebook Pages.');
+      break;
     }
     if (Array.isArray(data.data)) {
-      data.data.forEach((page) => {
-        if (page?.id && !pagesById.has(page.id)) {
-          pagesById.set(page.id, page);
-        }
-      });
+      data.data.forEach(mergePage);
     }
     url = data.paging?.next || null;
   }
 
-  // Always merge Business Portfolio owned/client Pages (even if /me/accounts already returned Pages)
-  try {
-    const bizRes = await fetch(
-      `https://graph.facebook.com/${API_VERSION}/me/businesses?fields=id,name,owned_pages{id,name,access_token,category},client_pages{id,name,access_token,category}&limit=50&access_token=${encodeURIComponent(userAccessToken)}`
-    );
-    const bizData = await bizRes.json();
-    if (Array.isArray(bizData?.data)) {
-      const missingTokenPages = [];
-      bizData.data.forEach((biz) => {
-        const candidates = [
-          ...(biz.owned_pages?.data || []),
-          ...(biz.client_pages?.data || [])
-        ];
-        candidates.forEach((page) => {
-          if (!page?.id || pagesById.has(page.id)) return;
-          pagesById.set(page.id, page);
-          if (!page.access_token) {
-            missingTokenPages.push(page);
-          }
+  // Run Business Portfolio, Server debug_token, and promote_pages discovery in parallel
+  const [bizResSettled, serverPagesSettled, promotedSettled] = await Promise.allSettled([
+    (async () => {
+      const bizRes = await fetch(
+        `https://graph.facebook.com/${API_VERSION}/me/businesses?fields=id,name,owned_pages{id,name,access_token,category},client_pages{id,name,access_token,category}&limit=50&access_token=${encodeURIComponent(userAccessToken)}`
+      );
+      const bizData = await bizRes.json().catch(() => ({}));
+      const list = [];
+      if (Array.isArray(bizData?.data)) {
+        bizData.data.forEach((biz) => {
+          list.push(...(biz.owned_pages?.data || []));
+          list.push(...(biz.client_pages?.data || []));
         });
-      });
-
-      if (missingTokenPages.length > 0) {
-        await Promise.allSettled(
-          missingTokenPages.map(async (page) => {
-            const freshToken = await resolveFreshPageTokenFromUser(page.id, userAccessToken);
-            pagesById.set(page.id, {
-              ...page,
-              access_token: freshToken || userAccessToken
-            });
-          })
-        );
       }
-    }
-  } catch (err) {
-    console.warn('Business pages merge check skipped:', err);
+      return list;
+    })(),
+    discoverFacebookPagesViaServer(userAccessToken, appId),
+    Array.isArray(extraPages)
+      ? Promise.resolve(extraPages)
+      : fetchAdAccountPromotedPages(adAccounts, userAccessToken).then((r) => r.pages)
+  ]);
+
+  if (bizResSettled.status === 'fulfilled') {
+    bizResSettled.value.forEach(mergePage);
+  }
+  if (serverPagesSettled.status === 'fulfilled') {
+    serverPagesSettled.value.forEach(mergePage);
+  }
+  if (promotedSettled.status === 'fulfilled') {
+    promotedSettled.value.forEach(mergePage);
   }
 
-  return Array.from(pagesById.values());
+  if (pagesById.size === 0 && accountsError) {
+    throw accountsError;
+  }
+
+  // Try to obtain a dedicated Page access token for any merged Page lacking one
+  const missingTokenPages = Array.from(pagesById.values()).filter((p) => !p.access_token);
+  if (missingTokenPages.length > 0) {
+    await Promise.allSettled(
+      missingTokenPages.map(async (page) => {
+        const freshToken = await resolveFreshPageTokenFromUser(page.id, userAccessToken);
+        const existing = pagesById.get(page.id);
+        if (!existing) return;
+        pagesById.set(page.id, {
+          ...existing,
+          access_token: freshToken || '',
+          hasPageToken: Boolean(freshToken)
+        });
+      })
+    );
+  }
+
+  return Array.from(pagesById.values()).map((page) => ({
+    ...page,
+    hasPageToken: Boolean(page.access_token)
+  }));
 };
 
 /**

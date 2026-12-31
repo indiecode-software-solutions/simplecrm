@@ -1181,6 +1181,140 @@ Deno.serve(async (req) => {
         });
       }
 
+      // 2a-iii. Discover Facebook Pages via debug_token granular_scopes + lightweight /me/accounts
+      // Ensures Business Portfolio Pages (e.g. YBB, owned/client Pages) appear even when /me/accounts omits them.
+      if (payload.action === "discover_facebook_pages") {
+        const caller = await getAuthenticatedCrmCaller(req, adminClient);
+        if (!caller) {
+          return jsonResponse({ error: "Unauthorized" }, 401);
+        }
+
+        const userToken = String(payload.access_token || "").trim();
+        if (!userToken) {
+          return jsonResponse({ error: "Missing access_token." }, 400);
+        }
+
+        const companyId = caller.crmUser?.company_id || null;
+        const tenantCfg = companyId ? await getCompanyMetaConfig(companyId) : null;
+
+        const platformAppId = String(Deno.env.get("META_APP_ID") || "977193864751819").trim();
+        const platformAppSecret = String(Deno.env.get("META_APP_SECRET") || "").trim();
+        const effectiveAppId = String(
+          payload.app_id || tenantCfg?.app_id || platformAppId
+        ).trim();
+        const effectiveAppSecret =
+          effectiveAppId === platformAppId
+            ? platformAppSecret || String(tenantCfg?.app_secret || "").trim()
+            : String(tenantCfg?.app_secret || platformAppSecret || "").trim();
+
+        const pageIds = new Set<string>();
+        let scopes: string[] = [];
+
+        if (effectiveAppSecret) {
+          const appToken = `${effectiveAppId}|${effectiveAppSecret}`;
+          const debugRes = await fetch(
+            `https://graph.facebook.com/v20.0/debug_token?input_token=${encodeURIComponent(userToken)}&access_token=${encodeURIComponent(appToken)}`
+          );
+          const debugData = await debugRes.json().catch(() => ({}));
+          if (!debugData?.error) {
+            if (Array.isArray(debugData?.data?.scopes)) {
+              scopes = debugData.data.scopes.map((s: unknown) => String(s || ""));
+            }
+            const granularScopes = Array.isArray(debugData?.data?.granular_scopes)
+              ? debugData.data.granular_scopes
+              : [];
+            const pageScopeNames = new Set([
+              "pages_show_list",
+              "pages_read_engagement",
+              "pages_manage_ads",
+              "leads_retrieval",
+              "pages_manage_metadata",
+            ]);
+            for (const gs of granularScopes) {
+              if (pageScopeNames.has(String(gs?.scope || ""))) {
+                const targets = Array.isArray(gs?.target_ids) ? gs.target_ids : [];
+                for (const tid of targets) {
+                  const clean = String(tid || "").trim();
+                  if (clean) pageIds.add(clean);
+                }
+              }
+            }
+          }
+        }
+
+        // Also check lightweight /me/accounts without access_token field
+        const litePagesById = new Map<string, Record<string, unknown>>();
+        try {
+          const liteRes = await fetch(
+            `https://graph.facebook.com/v20.0/me/accounts?fields=id,name,category&limit=100&access_token=${encodeURIComponent(userToken)}`
+          );
+          const liteData = await liteRes.json().catch(() => ({}));
+          if (Array.isArray(liteData?.data)) {
+            for (const p of liteData.data) {
+              const id = String(p?.id || "").trim();
+              if (!id) continue;
+              pageIds.add(id);
+              litePagesById.set(id, p);
+            }
+          }
+        } catch (err) {
+          console.warn("Lightweight /me/accounts check skipped:", err);
+        }
+
+        const pages: Record<string, unknown>[] = [];
+        const idList = Array.from(pageIds).slice(0, 100);
+        const settled = await Promise.allSettled(
+          idList.map(async (pageId) => {
+            const fullRes = await fetch(
+              `https://graph.facebook.com/v20.0/${encodeURIComponent(pageId)}?fields=id,name,access_token,category&access_token=${encodeURIComponent(userToken)}`
+            );
+            const fullData = await fullRes.json().catch(() => ({}));
+            if (fullData?.id && !fullData?.error) {
+              return {
+                id: String(fullData.id),
+                name: fullData.name || `Page ${pageId}`,
+                category: fullData.category || "",
+                access_token: fullData.access_token || null,
+              };
+            }
+            const fallbackRes = await fetch(
+              `https://graph.facebook.com/v20.0/${encodeURIComponent(pageId)}?fields=id,name,category&access_token=${encodeURIComponent(userToken)}`
+            );
+            const fallbackData = await fallbackRes.json().catch(() => ({}));
+            if (fallbackData?.id && !fallbackData?.error) {
+              return {
+                id: String(fallbackData.id),
+                name: fallbackData.name || `Page ${pageId}`,
+                category: fallbackData.category || "",
+                access_token: null,
+              };
+            }
+            const lite = litePagesById.get(pageId);
+            if (lite?.id) {
+              return {
+                id: String(lite.id),
+                name: lite.name || `Page ${pageId}`,
+                category: lite.category || "",
+                access_token: null,
+              };
+            }
+            return null;
+          })
+        );
+
+        for (const r of settled) {
+          if (r.status === "fulfilled" && r.value) {
+            pages.push(r.value);
+          }
+        }
+
+        return jsonResponse({
+          pages,
+          page_ids: Array.from(pageIds),
+          scopes,
+        });
+      }
+
       // 2b. Background / On-demand Meta Form Lead Sync (bridges Development-mode webhook lock + permanent fallback)
       if (payload.action === "sync_recent_leads") {
         const isCronOrService =

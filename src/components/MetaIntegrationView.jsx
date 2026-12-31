@@ -50,6 +50,7 @@ import {
 import {
   loginWithMeta,
   fetchUserPages,
+  fetchAdAccountPromotedPages,
   diagnoseEmptyMetaPages,
   fetchUserAdAccounts,
   checkPageWebhookSubscription,
@@ -429,6 +430,8 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
   const [isSubmittingSelection, setIsSubmittingSelection] = useState(false);
   const [fbUserToken, setFbUserToken] = useState('');
   const [pageFormsCache, setPageFormsCache] = useState({});
+  const [pageFormsErrorCache, setPageFormsErrorCache] = useState({});
+  const [adAccountPageIdsMap, setAdAccountPageIdsMap] = useState({});
   const [isScanningPages, setIsScanningPages] = useState(false);
 
   const [testFeedback, setTestFeedback] = useState(null);
@@ -1273,11 +1276,16 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
           .catch(() => {});
       }
 
-      // Fetch managed Facebook Pages & Ad Accounts
-      const [pages, adAccounts] = await Promise.all([
-        fetchUserPages(effectiveUserToken),
-        fetchUserAdAccounts(effectiveUserToken)
-      ]);
+      // Fetch Ad Accounts first, then promoted Pages + all Facebook Page discovery sources
+      const adAccounts = await fetchUserAdAccounts(effectiveUserToken);
+      const promotedRes = await fetchAdAccountPromotedPages(adAccounts, effectiveUserToken);
+      setAdAccountPageIdsMap(promotedRes.adAccountPageIds || {});
+
+      const pages = await fetchUserPages(effectiveUserToken, {
+        appId: targetAppId,
+        adAccounts,
+        extraPages: promotedRes.pages
+      });
 
       if (!pages || pages.length === 0) {
         const diag = await diagnoseEmptyMetaPages(effectiveUserToken);
@@ -1310,25 +1318,39 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
 
       setIsScanningPages(true);
       const formsMap = {};
+      const formsErrorMap = {};
       const scanResults = await Promise.allSettled(
         pages.map(async (page) => {
-          const pageToken = page.access_token || rawToken;
-          const pForms = await fetchPageLeadForms(page.id, pageToken).catch(() => []);
-          return { pageId: page.id, forms: pForms };
+          const pageToken = page.access_token || effectiveUserToken;
+          try {
+            const pForms = await fetchPageLeadForms(page.id, pageToken);
+            return { pageId: page.id, forms: pForms, error: '' };
+          } catch (err) {
+            return {
+              pageId: page.id,
+              forms: [],
+              error: err?.message || 'Unable to read lead forms for this Page.'
+            };
+          }
         })
       );
 
       scanResults.forEach((res) => {
         if (res.status === 'fulfilled') {
           formsMap[res.value.pageId] = res.value.forms;
+          if (res.value.error) {
+            formsErrorMap[res.value.pageId] = res.value.error;
+          }
         }
       });
       setPageFormsCache(formsMap);
+      setPageFormsErrorCache(formsErrorMap);
 
       // Enhance pages with form count and sort pages with active forms to the very top!
       const enhancedPages = pages.map((page) => ({
         ...page,
-        formCount: (formsMap[page.id] || []).length
+        formCount: (formsMap[page.id] || []).length,
+        formError: formsErrorMap[page.id] || ''
       })).sort((a, b) => b.formCount - a.formCount);
 
       setDiscoveredPages(enhancedPages);
@@ -1560,6 +1582,20 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
     const cachedForms = pageFormsCache[newPageId] || [];
     setDiscoveredForms(cachedForms);
     setSelectedFormIds([]);
+  };
+
+  const handleSelectAdAccountChange = (nextAdAccountId) => {
+    setSelectedAdAccountId(nextAdAccountId);
+    const cleanId = String(nextAdAccountId || '').replace(/^act_/, '').trim();
+    if (!cleanId) return;
+    const promotedIds = adAccountPageIdsMap[cleanId] || [];
+    if (promotedIds.length === 0 || promotedIds.includes(String(selectedPageId))) return;
+    const matchingPages = discoveredPages
+      .filter((p) => promotedIds.includes(String(p.id)))
+      .sort((a, b) => (b.formCount || 0) - (a.formCount || 0));
+    if (matchingPages.length > 0) {
+      handleSelectPageChange(matchingPages[0].id);
+    }
   };
 
   const handleToggleFormCheck = (formId) => {
@@ -4017,6 +4053,17 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
                       <span className="meta-forms-badge-pill">
                         {page.formCount} form{page.formCount > 1 ? 's' : ''}
                       </span>
+                    ) : page.formError ? (
+                      <span
+                        className="meta-zero-forms-badge"
+                        style={{
+                          color: 'var(--status-warning-text, #92400e)',
+                          background: 'var(--status-warning-bg, #fffbeb)',
+                          borderColor: 'var(--status-warning-border, #fde68a)'
+                        }}
+                      >
+                        Access needed
+                      </span>
                     ) : (
                       <span className="meta-zero-forms-badge">0 forms</span>
                     )
@@ -4066,7 +4113,7 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
                 </div>
                 <CustomDropdown
                   value={selectedAdAccountId}
-                  onChange={setSelectedAdAccountId}
+                  onChange={handleSelectAdAccountChange}
                   options={[
                     { value: '', label: '-- No Ad Account (Organic / Manual) --' },
                     ...discoveredAdAccounts.map(acc => ({
@@ -4106,9 +4153,31 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
                     Loading lead forms from Facebook...
                   </div>
                 ) : discoveredForms.length === 0 ? (
-                  <div style={{ padding: '18px', textAlign: 'center', fontSize: '12px', color: 'var(--ink-muted)', background: 'var(--surface-subtle)', borderRadius: '8px', border: '1px dashed var(--border-strong)' }}>
-                    No lead forms found on this Page. You can still connect and create forms later in Meta Ads Manager.
-                  </div>
+                  pageFormsErrorCache[selectedPageId] ? (
+                    <div
+                      style={{
+                        padding: '14px 16px',
+                        fontSize: '12px',
+                        lineHeight: 1.5,
+                        color: 'var(--status-warning-text, #92400e)',
+                        background: 'var(--status-warning-bg, #fffbeb)',
+                        borderRadius: '8px',
+                        border: '1px solid var(--status-warning-border, #fde68a)'
+                      }}
+                    >
+                      <div style={{ fontWeight: 600, marginBottom: '4px' }}>
+                        Meta blocked reading lead forms for this Page
+                      </div>
+                      <div style={{ marginBottom: '6px' }}>{pageFormsErrorCache[selectedPageId]}</div>
+                      <div style={{ color: 'var(--ink-secondary)' }}>
+                        Check that your account has <strong>Full Control</strong> and <strong>Leads Access</strong> assigned for this Page in Meta Business Settings.
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ padding: '18px', textAlign: 'center', fontSize: '12px', color: 'var(--ink-muted)', background: 'var(--surface-subtle)', borderRadius: '8px', border: '1px dashed var(--border-strong)' }}>
+                      No lead forms found on this Page. You can still connect and create forms later in Meta Ads Manager.
+                    </div>
+                  )
                 ) : (
                   <div className="meta-modal-forms-box">
                     {discoveredForms.map(form => {
