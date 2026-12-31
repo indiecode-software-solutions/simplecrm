@@ -7,14 +7,15 @@ import {
   Lock,
   Headphones,
   Users,
-  Loader2,
+  Copy,
+  Check,
   ArrowRight,
   AlertCircle
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { parseEdgeFunctionResult } from '../../lib/billing';
 import { getCommercialChannel } from '../../lib/domainRouting';
-import { useScrollReveal, useSpotlightSurface } from '../../hooks/useKineticMotion';
+import { useSpotlightSurface } from '../../hooks/useKineticMotion';
 import {
   trackStartTrialClick,
   trackFormStart,
@@ -26,16 +27,43 @@ import '../../styles/pricing.css';
 
 const CURRENT_YEAR = new Date().getFullYear();
 
-export default function PricingView({ onGoToHome, onGoToLogin }) {
+export default function PricingView({ onGoToHome, onGoToLogin, onNavigate }) {
   const pageRef = useRef(null);
+  const heroSubtitleRef = useRef(null);
   const ctaRef = useRef(null);
+  const [showStickyHeader, setShowStickyHeader] = useState(false);
   const channel = getCommercialChannel();
   const [teamSize, setTeamSize] = useState(5);
   const [seatsInput, setSeatsInput] = useState('5');
   const [openFaq, setOpenFaq] = useState(0);
 
-  useScrollReveal(pageRef);
   useSpotlightSurface(ctaRef);
+
+  useEffect(() => {
+    const subtitleEl = heroSubtitleRef.current;
+    if (!subtitleEl || typeof IntersectionObserver === 'undefined') return undefined;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setShowStickyHeader(!entry.isIntersecting && entry.boundingClientRect.bottom <= 0);
+      },
+      { threshold: 0 }
+    );
+
+    observer.observe(subtitleEl);
+    return () => observer.disconnect();
+  }, []);
+
+  const scrollToTrialForm = () => {
+    const el = document.getElementById('trial-form');
+    if (!el) return;
+    const fitsInViewport = el.getBoundingClientRect().height <= window.innerHeight - 84;
+    el.scrollIntoView({ behavior: 'smooth', block: fitsInViewport ? 'end' : 'start' });
+    const firstInput = el.querySelector('input');
+    if (firstInput) {
+      firstInput.focus({ preventScroll: true });
+    }
+  };
 
   // Detect URL hash on page load (e.g. /pricing#trial-form) and smoothly scroll after render
   useEffect(() => {
@@ -43,15 +71,13 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
       if (typeof window === 'undefined' || !window.location.hash) return;
       const targetId = window.location.hash.replace(/^#/, '');
       if (!targetId) return;
+      if (targetId === 'trial-form') {
+        scrollToTrialForm();
+        return;
+      }
       const el = document.getElementById(targetId);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        if (targetId === 'trial-form') {
-          const firstInput = el.querySelector('input');
-          if (firstInput) {
-            firstInput.focus({ preventScroll: true });
-          }
-        }
       }
     };
 
@@ -84,10 +110,22 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
     phone: ''
   });
   const [leadErrors, setLeadErrors] = useState({});
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [isSubmittingLead, setIsSubmittingLead] = useState(false);
   const [leadSubmitted, setLeadSubmitted] = useState(false);
   const [trialResult, setTrialResult] = useState(null);
+  const [copiedPassword, setCopiedPassword] = useState(false);
   const hasTrackedFormStartRef = useRef(false);
+
+  const handleCopyTempPassword = async () => {
+    const pwd = trialResult?.tempPassword;
+    if (!pwd || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(pwd);
+      setCopiedPassword(true);
+      window.setTimeout(() => setCopiedPassword(false), 2000);
+    } catch {}
+  };
 
   const handleFormStart = (e) => {
     if (hasTrackedFormStartRef.current) return;
@@ -105,6 +143,13 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     return emailRegex.test(trimmed);
   };
+
+  const isTrialFormReady =
+    leadFormData.name.trim().length > 0 &&
+    validateEmail(leadFormData.workEmail) &&
+    leadFormData.phone.trim().length >= 8 &&
+    leadFormData.companyName.trim().length > 0 &&
+    acceptedTerms;
 
   const handleLeadSubmit = async (e) => {
     e.preventDefault();
@@ -124,6 +169,14 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
       errors.phone = 'Please enter your phone number';
     } else if (leadFormData.phone.trim().length < 8) {
       errors.phone = 'Please enter a valid phone number';
+    }
+
+    if (!leadFormData.companyName.trim()) {
+      errors.companyName = 'Please enter your company or workspace name';
+    }
+
+    if (!acceptedTerms) {
+      errors.terms = 'Please agree to the Terms of Service and Privacy Policy to continue';
     }
 
     if (Object.keys(errors).length > 0) {
@@ -156,7 +209,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
       const { data, error } = await supabase.functions.invoke('enroll-trial', {
         body: {
           name: leadFormData.name.trim(),
-          companyName: leadFormData.companyName.trim() || undefined,
+          companyName: leadFormData.companyName.trim(),
           workEmail: normalizedEmail,
           phone: leadFormData.phone.trim(),
           requestedSeats: teamSize > 25 ? 26 : Math.max(1, teamSize || 5),
@@ -326,6 +379,47 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
 
   return (
     <div ref={pageRef} className="pricing-page-root">
+      <header
+        className={`pricing-sticky-header${showStickyHeader ? ' visible' : ''}`}
+        aria-hidden={!showStickyHeader}
+      >
+        <div className="pricing-sticky-header-inner">
+          <a
+            href="/"
+            className="pricing-brand-link"
+            tabIndex={showStickyHeader ? 0 : -1}
+            onClick={(e) => {
+              e.preventDefault();
+              onGoToHome();
+            }}
+          >
+            <span className="pricing-brand-text">simplecrm</span>
+          </a>
+
+          <div className="pricing-sticky-actions">
+            <button
+              type="button"
+              className="pricing-btn-home"
+              tabIndex={showStickyHeader ? 0 : -1}
+              onClick={onGoToHome}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              className="pricing-sticky-cta-btn"
+              tabIndex={showStickyHeader ? 0 : -1}
+              onClick={() => {
+                trackStartTrialClick({ source: 'pricing_sticky_header' });
+                scrollToTrialForm();
+              }}
+            >
+              Start Free Trial
+            </button>
+          </div>
+        </div>
+      </header>
+
       {/* Outer Clean Container Frame */}
       <div className="pricing-outer-frame">
         {/* Main Hero Container */}
@@ -346,17 +440,17 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
             <div className="pricing-header-actions">
               <button
                 type="button"
-                className="pricing-btn-home"
-                onClick={onGoToHome}
-              >
-                <span className="pricing-btn-home-prefix">Back to </span>Home
-              </button>
-              <button
-                type="button"
                 className="pricing-btn-signin"
                 onClick={onGoToLogin}
               >
                 Sign In
+              </button>
+              <button
+                type="button"
+                className="pricing-btn-home"
+                onClick={onGoToHome}
+              >
+                <span className="pricing-btn-home-prefix">Back to{'\u00A0'}</span>Home
               </button>
             </div>
           </header>
@@ -367,7 +461,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
               One flat price. Every module included.
             </h1>
 
-            <p className="pricing-hero-subtitle">
+            <p ref={heroSubtitleRef} className="pricing-hero-subtitle">
               <span className="pricing-subtitle-desktop">
                 Start with a 14-day free trial and zero upfront cost. After your trial, pay flat{' '}
                 <span className="pricing-highlight-price">
@@ -426,7 +520,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
                         <th className="th-teamstuff">simplecrm</th>
                       </tr>
                     </thead>
-                    <tbody data-stagger-group="pricing-rows">
+                    <tbody>
                       {comparisonData.map((row, idx) => (
                         <tr
                           key={idx}
@@ -513,12 +607,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
                                 className="pricing-contact-sales-btn"
                                 onClick={() => {
                                   trackStartTrialClick({ source: 'pricing_enterprise_cta' });
-                                  const el = document.getElementById('trial-form');
-                                  if (el) {
-                                    el.scrollIntoView({ behavior: 'smooth' });
-                                    const nameInput = el.querySelector('input');
-                                    if (nameInput) nameInput.focus({ preventScroll: true });
-                                  }
+                                  scrollToTrialForm();
                                 }}
                               >
                                 Request Enterprise Trial &rarr;
@@ -548,86 +637,91 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
               </div>
 
               {/* Standalone Lead Form Section */}
-              <div id="trial-form" className="pricing-lead-form-card" data-scroll-reveal="form-card">
+              <div id="trial-form" className="pricing-lead-form-card">
                 <div className="pricing-lead-form-wrap">
                   {leadSubmitted ? (
                     <div className="pricing-lead-success-card">
                       <div className="pricing-lead-success-icon">
-                        <CheckCircle2 size={24} />
+                        <CheckCircle2 size={20} strokeWidth={2} />
                       </div>
                       <h4 className="pricing-lead-success-title">
                         {trialResult?.provisioned
-                          ? `${trialResult.company?.name || 'Your workspace'} is live!`
+                          ? `${trialResult.company?.name || 'Your workspace'} is ready`
                           : teamSize > 25
-                          ? '14-day trial requested for Enterprise (25+ seats)'
-                          : `14-day trial requested for ${teamSize} seats`}
+                          ? 'Enterprise trial request received'
+                          : '14-day trial request received'}
                       </h4>
                       <p className="pricing-lead-success-desc">
                         {trialResult?.provisioned ? (
                           trialResult.emailSent ? (
                             <>
-                              Your 14-day trial workspace ({trialResult.company?.seat_limit || teamSize} seats) has been created. We sent your temporary sign-in password to <strong>{trialResult.adminEmail}</strong>.
+                              Your workspace has been created. We sent your temporary sign-in password to{' '}
+                              <span className="pricing-lead-email-highlight">{trialResult.adminEmail}</span>.
                             </>
                           ) : (
                             <>
-                              Your 14-day trial workspace ({trialResult.company?.name}, {trialResult.company?.seat_limit || teamSize} seats) is ready for <strong>{trialResult.adminEmail}</strong>.
+                              Your workspace is ready for{' '}
+                              <span className="pricing-lead-email-highlight">{trialResult.adminEmail}</span>.
                             </>
                           )
                         ) : (
                           <>
-                            We will reach out to <strong>{leadFormData.workEmail}</strong> shortly to activate your team&apos;s 14-day simplecrm trial with zero upfront cost.
+                            We&apos;ll reach out to{' '}
+                            <span className="pricing-lead-email-highlight">{leadFormData.workEmail}</span>{' '}
+                            shortly to activate your {teamSize > 25 ? '25+ seat' : `${teamSize}-seat`} trial.
                           </>
                         )}
                       </p>
 
-                      {trialResult?.provisioned && trialResult?.tempPassword && (
-                        <div
-                          style={{
-                            maxWidth: 420,
-                            margin: '0 auto 18px',
-                            padding: '12px 16px',
-                            borderRadius: 10,
-                            border: '1px solid #CBD5E1',
-                            background: '#F8FAFC',
-                            textAlign: 'left',
-                            fontSize: 13,
-                            color: '#1E293B'
-                          }}
-                        >
-                          <div style={{ fontWeight: 600, marginBottom: 4 }}>Temporary Sign-In Credentials</div>
-                          <div>Email: <code>{trialResult.adminEmail}</code></div>
-                          <div>Password: <code>{trialResult.tempPassword}</code></div>
-                          <div style={{ fontSize: 11.5, color: '#64748B', marginTop: 4 }}>
-                            You will be prompted to set your permanent password on first login.
-                          </div>
+                      {trialResult?.provisioned && (
+                        <div className="pricing-success-meta">
+                          <span className="pricing-success-pill">14-day free trial</span>
+                          <span className="pricing-success-pill">
+                            {trialResult.company?.seat_limit || teamSize} seats
+                          </span>
+                          <span className="pricing-success-pill">₹0 upfront</span>
                         </div>
                       )}
 
-                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-                        {trialResult?.provisioned && typeof onGoToLogin === 'function' && (
+                      {trialResult?.provisioned && trialResult?.tempPassword && (
+                        <div className="pricing-cred-card">
+                          <div className="pricing-cred-header">Temporary Sign-In Details</div>
+                          <div className="pricing-cred-row">
+                            <span className="pricing-cred-key">Work Email</span>
+                            <span className="pricing-cred-val">{trialResult.adminEmail}</span>
+                          </div>
+                          <div className="pricing-cred-row">
+                            <span className="pricing-cred-key">Temporary Password</span>
+                            <span className="pricing-cred-pwd-wrap">
+                              <span className="pricing-cred-pwd">{trialResult.tempPassword}</span>
+                              <button
+                                type="button"
+                                onClick={handleCopyTempPassword}
+                                className="pricing-cred-copy-btn"
+                              >
+                                {copiedPassword ? <Check size={13} /> : <Copy size={13} />}
+                                <span>{copiedPassword ? 'Copied' : 'Copy'}</span>
+                              </button>
+                            </span>
+                          </div>
+                          <p className="pricing-cred-note">
+                            You&apos;ll set a permanent password on your first sign-in.
+                          </p>
+                        </div>
+                      )}
+
+                      {trialResult?.provisioned && typeof onGoToLogin === 'function' && (
+                        <div className="pricing-success-actions">
                           <button
                             type="button"
                             onClick={() => onGoToLogin(trialResult.adminEmail)}
-                            className="pricing-lead-submit-btn"
-                            style={{ maxWidth: 320 }}
+                            className="pricing-lead-submit-btn pricing-success-primary-btn"
                           >
                             <span>Sign In to Workspace</span>
                             <ArrowRight size={15} />
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLeadSubmitted(false);
-                            setTrialResult(null);
-                            hasTrackedFormStartRef.current = false;
-                            setLeadFormData({ name: '', companyName: '', workEmail: '', phone: '' });
-                          }}
-                          className="pricing-lead-reset-btn"
-                        >
-                          {trialResult?.provisioned ? 'Create another workspace' : 'Submit another trial request'}
-                        </button>
-                      </div>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <form onSubmit={handleLeadSubmit} onInputCapture={handleFormStart}>
@@ -641,40 +735,16 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
                       </div>
 
                       {leadErrors.form && (
-                        <div
-                          style={{
-                            marginBottom: 16,
-                            padding: '11px 14px',
-                            borderRadius: 9,
-                            background: '#FEF2F2',
-                            border: '1px solid #FECACA',
-                            color: '#B91C1C',
-                            fontSize: 13,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 12,
-                            flexWrap: 'wrap'
-                          }}
-                        >
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                            <AlertCircle size={15} />
+                        <div className="pricing-form-error-banner" role="alert">
+                          <span className="pricing-form-error-content">
+                            <AlertCircle size={15} className="pricing-form-error-icon" />
                             <span>{leadErrors.form}</span>
                           </span>
                           {leadErrors.existingEmail && typeof onGoToLogin === 'function' && (
                             <button
                               type="button"
                               onClick={() => onGoToLogin(leadErrors.existingEmail)}
-                              style={{
-                                background: '#FFFFFF',
-                                color: '#991B1B',
-                                border: '1px solid #FCA5A5',
-                                borderRadius: 6,
-                                padding: '4px 10px',
-                                fontSize: 12,
-                                fontWeight: 600,
-                                cursor: 'pointer'
-                              }}
+                              className="pricing-form-error-action"
                             >
                               Sign in instead
                             </button>
@@ -682,23 +752,26 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
                         </div>
                       )}
 
-                      <div className="pricing-lead-grid" data-stagger-group="form-fields">
+                      <div className="pricing-lead-grid">
                         {/* Name */}
                         <div className="pricing-input-group">
-                          <label className="pricing-input-label">
-                            Your Name
-                          </label>
-                          <input
-                            type="text"
-                            name="name"
-                            placeholder="e.g. Rahul Sharma"
-                            value={leadFormData.name}
-                            onChange={(e) => {
-                              setLeadFormData({ ...leadFormData, name: e.target.value });
-                              if (leadErrors.name) setLeadErrors({ ...leadErrors, name: '' });
-                            }}
-                            className={`pricing-input-field ${leadErrors.name ? 'error' : ''}`}
-                          />
+                          <div className={`pricing-float-field${leadErrors.name ? ' error' : ''}`}>
+                            <input
+                              id="trial-name"
+                              type="text"
+                              name="name"
+                              placeholder=" "
+                              value={leadFormData.name}
+                              onChange={(e) => {
+                                setLeadFormData({ ...leadFormData, name: e.target.value });
+                                if (leadErrors.name) setLeadErrors({ ...leadErrors, name: '' });
+                              }}
+                              className={`pricing-input-field${leadErrors.name ? ' error' : ''}`}
+                            />
+                            <label htmlFor="trial-name" className="pricing-float-label">
+                              Your Name
+                            </label>
+                          </div>
                           {leadErrors.name && (
                             <p className="pricing-input-error-msg">{leadErrors.name}</p>
                           )}
@@ -706,20 +779,23 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
 
                         {/* Work Email */}
                         <div className="pricing-input-group">
-                          <label className="pricing-input-label">
-                            Work Email
-                          </label>
-                          <input
-                            type="email"
-                            name="email"
-                            placeholder="name@company.com"
-                            value={leadFormData.workEmail}
-                            onChange={(e) => {
-                              setLeadFormData({ ...leadFormData, workEmail: e.target.value });
-                              if (leadErrors.workEmail) setLeadErrors({ ...leadErrors, workEmail: '' });
-                            }}
-                            className={`pricing-input-field ${leadErrors.workEmail ? 'error' : ''}`}
-                          />
+                          <div className={`pricing-float-field${leadErrors.workEmail ? ' error' : ''}`}>
+                            <input
+                              id="trial-email"
+                              type="email"
+                              name="email"
+                              placeholder=" "
+                              value={leadFormData.workEmail}
+                              onChange={(e) => {
+                                setLeadFormData({ ...leadFormData, workEmail: e.target.value });
+                                if (leadErrors.workEmail) setLeadErrors({ ...leadErrors, workEmail: '' });
+                              }}
+                              className={`pricing-input-field${leadErrors.workEmail ? ' error' : ''}`}
+                            />
+                            <label htmlFor="trial-email" className="pricing-float-label">
+                              Work Email
+                            </label>
+                          </div>
                           {leadErrors.workEmail && (
                             <p className="pricing-input-error-msg">{leadErrors.workEmail}</p>
                           )}
@@ -727,20 +803,23 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
 
                         {/* Phone */}
                         <div className="pricing-input-group">
-                          <label className="pricing-input-label">
-                            Phone Number
-                          </label>
-                          <input
-                            type="tel"
-                            name="phone"
-                            placeholder="+91 98765 43210"
-                            value={leadFormData.phone}
-                            onChange={(e) => {
-                              setLeadFormData({ ...leadFormData, phone: e.target.value });
-                              if (leadErrors.phone) setLeadErrors({ ...leadErrors, phone: '' });
-                            }}
-                            className={`pricing-input-field ${leadErrors.phone ? 'error' : ''}`}
-                          />
+                          <div className={`pricing-float-field${leadErrors.phone ? ' error' : ''}`}>
+                            <input
+                              id="trial-phone"
+                              type="tel"
+                              name="phone"
+                              placeholder=" "
+                              value={leadFormData.phone}
+                              onChange={(e) => {
+                                setLeadFormData({ ...leadFormData, phone: e.target.value });
+                                if (leadErrors.phone) setLeadErrors({ ...leadErrors, phone: '' });
+                              }}
+                              className={`pricing-input-field${leadErrors.phone ? ' error' : ''}`}
+                            />
+                            <label htmlFor="trial-phone" className="pricing-float-label">
+                              Phone Number
+                            </label>
+                          </div>
                           {leadErrors.phone && (
                             <p className="pricing-input-error-msg">{leadErrors.phone}</p>
                           )}
@@ -748,107 +827,174 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
 
                         {/* Team Size (Seats) */}
                         <div className="pricing-input-group">
-                          <label className="pricing-input-label">
-                            Seats Needed
-                          </label>
-                          <div className="pricing-team-size-wrap">
-                            <input
-                              type="text"
-                              name="seats"
-                              value={seatsInput}
-                              onFocus={(e) => {
-                                if (seatsInput.includes('Enterprise') || seatsInput.includes('25+')) {
-                                  e.target.select();
-                                }
-                              }}
-                              onChange={(e) => {
-                                const raw = e.target.value;
-                                // Allow user to backspace and clear the field freely
-                                if (raw === '') {
-                                  setSeatsInput('');
-                                  return;
-                                }
+                          <div className={`pricing-float-field${seatsInput !== '' ? ' has-value' : ''}`}>
+                            <div className="pricing-team-size-wrap">
+                              <input
+                                id="trial-seats"
+                                type="text"
+                                name="seats"
+                                placeholder=" "
+                                value={seatsInput}
+                                onFocus={(e) => {
+                                  if (seatsInput.includes('Enterprise') || seatsInput.includes('25+')) {
+                                    e.target.select();
+                                  }
+                                }}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  // Allow user to backspace and clear the field freely
+                                  if (raw === '') {
+                                    setSeatsInput('');
+                                    return;
+                                  }
 
-                                if (raw.toLowerCase().includes('ent') || raw.includes('25+')) {
-                                  setSeatsInput('Enterprise (25+ seats)');
-                                  setTeamSize(26);
-                                  return;
-                                }
+                                  if (raw.toLowerCase().includes('ent') || raw.includes('25+')) {
+                                    setSeatsInput('Enterprise (25+ seats)');
+                                    setTeamSize(26);
+                                    return;
+                                  }
 
-                                const numeric = raw.replace(/[^0-9]/g, '');
-                                if (numeric === '') {
-                                  setSeatsInput('');
-                                  return;
-                                }
+                                  const numeric = raw.replace(/[^0-9]/g, '');
+                                  if (numeric === '') {
+                                    setSeatsInput('');
+                                    return;
+                                  }
 
-                                const val = parseInt(numeric, 10);
-                                if (val > 25) {
-                                  setSeatsInput('Enterprise (25+ seats)');
-                                  setTeamSize(26);
-                                } else {
-                                  setSeatsInput(String(val));
-                                  setTeamSize(val);
-                                }
-                              }}
-                              onBlur={() => {
-                                if (!seatsInput || seatsInput.trim() === '') {
-                                  const fallback = teamSize && teamSize >= 1 ? teamSize : 5;
-                                  setSeatsInput(fallback > 25 ? 'Enterprise (25+ seats)' : String(fallback));
-                                  setTeamSize(fallback);
-                                } else {
-                                  const numeric = seatsInput.replace(/[^0-9]/g, '');
                                   const val = parseInt(numeric, 10);
-                                  if (isNaN(val) || val < 1) {
-                                    setSeatsInput('1');
-                                    setTeamSize(1);
-                                  } else if (val > 25) {
+                                  if (val > 25) {
                                     setSeatsInput('Enterprise (25+ seats)');
                                     setTeamSize(26);
                                   } else {
                                     setSeatsInput(String(val));
                                     setTeamSize(val);
                                   }
-                                }
-                              }}
-                              className="pricing-team-size-input"
-                              placeholder="e.g. 5"
-                            />
-                            {seatsInput !== '' && !seatsInput.includes('Enterprise') && (
-                              <span className="pricing-team-size-suffix">
-                                {seatsInput === '1' ? 'seat' : 'seats'}
-                              </span>
-                            )}
+                                }}
+                                onBlur={() => {
+                                  if (!seatsInput || seatsInput.trim() === '') {
+                                    const fallback = teamSize && teamSize >= 1 ? teamSize : 5;
+                                    setSeatsInput(fallback > 25 ? 'Enterprise (25+ seats)' : String(fallback));
+                                    setTeamSize(fallback);
+                                  } else {
+                                    const numeric = seatsInput.replace(/[^0-9]/g, '');
+                                    const val = parseInt(numeric, 10);
+                                    if (isNaN(val) || val < 1) {
+                                      setSeatsInput('1');
+                                      setTeamSize(1);
+                                    } else if (val > 25) {
+                                      setSeatsInput('Enterprise (25+ seats)');
+                                      setTeamSize(26);
+                                    } else {
+                                      setSeatsInput(String(val));
+                                      setTeamSize(val);
+                                    }
+                                  }
+                                }}
+                                className="pricing-team-size-input"
+                              />
+                              {seatsInput !== '' && !seatsInput.includes('Enterprise') && (
+                                <span className="pricing-team-size-suffix">
+                                  {seatsInput === '1' ? 'seat' : 'seats'}
+                                </span>
+                              )}
+                            </div>
+                            <label htmlFor="trial-seats" className="pricing-float-label">
+                              Seats Needed
+                            </label>
                           </div>
                         </div>
 
-                        {/* Company / Workspace Name (Optional) */}
+                        {/* Company / Workspace Name (Mandatory) */}
                         <div className="pricing-input-group" style={{ gridColumn: '1 / -1' }}>
-                          <label className="pricing-input-label">
-                            Company or Workspace Name <span style={{ color: '#94A3B8', fontWeight: 400 }}>(Optional)</span>
-                          </label>
-                          <input
-                            type="text"
-                            name="company"
-                            placeholder="e.g. Acme Growth Studio"
-                            value={leadFormData.companyName}
-                            onChange={(e) => {
-                              setLeadFormData({ ...leadFormData, companyName: e.target.value });
-                            }}
-                            className="pricing-input-field"
-                          />
+                          <div className={`pricing-float-field${leadErrors.companyName ? ' error' : ''}`}>
+                            <input
+                              id="trial-company"
+                              type="text"
+                              name="company"
+                              placeholder=" "
+                              value={leadFormData.companyName}
+                              onChange={(e) => {
+                                setLeadFormData({ ...leadFormData, companyName: e.target.value });
+                                if (leadErrors.companyName) setLeadErrors({ ...leadErrors, companyName: '' });
+                              }}
+                              className={`pricing-input-field${leadErrors.companyName ? ' error' : ''}`}
+                            />
+                            <label htmlFor="trial-company" className="pricing-float-label">
+                              Company / Workspace Name
+                            </label>
+                          </div>
+                          {leadErrors.companyName && (
+                            <p className="pricing-input-error-msg">{leadErrors.companyName}</p>
+                          )}
                         </div>
+                      </div>
+
+                      <div className="pricing-consent-group">
+                        <label
+                          className={`pricing-consent-label${acceptedTerms ? ' checked' : ''}${leadErrors.terms ? ' error' : ''}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={acceptedTerms}
+                            onChange={(e) => {
+                              setAcceptedTerms(e.target.checked);
+                              if (leadErrors.terms) setLeadErrors({ ...leadErrors, terms: '' });
+                            }}
+                            className="pricing-consent-checkbox"
+                          />
+                          <span>
+                            By continuing, I agree to simplecrm&apos;s{' '}
+                            <a
+                              href="/terms"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="pricing-consent-link"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              Terms of Service
+                            </a>
+                            ,{' '}
+                            <a
+                              href="/privacy"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="pricing-consent-link"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              Privacy Policy
+                            </a>
+                            , and{' '}
+                            <a
+                              href="/refunds"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="pricing-consent-link"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              Cancellation &amp; Refund Policy
+                            </a>
+                            .
+                          </span>
+                        </label>
+                        {leadErrors.terms && (
+                          <p className="pricing-input-error-msg">{leadErrors.terms}</p>
+                        )}
                       </div>
 
                       <button
                         type="submit"
                         disabled={isSubmittingLead}
-                        className="pricing-lead-submit-btn"
+                        aria-disabled={!isTrialFormReady || isSubmittingLead}
+                        className={`pricing-lead-submit-btn${!isTrialFormReady && !isSubmittingLead ? ' incomplete' : ''}`}
                       >
                         {isSubmittingLead ? (
-                          <>
-                            <Loader2 size={16} className="animate-spin" />
-                            <span>Enrolling...</span>
-                          </>
+                          <span className="pricing-btn-loading">
+                            <span>Setting up workspace</span>
+                            <span className="pricing-btn-dots" aria-hidden="true">
+                              <span className="pricing-btn-dot" />
+                              <span className="pricing-btn-dot" />
+                              <span className="pricing-btn-dot" />
+                            </span>
+                          </span>
                         ) : (
                           <span>Start 14-Day Free Trial</span>
                         )}
@@ -859,7 +1005,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
               </div>
 
               {/* Trust Guarantees */}
-              <div className="pricing-trust-bar" data-scroll-reveal="trust-bar" data-stagger-group="trust-pills">
+              <div className="pricing-trust-bar">
                 <div className="pricing-trust-item">
                   <ShieldCheck size={16} color="#18181B" />
                   <span>14-day free trial • ₹0 upfront</span>
@@ -881,7 +1027,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
       {/* Frequently Asked Questions Section */}
       <section className="pricing-faq-section">
         <div className="pricing-faq-container">
-          <div className="pricing-faq-header" data-scroll-reveal="faq-header">
+          <div className="pricing-faq-header">
             <h2 className="pricing-faq-title">
               Frequently Asked Questions
             </h2>
@@ -890,7 +1036,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
             </p>
           </div>
 
-          <div className="pricing-faq-list" data-scroll-reveal="faq-list" data-stagger-group="faq-items">
+          <div className="pricing-faq-list">
             {faqs.map((faq, idx) => {
               const isOpen = openFaq === idx;
               return (
@@ -921,7 +1067,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
       </section>
 
       {/* Full-Width Pre-Footer CTA */}
-      <section ref={ctaRef} className="pricing-bottom-cta spotlight-surface" data-scroll-reveal="dark-cta">
+      <section ref={ctaRef} className="pricing-bottom-cta spotlight-surface">
         <div className="spotlight-grid-overlay" aria-hidden="true" />
         <div className="pricing-bottom-cta-content">
           <h2 className="pricing-bottom-cta-h2">
@@ -935,12 +1081,7 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
               type="button"
               onClick={() => {
                 trackStartTrialClick({ source: 'pricing_bottom_cta' });
-                const el = document.getElementById('trial-form');
-                if (el) {
-                  el.scrollIntoView({ behavior: 'smooth' });
-                  const nameInput = el.querySelector('input');
-                  if (nameInput) nameInput.focus({ preventScroll: true });
-                }
+                scrollToTrialForm();
               }}
               className="pricing-bottom-btn-demo"
             >
@@ -970,6 +1111,44 @@ export default function PricingView({ onGoToHome, onGoToLogin }) {
           >
             <span className="pricing-brand-text">simplecrm</span>
           </a>
+          <div className="pricing-footer-links">
+            <a
+              href="/terms"
+              className="pricing-footer-link"
+              onClick={(e) => {
+                if (onNavigate && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                  e.preventDefault();
+                  onNavigate('/terms');
+                }
+              }}
+            >
+              Terms of Service
+            </a>
+            <a
+              href="/privacy"
+              className="pricing-footer-link"
+              onClick={(e) => {
+                if (onNavigate && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                  e.preventDefault();
+                  onNavigate('/privacy');
+                }
+              }}
+            >
+              Privacy Policy
+            </a>
+            <a
+              href="/refunds"
+              className="pricing-footer-link"
+              onClick={(e) => {
+                if (onNavigate && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                  e.preventDefault();
+                  onNavigate('/refunds');
+                }
+              }}
+            >
+              Cancellation &amp; Refunds
+            </a>
+          </div>
           <p className="pricing-footer-copy">
             &copy; {CURRENT_YEAR} simplecrm by {channel.brandBy}. All rights reserved.
           </p>

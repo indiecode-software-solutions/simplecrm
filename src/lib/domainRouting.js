@@ -8,7 +8,7 @@
 
 export function getCommercialChannel() {
   if (typeof window === 'undefined') {
-    return { key: 'indiecode', brandBy: 'IndieCode', isMarketing: true };
+    return { key: 'indiecode', brandBy: 'IndieCode', supportEmail: 'support@indiecode.in', isMarketing: true };
   }
 
   // Query param override for local previewing (?channel=capoasis or ?channel=indiecode)
@@ -22,26 +22,26 @@ export function getCommercialChannel() {
   const hostname = (window.location.hostname || '').toLowerCase();
 
   if (queryChannel === 'capoasis') {
-    return { key: 'capoasis', brandBy: 'CapOasis', isMarketing: true };
+    return { key: 'capoasis', brandBy: 'CapOasis', supportEmail: 'support@capoasis.com', isMarketing: true };
   }
   if (queryChannel === 'indiecode') {
-    return { key: 'indiecode', brandBy: 'IndieCode', isMarketing: true };
+    return { key: 'indiecode', brandBy: 'IndieCode', supportEmail: 'support@indiecode.in', isMarketing: true };
   }
 
   if (hostname === 'simplecrm.capoasis.com') {
-    return { key: 'capoasis', brandBy: 'CapOasis', isMarketing: true };
+    return { key: 'capoasis', brandBy: 'CapOasis', supportEmail: 'support@capoasis.com', isMarketing: true };
   }
   if (hostname.includes('indiecode')) {
-    return { key: 'indiecode', brandBy: 'IndieCode', isMarketing: true };
+    return { key: 'indiecode', brandBy: 'IndieCode', supportEmail: 'support@indiecode.in', isMarketing: true };
   }
   if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.local')) {
-    return { key: 'indiecode', brandBy: 'IndieCode', isMarketing: true };
+    return { key: 'indiecode', brandBy: 'IndieCode', supportEmail: 'support@indiecode.in', isMarketing: true };
   }
   if (hostname.endsWith('.capoasis.com') || hostname === 'capoasis.com') {
-    return { key: 'capoasis', brandBy: 'CapOasis', isMarketing: false };
+    return { key: 'capoasis', brandBy: 'CapOasis', supportEmail: 'support@capoasis.com', isMarketing: false };
   }
 
-  return { key: 'indiecode', brandBy: 'IndieCode', isMarketing: false };
+  return { key: 'indiecode', brandBy: 'IndieCode', supportEmail: 'support@indiecode.in', isMarketing: false };
 }
 
 export function isDirectPortalDomain() {

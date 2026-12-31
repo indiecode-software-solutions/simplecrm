@@ -5,6 +5,7 @@ import DashboardView from './components/DashboardView';
 import DownloadView from './components/DownloadView';
 import LandingView from './components/landing/LandingView';
 import PricingView from './components/landing/PricingView';
+import LegalView from './components/landing/LegalView';
 import PublicBookingView from './components/PublicBookingView';
 import SecurityUpgradeModal from './components/common/SecurityUpgradeModal';
 import MemberTrialSurveyView from './components/billing/MemberTrialSurveyView';
@@ -296,6 +297,40 @@ export default function App() {
     );
   }
 
+  // 1.25. Channel-Aware Legal Policy Pages (available on all domains & auth states)
+  const normalizedPath = currentPath.replace(/\/+$/, '') || '/';
+  if (normalizedPath === '/terms' || normalizedPath === '/terms-of-service') {
+    return (
+      <LegalView
+        docType="terms"
+        onNavigate={navigateTo}
+        onGoToHome={() => navigateTo(isPortalMode ? '/login' : '/')}
+      />
+    );
+  }
+  if (normalizedPath === '/privacy' || normalizedPath === '/privacy-policy') {
+    return (
+      <LegalView
+        docType="privacy"
+        onNavigate={navigateTo}
+        onGoToHome={() => navigateTo(isPortalMode ? '/login' : '/')}
+      />
+    );
+  }
+  if (
+    normalizedPath === '/refunds' ||
+    normalizedPath === '/refund-policy' ||
+    normalizedPath === '/cancellation-policy'
+  ) {
+    return (
+      <LegalView
+        docType="refunds"
+        onNavigate={navigateTo}
+        onGoToHome={() => navigateTo(isPortalMode ? '/login' : '/')}
+      />
+    );
+  }
+
   // 1.5. Pricing & Free Trial Enrollment Page
   if (
     currentPath === '/pricing' ||
@@ -345,6 +380,7 @@ export default function App() {
           setPrefillLoginEmail(typeof email === 'string' ? email : '');
           navigateTo('/login');
         }}
+        onNavigate={navigateTo}
       />
     );
   }
@@ -370,6 +406,7 @@ export default function App() {
           onGoToPricing={() => navigateTo('/pricing')}
           onGoToTrial={() => navigateTo('/pricing#trial-form')}
           onGoToLogin={() => navigateTo('/dashboard')}
+          onNavigate={navigateTo}
         />
       );
     }
@@ -462,6 +499,7 @@ export default function App() {
       onGoToPricing={() => navigateTo('/pricing')}
       onGoToTrial={() => navigateTo('/pricing#trial-form')}
       onGoToDashboard={() => navigateTo('/dashboard')}
+      onNavigate={navigateTo}
     />
   );
 }

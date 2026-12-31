@@ -1,10 +1,10 @@
-import { useRef } from 'react';
+import { useRef, useState, useEffect } from 'react';
 import {
   ArrowRight,
   Smartphone
 } from 'lucide-react';
 import ConversionJourney from './ConversionJourney';
-import { useScrollReveal, useSpotlightSurface } from '../../hooks/useKineticMotion';
+import { useSpotlightSurface } from '../../hooks/useKineticMotion';
 import { trackPricingClick, trackStartTrialClick } from '../../lib/metaPixel';
 import { getCommercialChannel } from '../../lib/domainRouting';
 import '../../styles/kinetic-motion.css';
@@ -12,13 +12,29 @@ import '../../styles/landing.css';
 
 const CURRENT_YEAR = new Date().getFullYear();
 
-export default function LandingView({ onGoToLogin, onGoToDownload, currentUser, onGoToDashboard, onGoToPricing, onGoToTrial }) {
+export default function LandingView({ onGoToLogin, onGoToDownload, currentUser, onGoToDashboard, onGoToPricing, onGoToTrial, onNavigate }) {
   const pageRef = useRef(null);
+  const heroRef = useRef(null);
   const ctaRef = useRef(null);
+  const [showStickyHeader, setShowStickyHeader] = useState(false);
   const channel = getCommercialChannel();
 
-  useScrollReveal(pageRef);
   useSpotlightSurface(ctaRef);
+
+  useEffect(() => {
+    const heroEl = heroRef.current;
+    if (!heroEl || typeof IntersectionObserver === 'undefined') return undefined;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setShowStickyHeader(!entry.isIntersecting && entry.boundingClientRect.bottom <= 0);
+      },
+      { threshold: 0 }
+    );
+
+    observer.observe(heroEl);
+    return () => observer.disconnect();
+  }, []);
 
   const scrollToSection = (id) => {
     const el = document.getElementById(id);
@@ -29,11 +45,82 @@ export default function LandingView({ onGoToLogin, onGoToDownload, currentUser, 
 
   return (
     <div ref={pageRef} className="landing-page">
+      <header
+        className={`landing-sticky-header${showStickyHeader ? ' visible' : ''}`}
+        aria-hidden={!showStickyHeader}
+      >
+        <div className="landing-sticky-header-inner">
+          <a
+            href="/"
+            className="landing-brand-link"
+            tabIndex={showStickyHeader ? 0 : -1}
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          >
+            <span className="landing-brand-name">simplecrm</span>
+          </a>
+
+          <div className="landing-sticky-actions">
+            {currentUser ? (
+              <>
+                <button
+                  type="button"
+                  className="landing-sticky-btn-secondary"
+                  tabIndex={showStickyHeader ? 0 : -1}
+                  onClick={() => {
+                    trackPricingClick({ source: 'landing_sticky_header' });
+                    if (onGoToPricing) onGoToPricing();
+                  }}
+                >
+                  Pricing
+                </button>
+                <button
+                  type="button"
+                  className="landing-pill-btn-pricing"
+                  tabIndex={showStickyHeader ? 0 : -1}
+                  onClick={onGoToDashboard}
+                >
+                  Open Dashboard &rarr;
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="landing-sticky-btn-secondary"
+                  tabIndex={showStickyHeader ? 0 : -1}
+                  onClick={() => {
+                    trackPricingClick({ source: 'landing_sticky_header' });
+                    if (onGoToPricing) onGoToPricing();
+                  }}
+                >
+                  Pricing
+                </button>
+                <button
+                  type="button"
+                  className="landing-pill-btn-pricing"
+                  tabIndex={showStickyHeader ? 0 : -1}
+                  onClick={() => {
+                    trackStartTrialClick({ source: 'landing_sticky_header' });
+                    const go = onGoToTrial || onGoToPricing || onGoToLogin;
+                    if (go) go();
+                  }}
+                >
+                  Start Free Trial
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
       {/* ------------------------------------------------------------------
           1. FRAMED HERO SECTION (matching indiecode HRMS architectural frame)
           ------------------------------------------------------------------ */}
       <div className="landing-outer-frame">
-        <section className="landing-sky-hero" aria-label="Hero Section">
+        <section ref={heroRef} className="landing-sky-hero" aria-label="Hero Section">
           {/* Background Sky Image */}
           <div className="landing-sky-bg" />
 
@@ -56,16 +143,6 @@ export default function LandingView({ onGoToLogin, onGoToDownload, currentUser, 
             </a>
 
             <div className="landing-hero-actions">
-              <button
-                type="button"
-                className="landing-pill-btn-pricing"
-                onClick={() => {
-                  trackPricingClick({ source: 'landing_header' });
-                  if (onGoToPricing) onGoToPricing();
-                }}
-              >
-                Pricing
-              </button>
               {currentUser ? (
                 <button
                   type="button"
@@ -83,6 +160,16 @@ export default function LandingView({ onGoToLogin, onGoToDownload, currentUser, 
                   Sign In
                 </button>
               )}
+              <button
+                type="button"
+                className="landing-pill-btn-pricing"
+                onClick={() => {
+                  trackPricingClick({ source: 'landing_header' });
+                  if (onGoToPricing) onGoToPricing();
+                }}
+              >
+                Pricing
+              </button>
             </div>
           </header>
 
@@ -149,7 +236,7 @@ export default function LandingView({ onGoToLogin, onGoToDownload, currentUser, 
           ------------------------------------------------------------------ */}
       <section className="landing-cta-section" aria-label="Get Started Banner">
         <div className="lp-container">
-          <div ref={ctaRef} className="cta-box spotlight-surface" data-scroll-reveal="dark-cta">
+          <div ref={ctaRef} className="cta-box spotlight-surface">
             <div className="spotlight-grid-overlay" aria-hidden="true" />
             <h2 className="cta-box-title">Start your 14-day free trial.</h2>
             <p className="cta-box-subtitle">
@@ -278,8 +365,45 @@ export default function LandingView({ onGoToLogin, onGoToDownload, currentUser, 
                   </a>
                 </li>
                 <li>
-                  <a href="/privacy.html" className="lp-footer-link">
+                  <a
+                    href="/terms"
+                    className="lp-footer-link"
+                    onClick={(e) => {
+                      if (onNavigate && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                        e.preventDefault();
+                        onNavigate('/terms');
+                      }
+                    }}
+                  >
+                    Terms of Service
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/privacy"
+                    className="lp-footer-link"
+                    onClick={(e) => {
+                      if (onNavigate && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                        e.preventDefault();
+                        onNavigate('/privacy');
+                      }
+                    }}
+                  >
                     Privacy Policy
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/refunds"
+                    className="lp-footer-link"
+                    onClick={(e) => {
+                      if (onNavigate && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                        e.preventDefault();
+                        onNavigate('/refunds');
+                      }
+                    }}
+                  >
+                    Cancellation &amp; Refunds
                   </a>
                 </li>
               </ul>
