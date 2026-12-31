@@ -287,35 +287,69 @@
       linear-gradient(180deg, #111318 0%, #0d0e11 46%, #0a0b0d 100%);
   }
 
-  /* Dot grid: darkest at top and bottom, fading out toward the center */
-  .login-form-section::before {
+  /* Dot grid: two non-overlapping top & bottom bands gently flowing toward center */
+  .login-form-section::before,
+  .login-form-section::after {
     content: "";
     position: absolute;
-    inset: 0;
+    left: 0;
+    right: 0;
+    height: 34%;
     pointer-events: none;
-    background-image: radial-gradient(var(--login-dot-pattern) 1px, transparent 1px);
+    background-image: radial-gradient(var(--login-dot-pattern) 1.1px, transparent 1.25px);
     background-size: 22px 22px;
-    -webkit-mask-image: linear-gradient(
-      180deg,
-      #000 0%,
-      rgba(0, 0, 0, 0.62) 16%,
-      rgba(0, 0, 0, 0.12) 38%,
-      transparent 50%,
-      rgba(0, 0, 0, 0.12) 62%,
-      rgba(0, 0, 0, 0.62) 84%,
-      #000 100%
-    );
-    mask-image: linear-gradient(
-      180deg,
-      #000 0%,
-      rgba(0, 0, 0, 0.62) 16%,
-      rgba(0, 0, 0, 0.12) 38%,
-      transparent 50%,
-      rgba(0, 0, 0, 0.12) 62%,
-      rgba(0, 0, 0, 0.62) 84%,
-      #000 100%
-    );
-    opacity: 0.95;
+  }
+
+  .login-form-section::before {
+    top: 0;
+    -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.7) 42%, transparent 100%);
+    mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.7) 42%, transparent 100%);
+    animation:
+      loginDotsDown 8s linear infinite,
+      loginDotsBreathe 7s ease-in-out infinite;
+  }
+
+  .login-form-section::after {
+    bottom: 0;
+    -webkit-mask-image: linear-gradient(0deg, #000 0%, rgba(0, 0, 0, 0.7) 42%, transparent 100%);
+    mask-image: linear-gradient(0deg, #000 0%, rgba(0, 0, 0, 0.7) 42%, transparent 100%);
+    animation:
+      loginDotsUp 8s linear infinite,
+      loginDotsBreathe 7s ease-in-out infinite;
+  }
+
+  @keyframes loginDotsDown {
+    from {
+      background-position: center 0;
+    }
+    to {
+      background-position: center 22px;
+    }
+  }
+
+  @keyframes loginDotsUp {
+    from {
+      background-position: center 22px;
+    }
+    to {
+      background-position: center 0;
+    }
+  }
+
+  @keyframes loginDotsBreathe {
+    0%, 100% {
+      opacity: 0.65;
+    }
+    50% {
+      opacity: 0.92;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .login-form-section::before,
+    .login-form-section::after {
+      animation: none;
+    }
   }
 
   .login-form-section > .login-form-container {

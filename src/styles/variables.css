@@ -145,7 +145,7 @@
   --profile-wave-2: rgba(15, 23, 42, 0.24);
   --profile-wave-3: rgba(15, 23, 42, 0.45);
   --profile-wave-4: #0f172a;
-  --login-dot-pattern: rgba(15, 23, 42, 0.3);
+  --login-dot-pattern: rgba(15, 23, 42, 0.34);
   --code-surface: #090d16;
   --code-surface-header: #0d131f;
   --code-btn-bg: rgba(255, 255, 255, 0.08);
@@ -711,7 +711,7 @@
   --surface-slate-tint-08: rgba(255, 255, 255, 0.1);
   --surface-on-solid-badge-strong: rgba(255, 255, 255, 0.22);
   --mark-search-bg: rgba(250, 204, 21, 0.28);
-  --login-dot-pattern: rgba(255, 255, 255, 0.18);
+  --login-dot-pattern: rgba(255, 255, 255, 0.21);
 
   /* WhatsApp Phone Mockup */
   --wa-mockup-canvas: #0b141a;

@@ -5,6 +5,7 @@ import DashboardView from './components/DashboardView';
 import DownloadView from './components/DownloadView';
 import LandingView from './components/landing/LandingView';
 import PricingView from './components/landing/PricingView';
+import PublicBookingView from './components/PublicBookingView';
 import SecurityUpgradeModal from './components/common/SecurityUpgradeModal';
 import MemberTrialSurveyView from './components/billing/MemberTrialSurveyView';
 import MasterAdminRoot from './components/master/MasterAdminRoot';
@@ -152,9 +153,11 @@ export default function App() {
 
     window.__CRM_PIXEL_ENABLED = isPublicMarketingPage;
 
-    const isLightOnlyRoute = isPublicMarketingPage || (
-      !isPortalMode && !currentUser && (currentPath === '/download' || currentPath === '/download/')
-    );
+    const isLightOnlyRoute =
+      isPublicMarketingPage ||
+      currentPath.startsWith('/book/') ||
+      currentPath === '/book' ||
+      (!isPortalMode && !currentUser && (currentPath === '/download' || currentPath === '/download/'));
     applyTheme(getThemeMode(), { forceLight: isLightOnlyRoute });
 
     if (isPublicMarketingPage && !document.getElementById('crm-website-pixel-script')) {
@@ -267,6 +270,24 @@ export default function App() {
       isMounted = false;
     };
   }, [currentUser?.id, isAttachingSupportHandoff]);
+
+  // 0. Public Online Booking Pages (/book/:handle and /book/:handle/:slug)
+  if (currentPath.startsWith('/book/')) {
+    const segments = currentPath
+      .replace(/^\/book\//, '')
+      .split('/')
+      .map((s) => decodeURIComponent(s || '').trim())
+      .filter(Boolean);
+    if (segments.length >= 1) {
+      return (
+        <PublicBookingView
+          handle={segments[0]}
+          slug={segments[1] || ''}
+          onNavigate={navigateTo}
+        />
+      );
+    }
+  }
 
   // 1. Android APK Download Page
   if (currentPath === '/download' || currentPath === '/download/') {

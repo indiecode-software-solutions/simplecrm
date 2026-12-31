@@ -36,6 +36,76 @@
         } catch (e) {}
       })();
     </script>
+    <style>
+      #crm-launch-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background-color: #ffffff;
+        color: #09090b;
+        pointer-events: auto;
+        opacity: 1;
+        transform: scale(1);
+        transition: opacity 340ms cubic-bezier(0.22, 1, 0.36, 1), transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      [data-theme="dark"] #crm-launch-splash {
+        background-color: #09090b;
+        color: #f4f4f5;
+      }
+      #crm-launch-splash.is-exiting {
+        opacity: 0;
+        transform: scale(1.015);
+        pointer-events: none;
+      }
+      html.crm-splash-active #root {
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .crm-launch-svg {
+        width: min(82vw, 440px);
+        height: auto;
+        overflow: visible;
+      }
+      .crm-launch-text {
+        font-family: 'Poppins', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+        font-size: 64px;
+        font-weight: 500;
+        letter-spacing: -0.025em;
+        fill: currentColor;
+        fill-opacity: 0;
+        stroke: currentColor;
+        stroke-width: 1.25;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-opacity: 1;
+        stroke-dasharray: 320;
+        stroke-dashoffset: 320;
+        animation:
+          crmDrawStroke 1.35s cubic-bezier(0.37, 0, 0.2, 1) forwards,
+          crmFillInk 0.48s ease-out 1.05s forwards,
+          crmFadeStroke 0.42s ease-out 1.18s forwards;
+      }
+      @keyframes crmDrawStroke {
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes crmFillInk {
+        to { fill-opacity: 1; }
+      }
+      @keyframes crmFadeStroke {
+        to { stroke-opacity: 0; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .crm-launch-text {
+          fill-opacity: 1;
+          stroke-opacity: 0;
+          animation: none;
+        }
+      }
+    </style>
     <!-- Meta Pixel Code (IndieCode domains only) -->
     <script>
       (function () {
@@ -69,6 +139,37 @@
     <!-- End Meta Pixel Code -->
   </head>
   <body>
+    <div id="crm-launch-splash" aria-hidden="true">
+      <svg viewBox="0 0 460 100" class="crm-launch-svg">
+        <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" class="crm-launch-text">simplecrm</text>
+      </svg>
+    </div>
+    <script>
+      (function () {
+        var el = document.getElementById('crm-launch-splash');
+        if (!el) return;
+        try {
+          var p = (window.location.pathname || '/');
+          if (/^\/book(\/|$)/.test(p) || p.indexOf('meta-oauth-callback') !== -1) {
+            el.parentNode && el.parentNode.removeChild(el);
+            return;
+          }
+          document.documentElement.classList.add('crm-splash-active');
+          var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          var delay = reduced ? 450 : 1750;
+          setTimeout(function () {
+            document.documentElement.classList.remove('crm-splash-active');
+            el.classList.add('is-exiting');
+            setTimeout(function () {
+              if (el.parentNode) el.parentNode.removeChild(el);
+            }, 360);
+          }, delay);
+        } catch (e) {
+          document.documentElement.classList.remove('crm-splash-active');
+          if (el.parentNode) el.parentNode.removeChild(el);
+        }
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

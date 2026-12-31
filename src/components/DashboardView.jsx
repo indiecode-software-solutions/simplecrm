@@ -55,7 +55,8 @@ import {
   Trash2,
   Sun,
   Moon,
-  Inbox
+  Inbox,
+  Link2
 } from 'lucide-react';
 import OperationsRootView, { OPERATIONS_SUBTABS } from './operations/OperationsRootView';
 import { checkAndRunDiscoveryAutopilot } from '../lib/coldDiscoveryScraper';
@@ -85,6 +86,7 @@ import AdminUsersView from './AdminUsersView';
 import MetaIntegrationView from './MetaIntegrationView';
 import PipelineSettingsView from './PipelineSettingsView';
 import SettingsTemplatesView from './SettingsTemplatesView';
+import SettingsBookingView from './SettingsBookingView';
 import SettingsProfileView from './SettingsProfileView';
 import SettingsGeneralView from './SettingsGeneralView';
 import SettingsSecurityView from './SettingsSecurityView';
@@ -3366,6 +3368,10 @@ export default function DashboardView({
                   followUpScope={followUpScope}
                   followUpBadgeFilter={followUpBadgeFilter}
                   demoTasks={acmeDemoData?.todos || null}
+                  onOpenBookingSettings={() => {
+                    navigateTo('Settings');
+                    setSettingsSubTab('booking');
+                  }}
                 />
               )}
               {activeTab === 'Todos' && (
@@ -3384,6 +3390,7 @@ export default function DashboardView({
                         { id: 'general', label: 'General', icon: Settings },
                         { id: 'profile', label: 'Profile', icon: User },
                         { id: 'templates', label: 'Templates', icon: FileText },
+                        { id: 'booking', label: 'Booking Links', icon: Link2 },
                         ...(hasPermission(user, 'work_reports', 'view')
                           ? [{ id: 'daily-report', label: 'Work Reports', icon: FileChartPie }]
                           : []),
@@ -3466,6 +3473,12 @@ export default function DashboardView({
                         key={isTourDemoActive ? 'tour-demo-settings-templates' : 'live-settings-templates'}
                         currentUser={user}
                         tourDemoData={acmeDemoData}
+                      />
+                    ) : settingsSubTab === 'booking' ? (
+                      <SettingsBookingView
+                        key={isTourDemoActive ? 'tour-demo-settings-booking' : 'live-settings-booking'}
+                        currentUser={user}
+                        isTourDemo={isTourDemoActive}
                       />
                     ) : settingsSubTab === 'security' ? (
                       <SettingsSecurityView

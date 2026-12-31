@@ -2351,7 +2351,7 @@
   height: 100%;
   background-color: var(--surface-subnav);
   border-right: var(--border-main-section);
-  padding: 16px;
+  padding: 23px 16px 16px;
   display: flex;
   flex-direction: column;
   gap: 16px;

@@ -5,8 +5,22 @@ import {
   ChevronRight,
   Clock,
   Ghost,
-  ArrowRight
+  ArrowRight,
+  Link2,
+  Copy,
+  Check,
+  ExternalLink,
+  Video
 } from 'lucide-react';
+import {
+  fetchMyBookingSetup,
+  fetchCalendarBookings,
+  cancelCalendarBooking,
+  getBookingPublicUrl,
+  formatBookingTimeRange,
+  detectMeetingProvider
+} from '../lib/bookings';
+import { supabase } from '../lib/supabase';
 import {
   fetchFollowUps,
   formatFollowUpLateLabel,
@@ -181,7 +195,8 @@ export default function CalendarView({
   canViewFollowUps = true,
   followUpScope = 'all',
   followUpBadgeFilter = { followUpOwnerFilter: 'all', selectedFilterUser: null },
-  demoTasks = null
+  demoTasks = null,
+  onOpenBookingSettings
 }) {
   const todayKey = getTodayDateKey();
   const today = new Date();
@@ -212,8 +227,14 @@ export default function CalendarView({
   const lastActiveDayIdxRef = useRef(0);
   const mobileSwipeStartXRef = useRef(null);
   const jumpPickerRef = useRef(null);
+  const bookingPopoverRef = useRef(null);
 
   const [isJumpPickerOpen, setIsJumpPickerOpen] = useState(false);
+  const [isBookingPopoverOpen, setIsBookingPopoverOpen] = useState(false);
+  const [bookingSetup, setBookingSetup] = useState({ profile: null, links: [] });
+  const [bookings, setBookings] = useState([]);
+  const [copiedBookingKey, setCopiedBookingKey] = useState(null);
+  const [confirmCancelBookingId, setConfirmCancelBookingId] = useState(null);
   const [pickerMode, setPickerMode] = useState('days'); // 'days' | 'months'
   const [pickerYear, setPickerYear] = useState(() => today.getFullYear());
   const [pickerMonth, setPickerMonth] = useState(() => today.getMonth());
@@ -235,6 +256,105 @@ export default function CalendarView({
       document.removeEventListener('keydown', handleEsc);
     };
   }, [isJumpPickerOpen]);
+
+  useEffect(() => {
+    if (!isBookingPopoverOpen) return undefined;
+    const handleOutside = (e) => {
+      if (bookingPopoverRef.current && !bookingPopoverRef.current.contains(e.target)) {
+        setIsBookingPopoverOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setIsBookingPopoverOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isBookingPopoverOpen]);
+
+  // Fetch user's booking setup & confirmed bookings + live realtime updates
+  useEffect(() => {
+    if (Array.isArray(demoTasks) || !user?.id || !activeCompanyId) {
+      setBookingSetup({ profile: null, links: [] });
+      setBookings([]);
+      return undefined;
+    }
+
+    let active = true;
+    const loadSetup = () => {
+      fetchMyBookingSetup(user.id, activeCompanyId)
+        .then((res) => {
+          if (active && !res.missingTable) {
+            setBookingSetup({ profile: res.profile, links: res.links });
+          }
+        })
+        .catch(() => {});
+    };
+
+    const loadBookings = () => {
+      fetchCalendarBookings(user.id, activeCompanyId)
+        .then((res) => {
+          if (active && !res.missingTable) {
+            setBookings(res.bookings);
+          }
+        })
+        .catch(() => {});
+    };
+
+    loadSetup();
+    loadBookings();
+    window.addEventListener('crm-booking-setup-updated', loadSetup);
+
+    const channel = supabase
+      .channel(`meeting-bookings-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'meeting_bookings',
+          filter: `user_id=eq.${user.id}`
+        },
+        () => {
+          loadBookings();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      window.removeEventListener('crm-booking-setup-updated', loadSetup);
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id, activeCompanyId, demoTasks]);
+
+  const handleCopyBookingUrl = (url, key) => {
+    try {
+      navigator.clipboard.writeText(url);
+      setCopiedBookingKey(key);
+      setTimeout(() => setCopiedBookingKey((prev) => (prev === key ? null : prev)), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleCancelBooking = async (booking) => {
+    if (!booking?.id || !user?.id) return;
+    setBookings((prev) => prev.filter((b) => b.id !== booking.id));
+    setConfirmCancelBookingId(null);
+    try {
+      await cancelCalendarBooking(booking, user.id);
+    } catch {
+      fetchCalendarBookings(user.id, activeCompanyId)
+        .then((res) => {
+          if (!res.missingTable) setBookings(res.bookings);
+        })
+        .catch(() => {});
+    }
+  };
 
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia
@@ -509,15 +629,24 @@ export default function CalendarView({
     });
   }, [canViewFollowUps, followUps, leads, followUpScope, followUpBadgeFilter, user]);
 
-  // Map dateKey -> { followUps, todos }
+  // Map dateKey -> { followUps, todos, bookings }
   const eventsByDate = useMemo(() => {
     const map = new Map();
     const ensure = (key) => {
-      if (!map.has(key)) map.set(key, { followUps: [], todos: [] });
+      if (!map.has(key)) map.set(key, { followUps: [], todos: [], bookings: [] });
       return map.get(key);
     };
 
+    const bookingFollowUpIds = new Set();
+    bookings.forEach((b) => {
+      if (!b || !b.start_time) return;
+      if (b.follow_up_id) bookingFollowUpIds.add(String(b.follow_up_id));
+      const key = toLocalDateKey(new Date(b.start_time));
+      if (key) ensure(key).bookings.push(b);
+    });
+
     scopedFollowUps.forEach((f) => {
+      if (f?.id && bookingFollowUpIds.has(String(f.id))) return;
       const key = toLocalDateKey(new Date(f.due_date));
       if (key) ensure(key).followUps.push(f);
     });
@@ -529,6 +658,7 @@ export default function CalendarView({
     });
 
     map.forEach((bucket) => {
+      bucket.bookings.sort((a, b) => new Date(a.start_time) - new Date(b.start_time));
       bucket.followUps.sort((a, b) => {
         const ad = a.status === 'completed' ? 1 : 0;
         const bd = b.status === 'completed' ? 1 : 0;
@@ -544,11 +674,12 @@ export default function CalendarView({
     });
 
     return map;
-  }, [scopedFollowUps, tasks]);
+  }, [scopedFollowUps, tasks, bookings]);
 
   const selectedBucket = eventsByDate.get(selectedDateKey) || {
     followUps: [],
-    todos: []
+    todos: [],
+    bookings: []
   };
 
   const nextScheduledDay = useMemo(() => {
@@ -556,7 +687,7 @@ export default function CalendarView({
     let bestCount = 0;
     eventsByDate.forEach((b, key) => {
       if (key <= selectedDateKey) return;
-      const count = b.followUps.length + b.todos.length;
+      const count = b.followUps.length + b.todos.length + b.bookings.length;
       if (count > 0 && (!bestKey || key < bestKey)) {
         bestKey = key;
         bestCount = count;
@@ -592,7 +723,7 @@ export default function CalendarView({
   const nowTopPx = (nowMinutesFromStart / 60) * HOUR_HEIGHT;
 
   const renderAgendaRows = (bucket) => {
-    const total = bucket.followUps.length + bucket.todos.length;
+    const total = bucket.bookings.length + bucket.followUps.length + bucket.todos.length;
     if (total === 0) {
       return (
         <div className="cal-agenda-empty">
@@ -625,6 +756,84 @@ export default function CalendarView({
 
     return (
       <>
+        {bucket.bookings.map((b) => {
+          const isConfirmingCancel = confirmCancelBookingId === b.id;
+          return (
+            <div key={`bk-${b.id}`} className="lead-card-item cal-readonly-card cal-booking-card">
+              <div className="lead-card-header-handle">
+                <div className="lead-card-title-group">
+                  <span className="lead-card-name">{b.guest_name || 'Guest'}</span>
+                </div>
+                <span className="cal-booking-pill">{b.link_title || 'Booking'}</span>
+              </div>
+
+              <div className="lead-card-contact-info">
+                {b.guest_phone && (
+                  <div className="lead-card-contact-row">
+                    <span className="lead-card-field-label">Phone :</span>
+                    <span>{formatPhoneNumber(b.guest_phone)}</span>
+                  </div>
+                )}
+                {b.guest_email && (
+                  <div className="lead-card-contact-row">
+                    <span className="lead-card-field-label">Email :</span>
+                    <span className="lead-card-email-text">{b.guest_email}</span>
+                  </div>
+                )}
+                {b.guest_notes && (
+                  <div className="cal-booking-notes">{b.guest_notes}</div>
+                )}
+              </div>
+
+              <div className="cal-booking-footer">
+                <span className="cal-booking-time">
+                  <Video size={11} strokeWidth={2.2} />
+                  {formatBookingTimeRange(b.start_time, b.end_time)}
+                </span>
+                <div className="cal-booking-actions">
+                  {b.meeting_url && (
+                    <a
+                      href={b.meeting_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="cal-booking-join-btn"
+                    >
+                      Join
+                      <ExternalLink size={10} />
+                    </a>
+                  )}
+                  {isConfirmingCancel ? (
+                    <>
+                      <button
+                        type="button"
+                        className="cal-booking-cancel-confirm"
+                        onClick={() => handleCancelBooking(b)}
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        className="cal-booking-cancel-btn"
+                        onClick={() => setConfirmCancelBookingId(null)}
+                      >
+                        Keep
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="cal-booking-cancel-btn"
+                      onClick={() => setConfirmCancelBookingId(b.id)}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
         {bucket.followUps.map((f) => {
           const lead = resolveLeadForFollowUp(f);
           const leadName = lead?.name || f.lead_name || 'Unnamed Lead';
@@ -766,6 +975,10 @@ export default function CalendarView({
         Overdue To-Do&apos;s
       </span>
       <span className="cal-legend-item">
+        <span className="cal-legend-dot is-booking" />
+        Bookings
+      </span>
+      <span className="cal-legend-item">
         <span className="cal-legend-dot is-completed" />
         Completed
       </span>
@@ -815,10 +1028,31 @@ export default function CalendarView({
             </div>
 
             {days.map((d) => {
-              const bucket = eventsByDate.get(d.dateKey) || { followUps: [] };
+              const bucket = eventsByDate.get(d.dateKey) || { followUps: [], bookings: [] };
               const isToday = d.dateKey === todayKey;
 
               const timedItems = [];
+              (bucket.bookings || []).forEach((b) => {
+                const s = new Date(b.start_time);
+                const e = new Date(b.end_time);
+                const startMin = (s.getHours() - DAY_HOURS[0]) * 60 + s.getMinutes();
+                const durMin = Math.max(20, Math.round((e.getTime() - s.getTime()) / 60000) || 30);
+                const slotHeight = Math.max(28, durMin);
+                const clampedTop = Math.max(
+                  0,
+                  Math.min(DAY_HOURS.length * HOUR_HEIGHT - slotHeight, Math.round(startMin))
+                );
+                timedItems.push({
+                  id: `bk-${b.id}`,
+                  kind: 'booking',
+                  title: b.guest_name || b.link_title || 'Booking',
+                  sub: b.link_title || '',
+                  startTimeMs: s.getTime(),
+                  startLabel: formatTime(b.start_time),
+                  top: clampedTop,
+                  height: slotHeight
+                });
+              });
               bucket.followUps.forEach((f) => {
                 const s = new Date(f.due_date);
                 const startMin = (s.getHours() - DAY_HOURS[0]) * 60 + s.getMinutes();
@@ -1240,6 +1474,113 @@ export default function CalendarView({
               </div>
             )}
 
+            <div className="report-calendar-wrap cal-booking-link-wrap" ref={bookingPopoverRef}>
+              <button
+                type="button"
+                className={`cal-booking-trigger-btn${isBookingPopoverOpen ? ' is-open' : ''}`}
+                onClick={() => {
+                  setIsJumpPickerOpen(false);
+                  setIsBookingPopoverOpen((prev) => !prev);
+                }}
+                aria-label="Booking Links"
+                title="Booking Links"
+                aria-expanded={isBookingPopoverOpen}
+              >
+                <Link2 size={14} />
+                <span className="cal-booking-trigger-label">Booking Links</span>
+              </button>
+
+              {isBookingPopoverOpen && (
+                <div className="cal-booking-popover" role="dialog" aria-label="Booking Links">
+                  <div className="cal-booking-popover-head">
+                    <span>Booking Links</span>
+                  </div>
+                  {bookingSetup.profile?.handle ? (
+                    <div className="cal-booking-popover-list">
+                      <div className="cal-booking-popover-row">
+                        <div className="cal-booking-popover-meta">
+                          <span className="cal-booking-popover-name">All Meetings</span>
+                          <span className="cal-booking-popover-sub">/book/{bookingSetup.profile.handle}</span>
+                        </div>
+                        <div className="cal-booking-popover-btns">
+                          <button
+                            type="button"
+                            className="cal-booking-popover-icon-btn"
+                            title="Copy profile link"
+                            onClick={() => handleCopyBookingUrl(getBookingPublicUrl(bookingSetup.profile.handle), 'prof')}
+                          >
+                            {copiedBookingKey === 'prof' ? <Check size={13} /> : <Copy size={13} />}
+                          </button>
+                          <a
+                            href={getBookingPublicUrl(bookingSetup.profile.handle)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="cal-booking-popover-icon-btn"
+                            title="Open profile page"
+                          >
+                            <ExternalLink size={13} />
+                          </a>
+                        </div>
+                      </div>
+
+                      {bookingSetup.links
+                        .filter((l) => l.is_active !== false)
+                        .map((l) => {
+                          const url = getBookingPublicUrl(bookingSetup.profile.handle, l.slug);
+                          return (
+                            <div key={l.id} className="cal-booking-popover-row">
+                              <div className="cal-booking-popover-meta">
+                                <span className="cal-booking-popover-name">{l.title}</span>
+                                <span className="cal-booking-popover-sub">
+                                  {l.duration_minutes}m · {detectMeetingProvider(l.meeting_url)}
+                                </span>
+                              </div>
+                              <div className="cal-booking-popover-btns">
+                                <button
+                                  type="button"
+                                  className="cal-booking-popover-icon-btn"
+                                  title="Copy booking link"
+                                  onClick={() => handleCopyBookingUrl(url, l.id)}
+                                >
+                                  {copiedBookingKey === l.id ? <Check size={13} /> : <Copy size={13} />}
+                                </button>
+                                <a
+                                  href={url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="cal-booking-popover-icon-btn"
+                                  title="Open booking link"
+                                >
+                                  <ExternalLink size={13} />
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  ) : (
+                    <div className="cal-booking-popover-empty">
+                      No booking links yet. Configure your handle and meeting links in Settings.
+                    </div>
+                  )}
+
+                  {typeof onOpenBookingSettings === 'function' && (
+                    <button
+                      type="button"
+                      className="cal-booking-popover-foot"
+                      onClick={() => {
+                        setIsBookingPopoverOpen(false);
+                        onOpenBookingSettings();
+                      }}
+                    >
+                      <span>{bookingSetup.profile?.handle ? 'Configure in Settings' : 'Set up in Settings'}</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="report-calendar-wrap" ref={jumpPickerRef}>
               <button
                 type="button"
@@ -1274,10 +1615,13 @@ export default function CalendarView({
                 {monthCells.map((cell) => {
                   const bucket = eventsByDate.get(cell.dateKey) || {
                     followUps: [],
-                    todos: []
+                    todos: [],
+                    bookings: []
                   };
                   const isToday = cell.dateKey === todayKey;
                   const isSelected = cell.dateKey === selectedDateKey;
+
+                  const bookingsCount = bucket.bookings.length;
 
                   const overdueFollowUpsCount = bucket.followUps.filter(
                     (f) => f.status !== 'completed' && getFollowUpUrgency(f.due_date) === 'overdue'
@@ -1300,6 +1644,7 @@ export default function CalendarView({
                     bucket.todos.filter((t) => t.completed).length;
 
                   const hasCounts =
+                    bookingsCount > 0 ||
                     overdueFollowUpsCount > 0 ||
                     overdueTodosCount > 0 ||
                     followUpsCount > 0 ||
@@ -1326,6 +1671,14 @@ export default function CalendarView({
                       </div>
                       {hasCounts && (
                         <div className="cal-month-counts">
+                          {bookingsCount > 0 && (
+                            <span
+                              className="cal-count-chip is-booking"
+                              title={`${bookingsCount} ${bookingsCount === 1 ? 'booking' : 'bookings'}`}
+                            >
+                              {bookingsCount}
+                            </span>
+                          )}
                           {overdueFollowUpsCount > 0 && (
                             <span
                               className="cal-count-chip is-overdue"
