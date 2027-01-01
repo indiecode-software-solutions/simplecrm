@@ -32,7 +32,8 @@ import {
   Database,
   CheckCheck,
   Download,
-  ArrowLeft
+  ArrowLeft,
+  ExternalLink
 } from 'lucide-react';
 import EmailIntegrationView from './EmailIntegrationView';
 import WebsiteFormsView from './WebsiteFormsView';
@@ -2103,7 +2104,9 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
       if (accounts.length === 0) {
         setWaFeedback({
           type: 'error',
-          text: 'Connected with Meta, but no WhatsApp numbers were found. Make sure you are an admin of the Meta Business Portfolio that owns the WhatsApp Business Account, approve all requested permissions, and verify the phone number in WhatsApp Manager.'
+          text: 'Connected with Meta, but no WhatsApp numbers were found. Make sure you are an admin of the Meta Business Portfolio that owns the WhatsApp Business Account, approve all requested permissions, and add or verify a phone number in WhatsApp Manager.',
+          actionUrl: 'https://business.facebook.com/latest/whatsapp_manager/phone_numbers',
+          actionLabel: 'Open WhatsApp Manager'
         });
         return;
       }
@@ -3745,7 +3748,29 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
                 ) : (
                   <CheckCircle2 size={16} className="fb-error-icon" />
                 )}
-                <span className="fb-error-text">{waFeedback.text}</span>
+                <span className="fb-error-text">
+                  {waFeedback.text}
+                  {waFeedback.actionUrl && (
+                    <a
+                      href={waFeedback.actionUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        marginLeft: '8px',
+                        fontWeight: 600,
+                        textDecoration: 'underline',
+                        color: 'inherit',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      <span>{waFeedback.actionLabel || 'Open link'}</span>
+                      <ExternalLink size={12} />
+                    </a>
+                  )}
+                </span>
                 <button
                   type="button"
                   className="fb-error-close"
