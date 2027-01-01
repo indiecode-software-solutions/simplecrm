@@ -33,11 +33,13 @@ import {
   CheckCheck,
   Download,
   ArrowLeft,
-  ExternalLink
+  ExternalLink,
+  Table2
 } from 'lucide-react';
 import EmailIntegrationView from './EmailIntegrationView';
 import WebsiteFormsView from './WebsiteFormsView';
 import WebsitePixelView from './WebsitePixelView';
+import GoogleSheetsIntegrationView from './GoogleSheetsIntegrationView';
 import { fetchEmailConfig } from '../lib/email';
 import { supabase } from '../lib/supabase';
 import { getActiveCompanyId, readTenantCache, writeTenantCache, removeTenantCache, readTenantString, writeTenantString } from '../lib/tenant';
@@ -306,6 +308,11 @@ const INTEGRATION_CHANNELS = [
     id: 'website',
     label: 'Website Forms',
     icon: <FileText size={20} strokeWidth={1.75} style={{ flexShrink: 0 }} />
+  },
+  {
+    id: 'sheets',
+    label: 'Google Sheets',
+    icon: <Table2 size={20} strokeWidth={1.75} style={{ flexShrink: 0 }} />
   },
   {
     id: 'pixel',
@@ -594,6 +601,7 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
     whatsapp: false,
     email: false,
     website: false,
+    sheets: false,
     pixel: false
   }));
 
@@ -2453,7 +2461,7 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
     }
   };
 
-  if (isLoading && activeChannel !== 'facebook' && activeChannel !== 'whatsapp' && activeChannel !== 'email' && activeChannel !== 'website' && activeChannel !== 'pixel') {
+  if (isLoading && activeChannel !== 'facebook' && activeChannel !== 'whatsapp' && activeChannel !== 'email' && activeChannel !== 'website' && activeChannel !== 'sheets' && activeChannel !== 'pixel') {
     return (
       <div className="meta-container">
         {/* Mobile Skeleton View (<= 900px) */}
@@ -2470,28 +2478,41 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
         <div className="meta-desktop-full-view">
           {/* Left Vertical Channels Sidebar */}
           <aside className="meta-sidebar-pane" aria-label="Integration Channels">
-            <ul className="meta-sidebar-list">
-              {INTEGRATION_CHANNELS.map((ch) => {
-                const isActive = activeChannel === ch.id;
-                return (
-                  <li key={ch.id}>
-                    <button
-                      type="button"
-                      className={`meta-sidebar-btn ${isActive ? 'active' : ''}`}
-                      onClick={() => setActiveChannel(ch.id)}
-                    >
-                      {ch.icon}
-                      <span>{ch.label}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            {(() => {
+              const activeSkelIdx = INTEGRATION_CHANNELS.findIndex((c) => c.id === activeChannel);
+              return (
+                <ul className="meta-sidebar-list">
+                  <li
+                    className="nav-active-pill"
+                    aria-hidden="true"
+                    style={{
+                      transform: `translateY(${Math.max(0, activeSkelIdx) * 56}px)`,
+                      opacity: activeSkelIdx >= 0 ? 1 : 0
+                    }}
+                  />
+                  {INTEGRATION_CHANNELS.map((ch) => {
+                    const isActive = activeChannel === ch.id;
+                    return (
+                      <li key={ch.id}>
+                        <button
+                          type="button"
+                          className={`meta-sidebar-btn ${isActive ? 'active' : ''}`}
+                          onClick={() => setActiveChannel(ch.id)}
+                        >
+                          {ch.icon}
+                          <span>{ch.label}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              );
+            })()}
           </aside>
 
           {/* Right Content Pane Skeleton */}
-          <div className={`meta-content-pane ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'pixel' ? 'fb-ads-pane' : ''}`}>
-            <div className={`meta-inner ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'pixel' ? 'fb-ads-inner' : ''}`}>
+          <div className={`meta-content-pane ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'sheets' || activeChannel === 'pixel' ? 'fb-ads-pane' : ''}`}>
+            <div className={`meta-inner ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'sheets' || activeChannel === 'pixel' ? 'fb-ads-inner' : ''}`}>
               {/* Master Header Skeleton */}
               <div className="fb-master-header">
                 <div className="fb-master-title-group">
@@ -2642,6 +2663,16 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
       statusLabel: isWebsiteActive ? `${websiteFormsCount} Active` : 'Not Set'
     },
     {
+      id: 'sheets',
+      name: 'Google Sheets',
+      sub: 'Auto-sync rows every 2m',
+      icon: <Table2 size={18} style={{ color: 'var(--status-success-text)' }} />,
+      iconBg: 'var(--status-success-bg)',
+      iconBorder: 'var(--status-success-border)',
+      isConnected: false,
+      statusLabel: 'Configure'
+    },
+    {
       id: 'pixel',
       name: 'Website Pixel',
       sub: 'Real-time activity monitor',
@@ -2761,7 +2792,7 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
         </aside>
 
         {/* Channels Content Pane */}
-        <div className={`meta-content-pane ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'pixel' ? 'fb-ads-pane' : ''}`}>
+        <div className={`meta-content-pane ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'sheets' || activeChannel === 'pixel' ? 'fb-ads-pane' : ''}`}>
           <div
             data-tour={
               activeChannel === 'facebook'
@@ -2772,7 +2803,7 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
                     ? 'admin-email-preview'
                     : undefined
             }
-            className={`meta-inner ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'pixel' ? 'fb-ads-inner' : ''}`}
+            className={`meta-inner ${activeChannel === 'facebook' || activeChannel === 'whatsapp' || activeChannel === 'email' || activeChannel === 'website' || activeChannel === 'sheets' || activeChannel === 'pixel' ? 'fb-ads-inner' : ''}`}
           >
         {activeChannel === 'facebook' && (
           <>
@@ -4031,6 +4062,13 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
         {visitedChannels.website && (
           <div style={{ display: activeChannel === 'website' ? 'block' : 'none', width: '100%' }}>
             <WebsiteFormsView currentUser={currentUser} />
+          </div>
+        )}
+
+        {/* Google Sheets Channel Content (persisted once visited for instant switching) */}
+        {visitedChannels.sheets && (
+          <div style={{ display: activeChannel === 'sheets' ? 'block' : 'none', width: '100%' }}>
+            <GoogleSheetsIntegrationView currentUser={currentUser} isTourDemo={isTourDemo} />
           </div>
         )}
 
