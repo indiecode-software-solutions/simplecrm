@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Copy,
   ExternalLink,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -97,6 +98,156 @@ function SquareSwitch({ checked, onClick, ariaLabel, disabled = false }) {
         }}
       />
     </button>
+  );
+}
+
+function SheetRowMenu({
+  conn,
+  isActive,
+  isSyncing,
+  isOpen,
+  onOpenChange,
+  onSync,
+  onEdit,
+  onDelete
+}) {
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  const [pos, setPos] = useState({ top: 0, right: 0, openUp: false });
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const updatePosition = () => {
+      const btn = triggerRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const menuHeight = 168;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const openUp = spaceBelow < menuHeight + 12 && rect.top > menuHeight;
+      const right = Math.max(12, window.innerWidth - rect.right);
+      setPos({
+        top: openUp ? rect.top - 6 : rect.bottom + 6,
+        right,
+        openUp
+      });
+    };
+
+    updatePosition();
+
+    const handleMouseDown = (e) => {
+      if (triggerRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) {
+        return;
+      }
+      onOpenChange(false);
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        onOpenChange(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleScroll = (e) => {
+      if (menuRef.current?.contains(e.target)) return;
+      onOpenChange(false);
+    };
+
+    const handleResize = () => onOpenChange(false);
+
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleScroll, true);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleScroll, true);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [isOpen, onOpenChange]);
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="sheets-icon-btn"
+        aria-label={`Actions for ${conn.name}`}
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        onClick={() => onOpenChange(!isOpen)}
+      >
+        <MoreHorizontal size={15} />
+      </button>
+
+      {isOpen &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="sheets-action-menu"
+            role="menu"
+            aria-label={`Actions for ${conn.name}`}
+            style={{
+              right: pos.right,
+              top: pos.openUp ? undefined : pos.top,
+              bottom: pos.openUp ? window.innerHeight - pos.top : undefined
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="sheets-action-menu-item"
+              disabled={!isActive || isSyncing}
+              onClick={() => {
+                onOpenChange(false);
+                onSync();
+              }}
+            >
+              <RefreshCw size={13} className={isSyncing ? 'meta-spin' : ''} />
+              <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="sheets-action-menu-item"
+              onClick={() => {
+                onOpenChange(false);
+                onEdit();
+              }}
+            >
+              <Pencil size={13} />
+              <span>Edit Settings</span>
+            </button>
+            <a
+              href={conn.sheet_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              role="menuitem"
+              className="sheets-action-menu-item"
+              onClick={() => onOpenChange(false)}
+            >
+              <ExternalLink size={13} />
+              <span>Open Sheet</span>
+            </a>
+            <div className="sheets-action-menu-divider" />
+            <button
+              type="button"
+              role="menuitem"
+              className="sheets-action-menu-item is-danger"
+              onClick={() => {
+                onOpenChange(false);
+                onDelete();
+              }}
+            >
+              <Trash2 size={13} />
+              <span>Disconnect</span>
+            </button>
+          </div>,
+          document.body
+        )}
+    </>
   );
 }
 
@@ -283,6 +434,7 @@ export default function GoogleSheetsIntegrationView({ currentUser, isTourDemo = 
   // Delete confirmation modal
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState(null);
 
   const loadData = async () => {
     if (isTourDemo || !activeCompanyId) {
@@ -596,20 +748,6 @@ export default function GoogleSheetsIntegrationView({ currentUser, isTourDemo = 
     await loadData();
   };
 
-  const handleUpdatePipeline = async (connId, nextPipeId) => {
-    const normalized = nextPipeId || null;
-    setConnections((prev) => prev.map((c) => (c.id === connId ? { ...c, pipeline_id: normalized } : c)));
-    const { error } = await supabase
-      .from('google_sheet_connections')
-      .update({ pipeline_id: normalized, updated_at: new Date().toISOString() })
-      .eq('id', connId)
-      .eq('company_id', activeCompanyId);
-    if (error) {
-      setFeedback({ type: 'error', text: 'Failed to update target pipeline.' });
-      loadData();
-    }
-  };
-
   const handleToggleActive = async (conn) => {
     const nextActive = conn.is_active === false;
     setConnections((prev) => prev.map((c) => (c.id === conn.id ? { ...c, is_active: nextActive } : c)));
@@ -794,6 +932,7 @@ export default function GoogleSheetsIntegrationView({ currentUser, isTourDemo = 
                 const isActive = conn.is_active !== false;
                 const isSyncing = syncingId === conn.id;
                 const total = Number(conn.total_imported) || 0;
+                const pipelineName = pipelines.find((p) => p.id === conn.pipeline_id)?.name;
                 return (
                   <div
                     key={conn.id}
@@ -817,6 +956,8 @@ export default function GoogleSheetsIntegrationView({ currentUser, isTourDemo = 
                           <ExternalLink size={12} style={{ flexShrink: 0, color: 'var(--ink-muted)' }} />
                         </a>
                         <span className="fb-account-sub">
+                          {!isActive ? 'Paused · ' : ''}
+                          {pipelineName ? `${pipelineName} · ` : ''}
                           {total} lead{total === 1 ? '' : 's'} imported · {formatSyncTime(conn.last_synced_at)}
                         </span>
                         {conn.last_error && (
@@ -826,50 +967,27 @@ export default function GoogleSheetsIntegrationView({ currentUser, isTourDemo = 
                     </div>
 
                     <div className="sheets-row-actions">
-                      {pipelines.length > 0 && (
-                        <div className="sheets-row-pipeline-select">
-                          <SheetsSelect
-                            value={conn.pipeline_id || ''}
-                            onChange={(nextVal) => handleUpdatePipeline(conn.id, nextVal)}
-                            options={pipelineOptions}
-                            placeholder="Select pipeline"
-                            ariaLabel={`Target pipeline for ${conn.name}`}
-                            size="sm"
-                          />
-                        </div>
+                      {isSyncing && (
+                        <span className="sheets-syncing-label">
+                          <RefreshCw size={12} className="meta-spin" />
+                          <span>Syncing...</span>
+                        </span>
                       )}
-                      <button
-                        type="button"
-                        className="fb-btn-secondary fb-btn-sm"
-                        onClick={() => handleSyncOne(conn)}
-                        disabled={isSyncing || !isActive}
-                      >
-                        <RefreshCw size={12} className={isSyncing ? 'meta-spin' : ''} />
-                        <span>{isSyncing ? 'Syncing' : 'Sync Now'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="sheets-icon-btn"
-                        title="Edit column mapping"
-                        aria-label={`Edit ${conn.name}`}
-                        onClick={() => openEditModal(conn)}
-                      >
-                        <Pencil size={13} />
-                      </button>
                       <SquareSwitch
                         checked={isActive}
                         onClick={() => handleToggleActive(conn)}
                         ariaLabel={`Toggle sync for ${conn.name}`}
                       />
-                      <button
-                        type="button"
-                        className="sheets-icon-btn is-danger"
-                        title="Disconnect sheet"
-                        aria-label={`Delete ${conn.name}`}
-                        onClick={() => setDeleteTarget(conn)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      <SheetRowMenu
+                        conn={conn}
+                        isActive={isActive}
+                        isSyncing={isSyncing}
+                        isOpen={openMenuId === conn.id}
+                        onOpenChange={(next) => setOpenMenuId(next ? conn.id : null)}
+                        onSync={() => handleSyncOne(conn)}
+                        onEdit={() => openEditModal(conn)}
+                        onDelete={() => setDeleteTarget(conn)}
+                      />
                     </div>
                   </div>
                 );

@@ -15,11 +15,7 @@ const getOAuthBrokerOrigin = () => {
   }
   if (typeof window !== 'undefined' && window.location?.origin) {
     const host = (window.location.hostname || '').toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === 'simplecrm.capoasis.com'
-    ) {
+    if (host === 'simplecrm.capoasis.com') {
       return window.location.origin;
     }
   }

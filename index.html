@@ -123,6 +123,8 @@
         background-color: #ffffff;
         color: #09090b;
         pointer-events: auto;
+        contain: strict;
+        will-change: opacity, transform;
         opacity: 1;
         transform: scale(1);
         transition: opacity 340ms cubic-bezier(0.22, 1, 0.36, 1), transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -138,6 +140,7 @@
       }
       html.crm-splash-active #root {
         visibility: hidden;
+        content-visibility: hidden;
         pointer-events: none;
       }
       .crm-launch-svg {
@@ -170,6 +173,14 @@
       #crm-launch-splash.is-ready .crm-launch-text {
         opacity: 1;
         animation-play-state: running;
+      }
+      @media (min-width: 769px) {
+        .crm-launch-svg {
+          width: min(62vw, 760px);
+        }
+        .crm-launch-text {
+          stroke-width: 1.05;
+        }
       }
       @keyframes crmDrawStroke {
         to { stroke-dashoffset: 0; }
@@ -248,23 +259,69 @@
           document.documentElement.classList.add('crm-splash-active');
           var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
           var delay = reduced ? 450 : 1750;
+          var mountDelay = reduced ? 0 : 1380;
           var started = false;
+          var exited = false;
+          var appMounted = false;
+          var splashDelayDone = false;
+          var mountResolved = false;
+          var resolveMountGate = function () {};
+          window.__CRM_SPLASH_MOUNT_GATE = new Promise(function (resolve) {
+            resolveMountGate = function () {
+              if (mountResolved) return;
+              mountResolved = true;
+              resolve();
+            };
+          });
+          var safetyMountTimer = setTimeout(resolveMountGate, 2400);
+          var exitFallbackTimer = null;
+          var finishSplash = function () {
+            if (exited) return;
+            exited = true;
+            if (exitFallbackTimer) {
+              clearTimeout(exitFallbackTimer);
+              exitFallbackTimer = null;
+            }
+            document.documentElement.classList.remove('crm-splash-active');
+            el.classList.add('is-exiting');
+            setTimeout(function () {
+              if (el.parentNode) el.parentNode.removeChild(el);
+            }, 360);
+          };
+          window.__CRM_MARK_APP_MOUNTED = function () {
+            appMounted = true;
+            if (splashDelayDone) finishSplash();
+          };
           var startSplash = function () {
             if (started) return;
             started = true;
-            el.classList.add('is-ready');
-            setTimeout(function () {
-              document.documentElement.classList.remove('crm-splash-active');
-              el.classList.add('is-exiting');
+            var begin = function () {
+              el.classList.add('is-ready');
               setTimeout(function () {
-                if (el.parentNode) el.parentNode.removeChild(el);
-              }, 360);
-            }, delay);
+                clearTimeout(safetyMountTimer);
+                resolveMountGate();
+              }, mountDelay);
+              setTimeout(function () {
+                splashDelayDone = true;
+                if (appMounted) {
+                  finishSplash();
+                } else {
+                  exitFallbackTimer = setTimeout(finishSplash, 1200);
+                }
+              }, delay);
+            };
+            if (typeof window.requestAnimationFrame === 'function') {
+              window.requestAnimationFrame(function () {
+                window.requestAnimationFrame(begin);
+              });
+            } else {
+              begin();
+            }
           };
           if (reduced || !document.fonts || typeof document.fonts.load !== 'function') {
             startSplash();
           } else {
-            var fontFallback = setTimeout(startSplash, 300);
+            var fontFallback = setTimeout(startSplash, 700);
             document.fonts.load('500 64px Poppins').then(function () {
               clearTimeout(fontFallback);
               startSplash();
@@ -274,6 +331,7 @@
             });
           }
         } catch (e) {
+          if (typeof resolveMountGate === 'function') resolveMountGate();
           document.documentElement.classList.remove('crm-splash-active');
           if (el.parentNode) el.parentNode.removeChild(el);
         }

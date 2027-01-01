@@ -14,7 +14,20 @@ if (/^\/book\/[^/]+/.test(path)) {
     );
   });
 } else {
-  import('./bootstrapCrm.jsx').then(({ mountCrmApp }) => {
-    mountCrmApp(rootEl);
+  const mountGate = window.__CRM_SPLASH_MOUNT_GATE || Promise.resolve();
+  Promise.resolve(mountGate).then(() => {
+    import('./bootstrapCrm.jsx')
+      .then(({ mountCrmApp }) => {
+        mountCrmApp(rootEl);
+        if (typeof window.__CRM_MARK_APP_MOUNTED === 'function') {
+          window.__CRM_MARK_APP_MOUNTED();
+        }
+      })
+      .catch((err) => {
+        if (typeof window.__CRM_MARK_APP_MOUNTED === 'function') {
+          window.__CRM_MARK_APP_MOUNTED();
+        }
+        throw err;
+      });
   });
 }
