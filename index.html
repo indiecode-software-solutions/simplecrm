@@ -120,7 +120,7 @@
         align-items: center;
         justify-content: center;
         padding: 24px;
-        background-color: #ffffff;
+        background-color: #f8f8ff;
         color: #09090b;
         pointer-events: auto;
         contain: strict;
@@ -149,13 +149,14 @@
         overflow: visible;
         display: block;
       }
-      .crm-launch-text {
+      .crm-launch-font {
         font-family: 'Poppins', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
         font-size: 64px;
         font-weight: 500;
         letter-spacing: -0.025em;
-        fill: currentColor;
-        fill-opacity: 0;
+      }
+      .crm-launch-text {
+        fill: none;
         stroke: currentColor;
         stroke-width: 1.25;
         stroke-linecap: round;
@@ -165,13 +166,40 @@
         stroke-dashoffset: 320;
         opacity: 0;
         animation:
-          crmDrawStroke 1.35s cubic-bezier(0.37, 0, 0.2, 1) forwards,
-          crmFillInk 0.48s ease-out 1.05s forwards,
-          crmFadeStroke 0.42s ease-out 1.18s forwards;
+          crmDrawStroke 0.95s cubic-bezier(0.37, 0, 0.2, 1) forwards,
+          crmFadeStroke 0.35s ease-out 1.62s forwards;
+        animation-play-state: paused;
+      }
+      .crm-water-group {
+        opacity: 0;
+      }
+      #crm-launch-splash.is-ready .crm-water-group {
+        opacity: 1;
+      }
+      .crm-water-rise {
+        transform: translateY(84px);
+        animation: crmWaterRise 1.15s cubic-bezier(0.45, 0.05, 0.2, 1) 0.62s forwards;
+        animation-play-state: paused;
+      }
+      .crm-water-wave {
+        fill: currentColor;
+        animation-play-state: paused;
+      }
+      .crm-water-wave-front {
+        animation: crmWaveFlow 0.68s linear infinite;
+        animation-play-state: paused;
+      }
+      .crm-water-wave-back {
+        opacity: 0.38;
+        animation: crmWaveFlowBack 0.95s linear infinite;
         animation-play-state: paused;
       }
       #crm-launch-splash.is-ready .crm-launch-text {
         opacity: 1;
+        animation-play-state: running;
+      }
+      #crm-launch-splash.is-ready .crm-water-rise,
+      #crm-launch-splash.is-ready .crm-water-wave {
         animation-play-state: running;
       }
       @media (min-width: 769px) {
@@ -185,17 +213,37 @@
       @keyframes crmDrawStroke {
         to { stroke-dashoffset: 0; }
       }
-      @keyframes crmFillInk {
-        to { fill-opacity: 1; }
+      @keyframes crmWaterRise {
+        0%   { transform: translateY(84px); }
+        24%  { transform: translateY(58px); }
+        48%  { transform: translateY(45px); }
+        76%  { transform: translateY(14px); }
+        100% { transform: translateY(-14px); }
+      }
+      @keyframes crmWaveFlow {
+        from { transform: translateX(0); }
+        to { transform: translateX(-140px); }
+      }
+      @keyframes crmWaveFlowBack {
+        from { transform: translateX(-160px); }
+        to { transform: translateX(0); }
       }
       @keyframes crmFadeStroke {
         to { stroke-opacity: 0; }
       }
       @media (prefers-reduced-motion: reduce) {
-        .crm-launch-text {
+        .crm-water-group {
           opacity: 1;
-          fill-opacity: 1;
-          stroke-opacity: 0;
+        }
+        .crm-water-rise {
+          transform: translateY(-14px);
+          animation: none;
+        }
+        .crm-water-wave {
+          animation: none;
+        }
+        .crm-launch-text {
+          opacity: 0;
           animation: none;
         }
       }
@@ -235,7 +283,18 @@
   <body>
     <div id="crm-launch-splash" aria-hidden="true">
       <svg viewBox="0 0 460 100" class="crm-launch-svg">
-        <text x="50%" y="50%" dy="0.34em" text-anchor="middle" class="crm-launch-text">simplecrm</text>
+        <defs>
+          <clipPath id="crm-text-clip">
+            <text x="50%" y="50%" dy="0.34em" text-anchor="middle" class="crm-launch-font">simplecrm</text>
+          </clipPath>
+        </defs>
+        <g clip-path="url(#crm-text-clip)" class="crm-water-group">
+          <g class="crm-water-rise">
+            <path class="crm-water-wave crm-water-wave-back" d="M 0 18 Q 40 0 80 18 T 160 18 T 240 18 T 320 18 T 400 18 T 480 18 T 560 18 T 640 18 T 720 18 T 800 18 T 880 18 T 960 18 V 150 H 0 Z" />
+            <path class="crm-water-wave crm-water-wave-front" d="M 0 20 Q 35 2 70 20 T 140 20 T 210 20 T 280 20 T 350 20 T 420 20 T 490 20 T 560 20 T 630 20 T 700 20 T 770 20 T 840 20 T 910 20 T 980 20 V 150 H 0 Z" />
+          </g>
+        </g>
+        <text x="50%" y="50%" dy="0.34em" text-anchor="middle" class="crm-launch-font crm-launch-text">simplecrm</text>
       </svg>
     </div>
     <script>
@@ -258,8 +317,8 @@
           }
           document.documentElement.classList.add('crm-splash-active');
           var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-          var delay = reduced ? 450 : 1750;
-          var mountDelay = reduced ? 0 : 1380;
+          var delay = reduced ? 450 : 2100;
+          var mountDelay = reduced ? 0 : 1750;
           var started = false;
           var exited = false;
           var appMounted = false;
@@ -273,7 +332,7 @@
               resolve();
             };
           });
-          var safetyMountTimer = setTimeout(resolveMountGate, 2400);
+          var safetyMountTimer = setTimeout(resolveMountGate, 2700);
           var exitFallbackTimer = null;
           var finishSplash = function () {
             if (exited) return;
