@@ -157,19 +157,33 @@
   top: 100%;
   right: 0;
   width: max-content;
-  min-width: max(100%, 210px);
-  max-width: min(360px, calc(100vw - 24px));
+  min-width: max(100%, 240px);
+  max-width: min(300px, calc(100vw - 24px));
   background-color: var(--dropdown-bg);
-  border: 1px solid var(--dropdown-border);
-  border-radius: 0 0 10px 10px;
-  box-shadow: var(--dropdown-shadow);
+  border-top: none;
+  border-right: none;
+  border-left: var(--border-main-section);
+  border-bottom: var(--border-main-section);
+  border-radius: 0 0 0 10px;
+  box-shadow: none;
   padding: 0;
   gap: 0;
   overflow: hidden;
   z-index: 100;
   display: flex;
   flex-direction: column;
-  animation: dropdownFadeIn 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: dropdownSlideFromRight 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes dropdownSlideFromRight {
+  from {
+    opacity: 0;
+    transform: translateX(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .dropdown-user-header {
@@ -202,6 +216,239 @@
   text-overflow: ellipsis;
 }
 
+.dropdown-account-item.is-active {
+  background-color: var(--bg-chrome);
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-chrome-sep);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  user-select: none;
+}
+
+.dropdown-account-top-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+}
+
+.dropdown-account-name {
+  font-size: 12.5px;
+  font-weight: var(--font-weight-medium);
+  color: var(--dropdown-item-text);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.dropdown-account-item.is-active .dropdown-account-name {
+  font-weight: var(--font-weight-semibold);
+}
+
+.dropdown-account-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.dropdown-account-company {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dropdown-header-text);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 110px;
+}
+
+.dropdown-account-email {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--dropdown-header-text);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+
+.dropdown-menu-group {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.dropdown-accounts-list {
+  max-height: 180px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.dropdown-account-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 9px 12px;
+  border: none;
+  border-bottom: 1px solid var(--border-chrome-sep);
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  color: var(--dropdown-item-text);
+  font-family: inherit;
+  transition: background-color 0.12s ease;
+}
+
+.dropdown-account-btn:hover:not(:disabled) {
+  background-color: var(--dropdown-item-hover-bg);
+}
+
+.dropdown-account-btn:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.dropdown-account-spin {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.add-account-remove-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--status-danger-text, #dc2626);
+  cursor: pointer;
+}
+
+.add-account-remove-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.add-account-remove-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Add / Reconnect Account Modal */
+.add-account-modal {
+  max-width: 640px;
+  width: calc(100vw - 32px);
+}
+
+.add-account-modal .lead-create-modal-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.add-account-modal .lead-properties-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.add-account-modal .lead-admin-panel {
+  flex-shrink: 0;
+}
+
+.add-account-pwd-wrap {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.add-account-pwd-input {
+  padding-right: 36px;
+}
+
+.add-account-pwd-toggle {
+  position: absolute;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted-gray);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.add-account-pwd-toggle:hover {
+  color: var(--ink-heading);
+  background: var(--surface-subtle);
+}
+
+.add-account-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-heading);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+
+.add-account-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--status-danger-text, #dc2626);
+  background: var(--status-danger-bg, #fef2f2);
+  border: 1px solid var(--status-danger-border, #fecaca);
+  flex-shrink: 0;
+}
+
+.add-account-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.add-account-submit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.add-account-submit-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .dropdown-divider {
   display: none;
 }
@@ -215,8 +462,9 @@
   gap: 9px;
   padding: 0 12px;
   border: none;
+  border-bottom: 1px solid var(--border-chrome-sep);
   border-radius: 0;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: var(--font-weight-medium);
   letter-spacing: -0.01em;
   color: var(--dropdown-item-text);
@@ -227,13 +475,23 @@
   white-space: nowrap;
 }
 
-.dropdown-signout-btn + .dropdown-signout-btn {
-  border-top: 1px solid var(--dropdown-divider);
-}
-
 .dropdown-signout-btn:hover {
   background-color: var(--dropdown-item-hover-bg);
   color: var(--dropdown-item-hover-text);
+}
+
+.header-user-dropdown .dropdown-menu-group:last-child .dropdown-signout-btn:last-child {
+  border-bottom: none;
+}
+
+.dropdown-signout-btn.is-danger {
+  color: var(--status-danger-text, #dc2626);
+  background-color: var(--status-danger-bg, rgba(220, 38, 38, 0.05));
+}
+
+.dropdown-signout-btn.is-danger:hover {
+  color: var(--status-danger-text-strong, #b91c1c);
+  background-color: var(--status-danger-bg-strong, rgba(220, 38, 38, 0.11));
 }
 
 /* Three-Column Workspace Area (Fixed Screen Height) */

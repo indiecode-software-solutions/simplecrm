@@ -11,8 +11,11 @@ import SecurityUpgradeModal from './components/common/SecurityUpgradeModal';
 import MemberTrialSurveyView from './components/billing/MemberTrialSurveyView';
 import MasterAdminRoot from './components/master/MasterAdminRoot';
 import AppUpdateGate from './components/common/AppUpdateGate';
-import { fetchAuthenticatedProfile, clearAuthSessionStorage, setActiveCompanyCache } from './lib/auth';
-import { attachSupabaseSession } from './lib/supabase';
+import AddAccountModal from './components/common/AddAccountModal';
+import { fetchAuthenticatedProfile, clearAuthSessionStorage, setActiveCompanyCache, syncCurrentAccountToVault } from './lib/auth';
+import { getSavedAccounts, upsertSavedAccount, removeSavedAccount } from './lib/accountSwitcher';
+import { attachSupabaseSession, supabase } from './lib/supabase';
+import { unregisterMobilePushToken } from './lib/mobileNotifications';
 import { consumeSupportHandoff } from './lib/masterAdmin';
 import { getActiveCompany } from './lib/tenant';
 import { isCompanyAccessLocked } from './lib/billing';
@@ -57,6 +60,14 @@ export default function App() {
   });
 
   const [activeCompany, setActiveCompany] = useState(() => getActiveCompany());
+  const [savedAccounts, setSavedAccounts] = useState(() => getSavedAccounts());
+  const [switchingAccountId, setSwitchingAccountId] = useState(null);
+  const [addAccountModal, setAddAccountModal] = useState({
+    isOpen: false,
+    initialEmail: '',
+    notice: '',
+    userId: null
+  });
   const [prefillLoginEmail, setPrefillLoginEmail] = useState('');
   const [showSecurityUpgrade, setShowSecurityUpgrade] = useState(false);
   const [isAttachingSupportHandoff, setIsAttachingSupportHandoff] = useState(() => {
@@ -79,6 +90,16 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   };
+
+  useEffect(() => {
+    const syncAccounts = () => setSavedAccounts(getSavedAccounts());
+    window.addEventListener('crm-accounts-changed', syncAccounts);
+    window.addEventListener('storage', syncAccounts);
+    return () => {
+      window.removeEventListener('crm-accounts-changed', syncAccounts);
+      window.removeEventListener('storage', syncAccounts);
+    };
+  }, []);
 
   useEffect(() => {
     const handleLocationChange = () => {
@@ -109,6 +130,18 @@ export default function App() {
     } catch (e) {
       console.warn('Could not save session to localStorage:', e);
     }
+    if (authMeta.session?.access_token && authMeta.session?.refresh_token) {
+      upsertSavedAccount({
+        user,
+        company: nextCompany,
+        session: {
+          access_token: authMeta.session.access_token,
+          refresh_token: authMeta.session.refresh_token
+        }
+      });
+    } else {
+      syncCurrentAccountToVault(user, nextCompany);
+    }
 
     // Prompt users who must change a temporary password or do not have a password configured yet
     const isPasswordMissing = !user.is_secured && !user.password_hash;
@@ -126,7 +159,166 @@ export default function App() {
     }
   };
 
+  const applySwitchedSession = async (nextUser, nextCompany, nextSession) => {
+    try {
+      supabase.removeAllChannels();
+    } catch {}
+    clearActiveBranding();
+    const resolvedCompany = nextCompany || (nextUser?.company_id ? { id: nextUser.company_id } : null);
+    if (resolvedCompany) {
+      setActiveCompanyCache(resolvedCompany);
+    }
+    try {
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextUser));
+    } catch {}
+    upsertSavedAccount({
+      user: nextUser,
+      company: resolvedCompany,
+      session: nextSession
+        ? {
+            access_token: nextSession.access_token,
+            refresh_token: nextSession.refresh_token
+          }
+        : null
+    });
+    setActiveCompany(resolvedCompany || null);
+    setCurrentUser(nextUser);
+    setShowSecurityUpgrade(false);
+    navigateTo('/dashboard');
+  };
+
+  const handleSwitchAccount = async (targetUserId) => {
+    const targetId = String(targetUserId || '');
+    if (!targetId || targetId === String(currentUser?.id) || switchingAccountId) return;
+
+    setSwitchingAccountId(targetId);
+    let prevSession = null;
+
+    try {
+      const { data: prevSessData } = await supabase.auth.getSession();
+      prevSession = prevSessData?.session || null;
+      if (currentUser) {
+        await syncCurrentAccountToVault(currentUser, activeCompany || getActiveCompany());
+      }
+
+      const target = getSavedAccounts().find((acc) => acc.userId === targetId);
+      if (!target || !target.session?.refresh_token) {
+        setAddAccountModal({
+          isOpen: true,
+          initialEmail: target?.email || '',
+          notice: 'Session expired — enter password to reconnect this account.',
+          userId: target?.userId || targetId
+        });
+        return;
+      }
+
+      try {
+        await unregisterMobilePushToken();
+      } catch {}
+
+      const { data: attached, error: attachErr } = await attachSupabaseSession(target.session);
+      if (attachErr || !attached?.session?.access_token) {
+        if (prevSession?.access_token && prevSession?.refresh_token) {
+          await attachSupabaseSession(prevSession);
+        }
+        setAddAccountModal({
+          isOpen: true,
+          initialEmail: target.email,
+          notice: 'Session expired — enter password to reconnect this account.',
+          userId: target.userId
+        });
+        return;
+      }
+
+      const freshSession = {
+        access_token: attached.session.access_token,
+        refresh_token: attached.session.refresh_token
+      };
+
+      upsertSavedAccount({
+        user: target.user || { id: target.userId, email: target.email, name: target.name, role: target.role, company_id: target.companyId },
+        company: target.company,
+        session: freshSession
+      });
+
+      const profileRes = await fetchAuthenticatedProfile();
+      if (!profileRes.success || !profileRes.user) {
+        if (prevSession?.access_token && prevSession?.refresh_token) {
+          await attachSupabaseSession(prevSession);
+        }
+        setAddAccountModal({
+          isOpen: true,
+          initialEmail: target.email,
+          notice: 'Please sign in again to refresh this account.',
+          userId: target.userId
+        });
+        return;
+      }
+
+      await applySwitchedSession(
+        profileRes.user,
+        profileRes.company || target.company,
+        freshSession
+      );
+    } catch (err) {
+      console.warn('[AccountSwitcher] Failed switching account:', err);
+      if (prevSession?.access_token && prevSession?.refresh_token) {
+        try {
+          await attachSupabaseSession(prevSession);
+        } catch {}
+      }
+    } finally {
+      setSwitchingAccountId(null);
+    }
+  };
+
+  const handleAddAccountSuccess = (newUser, authMeta = {}) => {
+    try {
+      supabase.removeAllChannels();
+    } catch {}
+    clearActiveBranding();
+    handleLoginSuccess(newUser, authMeta);
+    setAddAccountModal({ isOpen: false, initialEmail: '', notice: '', userId: null });
+  };
+
+  const handleRemoveSavedAccount = (userId) => {
+    removeSavedAccount(userId);
+  };
+
   const handleLogout = async () => {
+    const departingId = currentUser?.id ? String(currentUser.id) : null;
+    if (departingId) {
+      removeSavedAccount(departingId);
+    }
+
+    const remaining = getSavedAccounts().filter(
+      (acc) => acc.userId !== departingId && acc.session?.refresh_token
+    );
+
+    if (remaining.length > 0) {
+      const fallback = remaining[0];
+      try {
+        const { data: attached, error: attachErr } = await attachSupabaseSession(fallback.session);
+        if (!attachErr && attached?.session?.access_token) {
+          const freshSession = {
+            access_token: attached.session.access_token,
+            refresh_token: attached.session.refresh_token
+          };
+          const profileRes = await fetchAuthenticatedProfile();
+          if (profileRes.success && profileRes.user) {
+            await applySwitchedSession(
+              profileRes.user,
+              profileRes.company || fallback.company,
+              freshSession
+            );
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn('[AccountSwitcher] Fallback switch on logout failed:', err);
+      }
+    }
+
     setCurrentUser(null);
     setActiveCompany(null);
     setShowSecurityUpgrade(false);
@@ -259,6 +451,7 @@ export default function App() {
           try {
             localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(res.user));
           } catch {}
+          syncCurrentAccountToVault(res.user, res.company || activeCompany || getActiveCompany());
         }
       } catch (err) {
         console.warn('Error verifying session user:', err);
@@ -345,27 +538,54 @@ export default function App() {
     if (isPortalMode) {
       if (currentUser) {
         return (
-          <DashboardView
-            currentUser={currentUser}
-            company={activeCompany || getActiveCompany()}
-            onCompanyUpdated={(updatedCompany) => {
-              if (updatedCompany) {
-                setActiveCompanyCache(updatedCompany);
-                setActiveCompany(updatedCompany);
-              }
-            }}
-            onUserUpdated={(updatedUser) => {
-              if (!updatedUser) return;
-              setCurrentUser((prev) => {
-                const merged = prev ? { ...prev, ...updatedUser } : updatedUser;
+          <>
+            <DashboardView
+              key={currentUser.id}
+              currentUser={currentUser}
+              company={activeCompany || getActiveCompany()}
+              savedAccounts={savedAccounts}
+              switchingAccountId={switchingAccountId}
+              onSwitchAccount={handleSwitchAccount}
+              onOpenAddAccount={() => setAddAccountModal({ isOpen: true, initialEmail: '', notice: '', userId: null })}
+              onCompanyUpdated={(updatedCompany) => {
+                if (updatedCompany) {
+                  setActiveCompanyCache(updatedCompany);
+                  setActiveCompany(updatedCompany);
+                  upsertSavedAccount({ user: currentUser, company: updatedCompany });
+                }
+              }}
+              onUserUpdated={(updatedUser) => {
+                if (!updatedUser) return;
+                setCurrentUser((prev) => {
+                  const merged = prev ? { ...prev, ...updatedUser } : updatedUser;
+                  try {
+                    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(merged));
+                  } catch {}
+                  upsertSavedAccount({ user: merged, company: activeCompany || getActiveCompany() });
+                  return merged;
+                });
+              }}
+              onLogout={handleLogout}
+            />
+            <AddAccountModal
+              isOpen={addAccountModal.isOpen}
+              initialEmail={addAccountModal.initialEmail}
+              notice={addAccountModal.notice}
+              onClose={() => setAddAccountModal({ isOpen: false, initialEmail: '', notice: '', userId: null })}
+              onBeforeLogin={async () => {
+                await syncCurrentAccountToVault(currentUser, activeCompany || getActiveCompany());
                 try {
-                  localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(merged));
+                  await unregisterMobilePushToken();
                 } catch {}
-                return merged;
-              });
-            }}
-            onLogout={handleLogout}
-          />
+              }}
+              onSuccess={handleAddAccountSuccess}
+              onRemoveAccount={
+                addAccountModal.userId
+                  ? () => handleRemoveSavedAccount(addAccountModal.userId)
+                  : undefined
+              }
+            />
+          </>
         );
       }
       return (
@@ -440,14 +660,20 @@ export default function App() {
     return (
       <>
         <DashboardView
+          key={currentUser.id}
           currentUser={currentUser}
           company={effectiveCompany}
+          savedAccounts={savedAccounts}
+          switchingAccountId={switchingAccountId}
+          onSwitchAccount={handleSwitchAccount}
+          onOpenAddAccount={() => setAddAccountModal({ isOpen: true, initialEmail: '', notice: '', userId: null })}
           isConversionMode={isLocked && isAdminOrBillingUser}
           isSecurityUpgradeOpen={showSecurityUpgrade}
           onCompanyUpdated={(updatedCompany) => {
             if (updatedCompany) {
               setActiveCompanyCache(updatedCompany);
               setActiveCompany(updatedCompany);
+              upsertSavedAccount({ user: currentUser, company: updatedCompany });
             }
           }}
           onUserUpdated={(updatedUser) => {
@@ -457,10 +683,29 @@ export default function App() {
               try {
                 localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(merged));
               } catch {}
+              upsertSavedAccount({ user: merged, company: effectiveCompany });
               return merged;
             });
           }}
           onLogout={handleLogout}
+        />
+        <AddAccountModal
+          isOpen={addAccountModal.isOpen}
+          initialEmail={addAccountModal.initialEmail}
+          notice={addAccountModal.notice}
+          onClose={() => setAddAccountModal({ isOpen: false, initialEmail: '', notice: '', userId: null })}
+          onBeforeLogin={async () => {
+            await syncCurrentAccountToVault(currentUser, effectiveCompany);
+            try {
+              await unregisterMobilePushToken();
+            } catch {}
+          }}
+          onSuccess={handleAddAccountSuccess}
+          onRemoveAccount={
+            addAccountModal.userId
+              ? () => handleRemoveSavedAccount(addAccountModal.userId)
+              : undefined
+          }
         />
         <SecurityUpgradeModal
           isOpen={showSecurityUpgrade}

@@ -1,4 +1,5 @@
 import { attachSupabaseSession, clearSupabaseSession, supabase } from './supabase.js';
+import { upsertSavedAccount } from './accountSwitcher.js';
 import {
   ACTIVE_COMPANY_STORAGE_KEY,
   clearTenantCaches,
@@ -8,6 +9,31 @@ import {
 } from './tenant.js';
 
 export { ACTIVE_COMPANY_STORAGE_KEY, clearTenantCaches, getActiveCompany, getActiveCompanyId, setActiveCompanyCache };
+
+/**
+ * Snapshots the active Supabase session into the multi-account local vault
+ * when it belongs to the provided CRM user.
+ */
+export async function syncCurrentAccountToVault(user, company = null) {
+  if (!user?.id || !user?.email) return;
+  try {
+    const { data: sessData } = await supabase.auth.getSession();
+    const session = sessData?.session;
+    if (!session?.access_token || !session?.refresh_token) return;
+    const tokenCrmUserId = session.user?.app_metadata?.crm_user_id;
+    if (tokenCrmUserId && String(tokenCrmUserId) !== String(user.id)) return;
+    upsertSavedAccount({
+      user,
+      company,
+      session: {
+        access_token: session.access_token,
+        refresh_token: session.refresh_token
+      }
+    });
+  } catch {
+    // ignore storage/session errors
+  }
+}
 
 /**
  * Clears auth, company, and tenant browser caches cleanly on logout.

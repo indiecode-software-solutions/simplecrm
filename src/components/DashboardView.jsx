@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   BarChart3,
   UserCheck,
+  UserPlus,
   Briefcase,
   Users,
   Calendar,
@@ -148,7 +149,11 @@ export default function DashboardView({
   onCompanyUpdated,
   onUserUpdated,
   isConversionMode = false,
-  isSecurityUpgradeOpen = false
+  isSecurityUpgradeOpen = false,
+  savedAccounts = [],
+  switchingAccountId = null,
+  onSwitchAccount,
+  onOpenAddAccount
 }) {
   const user = currentUser || {
     name: 'Admin',
@@ -2572,7 +2577,7 @@ export default function DashboardView({
                   <button
                     type="button"
                     data-tour="header-user-menu"
-                    className="header-user-name-btn"
+                    className={`header-user-name-btn${showUserMenu ? ' is-open' : ''}`}
                     aria-label={user.name || 'Account menu'}
                     title={user.name || undefined}
                     onClick={() => setShowUserMenu(!showUserMenu)}
@@ -2584,39 +2589,100 @@ export default function DashboardView({
                     <ChevronDown size={14} strokeWidth={1.75} className={`user-chevron ${showUserMenu ? 'open' : ''}`} />
                   </button>
 
-                  {showUserMenu && (
-                    <div className="header-user-dropdown" role="menu">
-                      <div className="dropdown-user-header">
-                        {user.name && <div className="dropdown-user-name">{user.name}</div>}
-                        <div className="dropdown-user-email">{user.email}</div>
+                  {showUserMenu && (() => {
+                    const otherAccounts = Array.isArray(savedAccounts)
+                      ? savedAccounts.filter((acc) => String(acc.userId) !== String(user?.id))
+                      : [];
+                    return (
+                      <div className="header-user-dropdown" role="menu">
+                        <div className="dropdown-account-item is-active">
+                          <div className="dropdown-account-top-row">
+                            <span className="dropdown-account-name">
+                              {activeCompanyMeta?.name || user.name || user.email}
+                            </span>
+                          </div>
+                          <div className="dropdown-account-email">{user.email}</div>
+                        </div>
+
+                        {(otherAccounts.length > 0 || typeof onOpenAddAccount === 'function') && (
+                          <div className="dropdown-menu-group">
+                            {otherAccounts.length > 0 && (
+                              <div className="dropdown-accounts-list">
+                                {otherAccounts.map((acc) => {
+                                  const isSwitching = String(switchingAccountId) === String(acc.userId);
+                                  return (
+                                    <button
+                                      key={acc.userId}
+                                      type="button"
+                                      role="menuitem"
+                                      className="dropdown-account-btn"
+                                      disabled={Boolean(switchingAccountId)}
+                                      onClick={() => {
+                                        if (typeof onSwitchAccount === 'function') {
+                                          onSwitchAccount(acc.userId);
+                                        }
+                                      }}
+                                    >
+                                      <div className="dropdown-account-top-row">
+                                        <span className="dropdown-account-name">
+                                          {acc.companyName || acc.name || acc.email}
+                                        </span>
+                                        {isSwitching && (
+                                          <RefreshCw size={12} strokeWidth={2} className="meta-spin dropdown-account-spin" />
+                                        )}
+                                      </div>
+                                      <div className="dropdown-account-email">{acc.email}</div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            {typeof onOpenAddAccount === 'function' && (
+                              <button
+                                type="button"
+                                className="dropdown-signout-btn"
+                                onClick={() => {
+                                  setShowUserMenu(false);
+                                  onOpenAddAccount();
+                                }}
+                                role="menuitem"
+                              >
+                                <UserPlus size={14} strokeWidth={1.75} />
+                                <span>Add Account</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="dropdown-menu-group">
+                          {isDesktopTourEligible && (
+                            <button
+                              type="button"
+                              className="dropdown-signout-btn"
+                              onClick={startGuidedTour}
+                              role="menuitem"
+                            >
+                              <Compass size={14} strokeWidth={1.75} />
+                              <span>Guided Tour</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="dropdown-signout-btn is-danger"
+                            onClick={async () => {
+                              setShowUserMenu(false);
+                              await unregisterMobilePushToken();
+                              onLogout();
+                            }}
+                            role="menuitem"
+                          >
+                            <LogOut size={14} strokeWidth={1.75} />
+                            <span>Sign Out</span>
+                          </button>
+                        </div>
                       </div>
-                      <div className="dropdown-divider" />
-                      {isDesktopTourEligible && (
-                        <button
-                          type="button"
-                          className="dropdown-signout-btn"
-                          onClick={startGuidedTour}
-                          role="menuitem"
-                        >
-                          <Compass size={14} strokeWidth={1.75} />
-                          <span>Guided Tour</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="dropdown-signout-btn"
-                        onClick={async () => {
-                          setShowUserMenu(false);
-                          await unregisterMobilePushToken();
-                          onLogout();
-                        }}
-                        role="menuitem"
-                      >
-                        <LogOut size={14} strokeWidth={1.75} />
-                        <span>Sign Out</span>
-                      </button>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </>
               );
             })()}

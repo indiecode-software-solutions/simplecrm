@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { updateSavedAccountSession } from './accountSwitcher.js';
 
 const getEnvVar = (name) => {
   if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env[name]) {
@@ -31,6 +32,13 @@ supabase.auth.onAuthStateChange((_event, session) => {
   try {
     if (session?.access_token) {
       supabase.realtime.setAuth(session.access_token);
+      const crmUserId = session?.user?.app_metadata?.crm_user_id;
+      if (crmUserId && session?.refresh_token) {
+        updateSavedAccountSession(crmUserId, {
+          access_token: session.access_token,
+          refresh_token: session.refresh_token
+        });
+      }
     } else {
       supabase.realtime.setAuth(null);
     }

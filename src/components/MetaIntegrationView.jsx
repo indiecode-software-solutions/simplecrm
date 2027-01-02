@@ -669,6 +669,7 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
   // WhatsApp Test Message Modal
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
   const [emailConfig, setEmailConfig] = useState(null);
+  const [googleSheetConnections, setGoogleSheetConnections] = useState([]);
   const [testRecipientPhone, setTestRecipientPhone] = useState('');
   const [testLeadName, setTestLeadName] = useState(() => currentUser?.name || currentUser?.full_name || 'Admin');
   const [testTemplateName, setTestTemplateName] = useState('');
@@ -1075,15 +1076,32 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
       }
     };
 
+    const fetchGoogleSheets = async () => {
+      if (!companyId) return;
+      try {
+        const { data, error } = await supabase
+          .from('google_sheet_connections')
+          .select('id, name, is_active')
+          .eq('company_id', companyId)
+          .order('created_at', { ascending: false });
+        if (!error && Array.isArray(data) && isMounted) {
+          setGoogleSheetConnections(data);
+        }
+      } catch {
+        // ignore if table not deployed
+      }
+    };
+
     fetchConfig();
     fetchConnectedForms();
     fetchPipelines();
     fetchUsers();
+    fetchGoogleSheets();
     fetchEmailConfig().then(cfg => {
       if (cfg && isMounted) setEmailConfig(cfg);
     }).catch(() => {});
 
-    // Subscribe to realtime updates for connected_forms
+    // Subscribe to realtime updates for connected_forms and google_sheet_connections
     const formsChannel = supabase
       .channel('connected-forms-realtime')
       .on(
@@ -1091,6 +1109,13 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
         { event: '*', schema: 'public', table: 'connected_forms', filter: `company_id=eq.${companyId}` },
         () => {
           fetchConnectedForms();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'google_sheet_connections', filter: `company_id=eq.${companyId}` },
+        () => {
+          fetchGoogleSheets();
         }
       )
       .subscribe();
@@ -2616,6 +2641,9 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
   );
   const isEmailConnected = Boolean(emailConfig?.is_connected || (emailConfig?.api_key && emailConfig.api_key.trim()));
   const isWebsiteActive = websiteFormsCount > 0;
+  const totalSheetsCount = googleSheetConnections.length;
+  const activeSheetsCount = googleSheetConnections.filter((s) => s.is_active !== false).length;
+  const isSheetsConnected = totalSheetsCount > 0;
 
   const mobileServices = [
     {
@@ -2665,12 +2693,20 @@ export default function MetaIntegrationView({ currentUser, tourDemoData = null }
     {
       id: 'sheets',
       name: 'Google Sheets',
-      sub: 'Auto-sync rows every 2m',
+      sub: isSheetsConnected
+        ? (totalSheetsCount === 1
+            ? (googleSheetConnections[0]?.name || '1 sheet connected')
+            : `${activeSheetsCount} of ${totalSheetsCount} sheets syncing`)
+        : 'Auto-sync rows every 2m',
       icon: <Table2 size={18} style={{ color: 'var(--status-success-text)' }} />,
       iconBg: 'var(--status-success-bg)',
       iconBorder: 'var(--status-success-border)',
-      isConnected: false,
-      statusLabel: 'Configure'
+      isConnected: activeSheetsCount > 0,
+      statusLabel: activeSheetsCount > 0
+        ? 'Connected'
+        : isSheetsConnected
+          ? 'Paused'
+          : 'Not Connected'
     },
     {
       id: 'pixel',

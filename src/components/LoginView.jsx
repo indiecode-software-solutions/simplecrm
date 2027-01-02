@@ -51,7 +51,8 @@ export default function LoginView({ onLoginSuccess, initialEmail = '' }) {
       setIsLoading(false);
       onLoginSuccess(result.user, {
         needsPasswordSetup: result.needsPasswordSetup,
-        company: result.company
+        company: result.company,
+        session: result.session
       });
     } catch (err) {
       console.error('Login verification error:', err);
