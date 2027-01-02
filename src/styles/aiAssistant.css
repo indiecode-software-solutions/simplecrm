@@ -578,6 +578,7 @@
   flex-direction: column;
   gap: 12px;
   width: 100%;
+  min-width: 0;
 }
 
 .crm-ai-prose-card {
@@ -588,6 +589,10 @@
   font-size: 13.5px;
   line-height: 1.6;
   color: var(--ink-primary);
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: break-word;
+  box-sizing: border-box;
 }
 
 .crm-ai-bubble-content p {
@@ -619,6 +624,54 @@
 .crm-ai-bubble-content strong {
   font-weight: 600;
   color: var(--ink-primary);
+}
+
+.crm-ai-code-block,
+.crm-ai-prose-card pre {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-panel-soft);
+  background: var(--surface-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  overflow-x: auto;
+  box-sizing: border-box;
+}
+
+.crm-ai-code-block:last-child,
+.crm-ai-prose-card pre:last-child {
+  margin-bottom: 0;
+}
+
+.crm-ai-code-block code,
+.crm-ai-prose-card pre code {
+  font-family: inherit;
+  font-size: inherit;
+  white-space: inherit;
+  word-break: inherit;
+  overflow-wrap: inherit;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.crm-ai-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-panel-soft);
+  color: var(--ink-primary);
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .crm-ai-streaming-cursor {

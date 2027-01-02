@@ -43,6 +43,7 @@ import {
   Wallet,
   CreditCard,
   Compass,
+  Route,
   Headset,
   Workflow,
   ClipboardCheck,
@@ -2662,7 +2663,7 @@ export default function DashboardView({
                               onClick={startGuidedTour}
                               role="menuitem"
                             >
-                              <Compass size={14} strokeWidth={1.75} />
+                              <Route size={14} strokeWidth={1.75} />
                               <span>Guided Tour</span>
                             </button>
                           )}

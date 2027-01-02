@@ -1428,13 +1428,17 @@ export function queryLocalCrmEngine(
 
   // 1. Rep-specific inquiries & multi-turn pronoun resolution
   const repNames = Object.keys(context.repBreakdown);
-  let matchedRep = repNames.find((r) => {
-    const rLower = r.toLowerCase();
-    const firstWord = rLower.split(' ')[0];
-    return q.includes(rLower) || (firstWord.length > 2 && new RegExp(`\\b${firstWord}\\b`, 'i').test(q));
-  });
+  const isCopyOrTemplateQuery = /\b(template|templates|draft|write|compose|copy|script|message|whatsapp|email|meta\s*ad|short\s*one|pre-?call)\b/i.test(q);
+  const hasRepInquiryIntent = /\b(rep|leads?|stats?|overview|workload|performance|activity|pipeline|stage|breakdown|assigned|count|how many|working on|worked on|handled|closed|won|lost)\b/i.test(q);
+  let matchedRep = !isCopyOrTemplateQuery
+    ? repNames.find((r) => {
+        const rLower = r.toLowerCase();
+        const firstWord = rLower.split(' ')[0];
+        return q.includes(rLower) || (firstWord.length > 2 && new RegExp(`\\b${firstWord}\\b`, 'i').test(q));
+      })
+    : undefined;
 
-  if (!matchedRep && /\b(he|him|his|she|her|they|them|their)\b/i.test(q) && Array.isArray(chatHistory)) {
+  if (!matchedRep && !isCopyOrTemplateQuery && hasRepInquiryIntent && /\b(he|him|his|she|her)\b/i.test(q) && Array.isArray(chatHistory)) {
     for (let i = chatHistory.length - 1; i >= 0; i--) {
       const prevText = (chatHistory[i]?.text || '').toLowerCase();
       const prevRep = repNames.find((r) => {
@@ -1485,34 +1489,37 @@ export function queryLocalCrmEngine(
     };
   }
 
-  // 2. Draft WhatsApp / Email message
+  // 2. Draft WhatsApp / Email message (only for a named/focused lead — never hijack generic templates)
+  const isGenericTemplateRequest = /\b(template|templates|sample|example|generic|reusable|placeholder)\b/i.test(q);
   if (/\b(draft|write|compose)\b/i.test(q) || /\b(whatsapp|email)\b/i.test(q)) {
-    const foundLead = resolveTargetLead(userQuery, scopedLeads, chatHistory, focusLead) || scopedLeads[0];
-    const leadName = foundLead?.name || 'there';
-    const repName = currentUser?.name || 'SimpleCRM Team';
-    const isEmailPreferred = /\bemail|mail\b/i.test(q) && !/\bwhatsapp\b/i.test(q);
-    const interest = foundLead?.custom_fields?.interest || foundLead?.interest || foundLead?.form_name || 'your inquiry';
-    const cleanInterest = humanizeFieldVal(interest);
+    const explicitLead = resolveTargetLead(userQuery, scopedLeads, chatHistory, focusLead);
+    if (explicitLead && !isGenericTemplateRequest) {
+      const leadName = explicitLead.name || 'there';
+      const repName = currentUser?.name || 'SimpleCRM Team';
+      const isEmailPreferred = /\bemail|mail\b/i.test(q) && !/\bwhatsapp\b/i.test(q);
+      const interest = explicitLead.custom_fields?.interest || explicitLead.interest || explicitLead.form_name || 'your inquiry';
+      const cleanInterest = humanizeFieldVal(interest);
 
-    const body = `Hi ${leadName},\n\nFollowing up on ${cleanInterest}. Are you available for a quick 10-minute call today or tomorrow to discuss next steps?\n\nBest regards,\n${repName}`;
+      const body = `Hi ${leadName},\n\nFollowing up on ${cleanInterest}. Are you available for a quick 10-minute call today or tomorrow to discuss next steps?\n\nBest regards,\n${repName}`;
 
-    return {
-      text: `Prepared an editable ${isEmailPreferred ? 'Email' : 'WhatsApp'} draft for **${leadName}**. Edit below before sending.`,
-      uiBlocks: [],
-      actionPlan: null,
-      draftCard: {
-        channel: isEmailPreferred ? 'email' : 'whatsapp',
-        leadId: foundLead?.id || null,
-        leadName,
-        leadPhone: foundLead?.phone || '',
-        leadEmail: foundLead?.email || '',
-        pipelineId: foundLead?.pipeline_id || null,
-        stageId: foundLead?.stage || null,
-        subject: `Following up on ${cleanInterest}`,
-        body
-      },
-      model: 'local-crm-engine'
-    };
+      return {
+        text: `Prepared an editable ${isEmailPreferred ? 'Email' : 'WhatsApp'} draft for **${leadName}**. Edit below before sending.`,
+        uiBlocks: [],
+        actionPlan: null,
+        draftCard: {
+          channel: isEmailPreferred ? 'email' : 'whatsapp',
+          leadId: explicitLead.id || null,
+          leadName,
+          leadPhone: explicitLead.phone || '',
+          leadEmail: explicitLead.email || '',
+          pipelineId: explicitLead.pipeline_id || null,
+          stageId: explicitLead.stage || null,
+          subject: `Following up on ${cleanInterest}`,
+          body
+        },
+        model: 'local-crm-engine'
+      };
+    }
   }
 
   // 3. Untouched (>24h) or Stale (>5d) Leads
@@ -1855,6 +1862,11 @@ function extractStructuredJsonFromText(rawText = '', { scopedLeads = [], pipelin
     }
   }
 
+  // Never leak raw database UUIDs in visible prose
+  cleanText = cleanText
+    .replace(/\s*\([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\)/gi, '')
+    .trim();
+
   if (!parsedJson || typeof parsedJson !== 'object') {
     return { cleanText, uiBlocks: [], actionPlan: null, draftCard: null };
   }
@@ -2088,7 +2100,14 @@ Assisting: ${currentUser?.name || 'CRM User'} (Role: ${currentUser?.role || 'mem
 IMPORTANT SCOPE RULE:
 - Discovery / cold prospects are EXCLUDED by default (${context.coldLeadsExcludedCount} cold prospects excluded). ${context.wantsDiscovery ? 'User explicitly requested Discovery/cold context.' : 'Do NOT mix Discovery prospects into sales numbers.'}
 - Never claim to have mutated CRM data directly; all CRM writes must be proposed in \`crm_json.actionPlan\` for confirmation.
-- Write concise, clear, executive prose without decorative emojis. Use interactive structured JSON blocks rather than huge markdown tables when returning leads or metrics.
+- Never print raw database IDs or UUIDs (e.g. \`d61759f1-...\`) in visible prose. IDs are strictly for internal \`crm_json\` fields.
+- Write concise, clear, executive prose without decorative emojis.
+
+STRICT \`crm_json\` RULES (do not over-attach blocks):
+- Only emit \`uiBlocks\` (\`leads_table\`, \`metrics_chart\`) when the user explicitly asks to view, list, filter, or summarize leads, rep stats, pipeline counts, or metrics.
+- When the user asks for a generic or reusable message template (e.g. with \`{{leadName}}\`) or general copywriting, return the template text cleanly in prose — do NOT pick a random lead and do NOT emit \`draftCard\`, \`leads_table\`, or \`actionPlan\`. Only emit \`draftCard\` when a specific lead is named or focused.
+- Only emit \`actionPlan\` when the user explicitly asks to update a stage, add a note, schedule a follow-up, assign/reassign leads, or create a task/pipeline.
+- For very short or ambiguous messages (like \`?\` or \`what?\`), reply with a brief 1-sentence clarifying question in plain text with NO \`crm_json\` block.
 ${targetLead ? `\nFOCUSED LEAD:\n${JSON.stringify({ id: targetLead.id, name: targetLead.name, phone: targetLead.phone, email: targetLead.email, city: targetLead.city, stage: resolveStageName(targetLead.stage, pipelinesList), assigned_to: targetLead.assigned_to, notes: targetLead.notes, custom_fields: targetLead.custom_fields })}` : ''}
 ${adContextStr}
 REP BREAKDOWN:
@@ -2145,11 +2164,18 @@ At the end of your reply, if returning a list of leads, bar chart metrics, outre
       usersList
     });
 
+    const isExplicitLocalAction = Boolean(
+      localRes.actionPlan?.steps?.length > 0 &&
+      localRes.actionPlan.steps.every((s) =>
+        ['create_pipeline', 'create_task', 'reassign_leads', 'update_lead_stage', 'append_lead_note', 'schedule_followup', 'assign_lead'].includes(s.type)
+      )
+    );
+
     const finalRes = {
       text: parsed.cleanText || localRes.text,
-      uiBlocks: parsed.uiBlocks.length > 0 ? parsed.uiBlocks : (localRes.uiBlocks || []),
-      actionPlan: parsed.actionPlan || localRes.actionPlan || null,
-      draftCard: parsed.draftCard || localRes.draftCard || null,
+      uiBlocks: parsed.uiBlocks,
+      actionPlan: parsed.actionPlan || (isExplicitLocalAction ? localRes.actionPlan : null),
+      draftCard: parsed.draftCard,
       model: aiResult.model || 'edge-ai'
     };
     if (onChunk && finalRes.text) onChunk(finalRes.text);

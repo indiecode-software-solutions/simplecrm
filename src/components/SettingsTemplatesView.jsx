@@ -20,6 +20,8 @@ export default function SettingsTemplatesView({ currentUser, tourDemoData = null
   const [modalChannel, setModalChannel] = useState('whatsapp');
   const [isNewMenuOpen, setIsNewMenuOpen] = useState(false);
   const newMenuRef = useRef(null);
+  const bodyTextareaRef = useRef(null);
+  const selectionRef = useRef({ start: null, end: null });
   const [editingTemplate, setEditingTemplate] = useState(null);
   const [name, setName] = useState('');
   const [subject, setSubject] = useState('');
@@ -51,14 +53,7 @@ export default function SettingsTemplatesView({ currentUser, tourDemoData = null
       }
     }
     load();
-    const insertVariable = (token) => {
-    setBody((prev) => (prev ? `${prev}${prev.endsWith(' ') || prev.endsWith('\n') ? '' : ' '}${token}` : token));
-  };
-
-  const whatsappCount = templates.filter((t) => t.channel === 'whatsapp').length;
-  const emailCount = templates.filter((t) => t.channel === 'email').length;
-
-  return () => {
+    return () => {
       active = false;
     };
   }, [userId, companyId]);
@@ -83,6 +78,7 @@ export default function SettingsTemplatesView({ currentUser, tourDemoData = null
     setName('');
     setSubject('');
     setBody('');
+    selectionRef.current = { start: null, end: null };
     setError('');
     setIsModalOpen(true);
   };
@@ -93,6 +89,7 @@ export default function SettingsTemplatesView({ currentUser, tourDemoData = null
     setName(tpl.name || '');
     setSubject(tpl.subject || '');
     setBody(tpl.body || '');
+    selectionRef.current = { start: null, end: null };
     setError('');
     setIsModalOpen(true);
   };
@@ -155,8 +152,41 @@ export default function SettingsTemplatesView({ currentUser, tourDemoData = null
     }
   };
 
+  const saveSelection = (el) => {
+    if (!el) return;
+    selectionRef.current = {
+      start: el.selectionStart,
+      end: el.selectionEnd
+    };
+  };
+
   const insertVariable = (token) => {
-    setBody((prev) => (prev ? `${prev}${prev.endsWith(' ') || prev.endsWith('\n') ? '' : ' '}${token}` : token));
+    const el = bodyTextareaRef.current;
+    setBody((prev) => {
+      const current = prev || '';
+      const rawStart =
+        el && document.activeElement === el && typeof el.selectionStart === 'number'
+          ? el.selectionStart
+          : selectionRef.current.start;
+      const rawEnd =
+        el && document.activeElement === el && typeof el.selectionEnd === 'number'
+          ? el.selectionEnd
+          : selectionRef.current.end;
+
+      const start = typeof rawStart === 'number' ? Math.max(0, Math.min(rawStart, current.length)) : current.length;
+      const end = typeof rawEnd === 'number' ? Math.max(start, Math.min(rawEnd, current.length)) : start;
+      const nextPos = start + token.length;
+      selectionRef.current = { start: nextPos, end: nextPos };
+
+      if (el) {
+        window.requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(nextPos, nextPos);
+        });
+      }
+
+      return current.slice(0, start) + token + current.slice(end);
+    });
   };
 
   const whatsappCount = templates.filter((t) => t.channel === 'whatsapp').length;
@@ -553,8 +583,15 @@ export default function SettingsTemplatesView({ currentUser, tourDemoData = null
                     }}
                   >
                     <textarea
+                      ref={bodyTextareaRef}
                       value={body}
-                      onChange={(e) => setBody(e.target.value)}
+                      onChange={(e) => {
+                        setBody(e.target.value);
+                        saveSelection(e.target);
+                      }}
+                      onSelect={(e) => saveSelection(e.target)}
+                      onKeyUp={(e) => saveSelection(e.target)}
+                      onClick={(e) => saveSelection(e.target)}
                       placeholder="Hi {{name}}, ..."
                       rows={6}
                       required
@@ -598,6 +635,7 @@ export default function SettingsTemplatesView({ currentUser, tourDemoData = null
                               key={v.token}
                               type="button"
                               className="template-var-chip"
+                              onMouseDown={(e) => e.preventDefault()}
                               onClick={() => insertVariable(v.token)}
                             >
                               <VarIcon size={12} strokeWidth={1.85} />
